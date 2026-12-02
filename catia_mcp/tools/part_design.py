@@ -5774,6 +5774,13 @@ class PartDesignTools:
         # reads like a failure everywhere else and is the correct answer here.
         taken = put_back = 0.0
         taken_edges = put_edges = 0
+        per_edge: list[tuple[str, float, float | None]] = []
+        # What the edges that ACTUALLY BUILT can account for. The batch budget is
+        # the sum over what was requested, and comparing one built edge's removal
+        # with three edges' allowance reads as 1/3 of a fillet (measured
+        # 2026-12-02: 203.8717 against 611.6152 answered 0.33x for a legal R5).
+        built_budget = 0.0
+        built_budgeted = 0
         if verify and not rebuild_error and created:
             volume_after = self._solid_volume_mm3(part, body)
             if volume_before is not None and volume_after is not None:
@@ -5865,6 +5872,10 @@ class PartDesignTools:
                             record["position"] = position + 1
                             overcut.append(record)
                             continue
+                        per_edge.append((name, cut, edge_budget))
+                        if edge_budget:
+                            built_budget += edge_budget
+                            built_budgeted += 1
                         removed_total = (cut if removed_total is None
                                          else removed_total + cut)
                         if cut >= 0:
@@ -5878,6 +5889,17 @@ class PartDesignTools:
                     created.append(feature)
             head = (f"{shown}: {len(done)}/{len(names)} edge(s) done after a "
                     f"one-at-a-time retry ({why})")
+        if verify and estimates and not built_budgeted and len(done) < len(names):
+            # The SAME accounting on the batch path, where nothing was retried:
+            # some edges refused at creation, so the removal is compared with the
+            # allowance of the edges that built. `names` and `estimates` are
+            # parallel; `left` handles a caller that sent the same label twice.
+            left = list(done)
+            for label_name, allowance in zip(names, estimates):
+                if allowance and label_name in left:
+                    left.remove(label_name)
+                    built_budget += allowance
+                    built_budgeted += 1
         if done:
             # A 246-edge outline can take 44 of them: listing every name turned
             # the reply into twenty thousand characters, so the first twelve are
@@ -5894,6 +5916,24 @@ class PartDesignTools:
                 stamp = str(radius)
             short = [str(name).split(" ")[0] for name in done[:12]]
             head += " [applied " + ", ".join(f"{n}@R{stamp}" for n in short) + "]"
+        if verify:
+            # The number the caller came for goes BEFORE the prose about what
+            # failed: the 2026-12-02 report (§4) is the case study for a sentence
+            # that was already there and never read because of where it sat.
+            #
+            # An over-cut already rolled itself back, so this is what SURVIVED.
+            # When every edge was refused there is no surviving total, and saying
+            # "not measured" would be false: the reading is the over-cut below.
+            note_budget = (built_budget if (done and len(done) < len(names)
+                                            and built_budgeted == len(done))
+                           else budget)
+            head += ((" [volume: measured for every edge; the OVER-CUT below is "
+                      "what the reading said]") if overcut and removed_total is None
+                     else self._volume_note(
+                         removed_total, note_budget,
+                         unreadable=volume_before is None,
+                         split=(taken_edges, put_edges, taken, put_back),
+                         edges=len(done), per_edge=per_edge))
         if failed:
             head += ". Rejected: " + "; ".join(
                 f"{n} -> {m}" for n, m in failed[:8])
@@ -5905,6 +5945,9 @@ class PartDesignTools:
             head += self._rejection_reason([n for n, _ in failed])
             retry = self._retry_later_hint(failed)
             if retry:
+                # `_rejection_reason` already ends the sentence with a period.
+                head = head.rstrip(".")
+
                 head += retry
             hint = self._coplanar_hint([n for n, _ in failed])
             if hint:
@@ -5912,18 +5955,6 @@ class PartDesignTools:
             segmented = self._segmented_outline_hint([n for n, _ in failed])
             if segmented:
                 head += segmented
-        if verify:
-            # An over-cut already rolled itself back, so the number here is what
-            # SURVIVED - which is what a caller comparing volumes wanted. When
-            # every edge was refused there is no surviving total, and saying "not
-            # measured" there would be false: the reading is the over-cut below.
-            head += ((" [volume: measured for every edge; the OVER-CUT below is "
-                      "what the reading said]") if overcut and removed_total is None
-                     else self._volume_note(
-                         removed_total, budget,
-                         unreadable=volume_before is None,
-                         split=(taken_edges, put_edges, taken, put_back),
-                         edges=len(names)))
         if overcut:
             # A FAILURE STATE, always reported as one. 0.3.165 answered
             # "1/1 edge(s) done" for a fillet that removed 8.6x what the edge
@@ -6036,7 +6067,9 @@ class PartDesignTools:
     def _volume_note(removed: float | None, budget: float | None,
                      unreadable: bool = False,
                      split: tuple[int, int, float, float] | None = None,
-                     edges: int = 0) -> str:
+                     edges: int = 0,
+                     per_edge: list[tuple[str, float, float | None]]
+                     | None = None) -> str:
         """What the call actually took off, beside what it was allowed to.
 
         Published on EVERY verified call, not only on the over-cut: a caller who
@@ -6055,11 +6088,27 @@ class PartDesignTools:
             # the body did - but a RATIO on it would compare a sum of additions and
             # removals against a sum of estimates, which is not a fillet's size.
             got_removed, got_added = split[2], split[3]
+            # WHICH edge went which way. The counts alone ("2 removed, 2 added")
+            # tell a caller that the group cancelled out and not which two to
+            # look at; the per-edge readings were already taken here and thrown
+            # away. The 2026-12-02 report asked for exactly this (§3.2).
+            detail = ""
+            if per_edge:
+                shown = []
+                for edge_name, cut, edge_budget in per_edge[:8]:
+                    piece = (f"{str(edge_name).split(' ')[0]} "
+                             f"{'removed' if cut >= 0 else 'added'} {abs(cut):.4f}")
+                    if edge_budget:
+                        piece += f" ({abs(cut) / edge_budget:.2f}x)"
+                    shown.append(piece)
+                detail = "; per edge: " + ", ".join(shown)
+                if len(per_edge) > 8:
+                    detail += f", and {len(per_edge) - 8} more"
             return (f" [volume: net {word} {abs(removed):.4f} mm3 "
                     f"({split[0]} edge(s) removed {got_removed:.4f}, "
-                    f"{split[1]} edge(s) added {got_added:.4f}); no ratio - a net "
-                    "of mixed signs is not a fillet's size, and the over-cut check "
-                    "runs per edge, not on this number]")
+                    f"{split[1]} edge(s) added {got_added:.4f}){detail}; no ratio - "
+                    "a net of mixed signs is not a fillet's size, and the over-cut "
+                    "check runs per edge, not on this number]")
         if budget is None:
             return (f" [volume: {word} {abs(removed):.4f} mm3; no estimate for "
                     "these edges, so the ratio is unknown]")

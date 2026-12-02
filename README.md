@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.168
+# MCP_CATIA_MechDog 0.3.169
 
-![version](https://img.shields.io/badge/version-0.3.168-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.169-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.168**——报告人按 0.3.167 的顺序结论重建了 P01，体积从 **+1.02% 落到 +0.0136%**，装配体积 **+0.0071%**、质心 **0.0039 mm** 都进了阈值；他剩下的四条都是「话没说到」而不是「事没做到」，这一版把它们补上：**被拒的棱不是终点**（`UpdateObject` 失败是拓扑问题，回执现在带指纹说明「后续特征改了拓扑再调一次」，实测他那 2 条 31.0000 mm 的棱在 R15 裁到 19.0000 mm 后 2/2、0.99x）；**混合凹凸的一组没有比值**（B30：4 条 → `net removed 7.7257 mm3 (2 edge(s) removed 73.3938, 1 edge(s) added 65.6682); no ratio`，不再印 `0.00x`）；**面普查一次调用**（`catia_list_faces(group_by='radius')` 直接给「平面 / 圆柱按半径 / 环面 / 其他 + 面积」，他自己写脚本才能有的那张表）；**`resolve_only` 不再被 miss 挡住**（只解析就隐含 `skip`，一次拿全部行）；以及覆盖重建被装配引用的零件时，**警告提到回执第一句**。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.169**——这一版修的是**读数**，不是几何。报告 §3.2 说混凸凹那组 `0.00x` 误导，但它后面还有一句错的：一块板上一批「2 条顶棱 + 1 条槽底棱」的 R5 只建成 1 条，回执拿**这一条的 203.8717** 去比**三条的 611.6152**，答 `0.33x`，再补一句「这是 MIXED SIGNS」——而实际只有一条棱有符号。现在预算按**建成的棱**算（实测 `1.00x`），`MIXED SIGNS` 只在**每条都建成**时才说，有逐条读数时**逐条印**（`Edge.1 removed … (1.11x), Edge.6 added … (0.89x)`），体积那句挪到 `Rejected:` **之前**，`NOT FINAL` 前面也不再是两个句号。另：报告 §3.3 的面积差我在他重建的那份 P01 副本上核对过——体积 74383.8845、面积 17846.1164、50 面全部复现，桶级面数平面 11=11、圆柱 30=30；差的 12 面与 −1146 mm² 是**同一批面**被 CATIA 并进了相邻的圆角面，而「R3 面应当 10 mm」是我那块 58×34×39 板上的数，不是他源件的——他源件自己的 892 mm² / 14 面平均就有 13.5 mm。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -21,11 +21,13 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **切多了会自己退回来**：圆角/倒角建完立刻读体积，与其边长能支撑的解析值比对；超过 3 倍就回滚、逐条点名并回 `FILLET_OVERCUT`，不会把「切掉 8.6 倍」写成成功（2026-12-02 报告的 P01：165.5690 对 19.3142）。
 - **顺序能救，但必须反过来（2026-12-02 实测，B30）**：58×34×39 的板、38 宽 25 深的槽（天花板在 25，R15 在 z=10 与壁相切，棱正好 10.0000 mm）。先 R15 再 R3：**149.1615 mm3 对解析 19.3142，7.72x，回滚**。先 R3（那时棱是 25.0000 mm，1.00x）再 R15：两个 R15 都建成，R3 面被截到 **47.124 mm2**（= 4.712 × 10，正好 10 mm 弧长），R15 面 **659.734 mm2**（= 23.562 × 28，正好停在两条 R3 之间）。所以 P01 那 4 条 10 mm 棱不是建不出来，是**建得太晚**：R3 要在 R15（`倒圆角.6-9`）之前建；已经建成的零件不能重排，只能按这个顺序重建。
 - **被拒的棱不是终点**：`UpdateObject` 失败是**拓扑**问题，不是几何问题——后续特征把这条棱裁短或移动后，同一次调用就能成立。2026-12-02 报告实测：4 条顶面棱在一批里 2 条被拒（31.0000 mm），R15 把它们裁到 19.0000 mm 后同样两条 **2/2、0.99x**。回执现在在被拒边后面给出「NOT FINAL」+ 指纹，不必重扫。
-- **混合凹凸的一组没有比值**：凸圆角削料、凹圆角补料，一组里两种都有时，净值不能当圆角大小看。B30 实测 4 条（2 凸 2 凹）：`net removed 7.7257 mm3 (2 edge(s) removed 73.3938, 1 edge(s) added 65.6682); no ratio`，过切判定仍逐条做。
+- **混合凹凸的一组没有比值**：凸圆角削料、凹圆角补料，一组里两种都有时，净值不能当圆角大小看。B30 实测 4 条（2 凸 2 凹）：`net removed 7.7257 mm3 (2 edge(s) removed 73.3938, 1 edge(s) added 65.6682); per edge: Edge.13 removed 73.3938 (1.00x), Edge.18 added 65.6682 (0.89x); no ratio`，过切判定仍逐条做。
+  这条只在**回退路径**（批量重建失败、逐条重试）上有逐条读数；一次重建就成功时没有逐条数，回执会说 `MIXED SIGNS` 并提示「一条一调用才有逐条数」。
+- **预算按建成的棱算，不按请求的棱算**：一批里有的棱根本没建时，拿净值去除**全部**请求棱的余量会得到一个假的小比值。B30 实测（板 58×34×39、槽 38×26 深 14，一次 R5 选 2 条顶棱 + 1 条槽底棱，只有槽底那条建成）：修前 `added 203.8717 … 611.6152 - 0.33x`，修后 `added 203.8717 … 203.8717 - 1.00x`。
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**2484** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**2669** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 

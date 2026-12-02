@@ -2,6 +2,66 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.169] — 2026-12-02 · the reading, not the geometry
+
+0.3.168 shipped the four things the second-round report asked for. Re-reading it
+against real cells turned up a wrong NUMBER in the fix itself, on the same
+paragraph the report had complained about.
+
+**The budget was the requested edges', not the built ones'.** A plate 58x34x39
+with a 38x26 pocket 14 deep, one call at R5 over two convex rim edges and one
+concave floor edge: the rim pair refuses on UpdateObject after the floor edge
+builds, so 1 of 3 builds. The reply compared that edge's 203.8717 mm3 with the
+SUM of all three edges' allowance, 611.6152, and answered
+
+```
+[volume: added 203.8717 mm3 where these edges can account for 611.6152 - 0.33x]
+[a net this small across 3 edge(s) is what MIXED SIGNS look like ...]
+```
+
+Two sentences, both wrong: 0.33x is not "this fillet was small", and there were
+no mixed signs at all - two of the three edges never built. Both paths now
+measure against the edges that BUILT (`1.00x` in that cell), and the MIXED SIGNS
+sentence only fires when every requested edge built.
+
+**Per-edge detail where the readings exist.** The retry path measures each edge
+separately and threw the numbers away. A group of mixed signs now names them:
+
+```
+net removed 7.7257 mm3 (2 edge(s) removed 73.3938, 1 edge(s) added 65.6682);
+per edge: Edge.13 removed 73.3938 (1.00x), Edge.18 added 65.6682 (0.89x); no ratio
+```
+
+A batch that succeeds in one rebuild has no per-edge readings, and the reply says
+so instead of pretending.
+
+**Where the numbers sit.** The volume note moved ahead of the failure prose - the
+report's §4 is the case study for a sentence that was already there and was never
+read because of where it sat - and `_rejection_reason` ends with a period while
+the retry advice started with one, so the reply said "to look for.. NOT FINAL".
+
+**§3.3, on the reporter's own rebuilt P01.** Read from a copy, read-only: volume
+**74383.8845**, area **17846.1164**, **50** faces - their numbers exactly. The
+bucket table they could not explain: planar 11 against 11 and cylindrical 30
+against 30 match their source exactly, and the missing 12 faces sit in the
+"other" bucket (9 faces / 1244.8 against 21 / 2391, i.e. -1146.2) while the r=3
+bucket gained +1284.2 - the same faces, merged into their neighbours by CATIA.
+Their inference that "the R3 faces should be 10 mm" came from 0.3.167's
+58x34x39 cell; their own source's numbers (892 mm2 over 14 faces) average
+**13.5 mm** of R3 arc, so 10 was never its target. The remaining +235 mm2 of
+total area is real and unexplained without the source model, and is written down
+as such rather than attributed to the tool.
+
+**§4, measured.** On B30 the overwrite-with-instances state is unreachable
+through this server: with an open assembly using the part, CATIA refuses to close
+the part's document (`Document '...' is STILL OPEN`), so `catia_new_part` stops
+at its name precondition - and that refusal already names the instances
+("pointed at by 2 instance(s) in 1 open assembly document(s)") and the repair
+call. The first-line WARNING from 0.3.168 covers the case where the document is
+not listed.
+
+Tests: 2669 (5 new). B30 acceptance: 16/16 on `scripts/b30_v0507_acceptance.py`.
+
 ## [0.3.168] — 2026-12-02 · the four things the reply did not say
 
 The second-round report confirmed the first round's P0s on the reporter's own

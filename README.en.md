@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.3.168** · [what changed](CHANGELOG.md) ·
+**0.3.169** · [what changed](CHANGELOG.md) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
 
@@ -2501,6 +2501,15 @@ context (that refusal is a modal dialog, and reads as a bare `[WinError 2]`).
 Place the result with `catia_get_component_transform`.
 
 ## Known limits
+
+* **A partial batch is measured against the edges that built (0.3.169).** One
+  call at R5 over two convex rim edges and one concave floor edge: only the
+  floor edge builds, and the reply used to compare its 203.8717 mm3 with all
+  three edges' 611.6152 - "0.33x", plus a MIXED SIGNS sentence for a group in
+  which one edge had a sign at all. Both paths now use the built edges'
+  allowance, the mixed-signs sentence needs every requested edge to have built,
+  and a group of mixed signs prints its per-edge readings where the retry path
+  took them.
 
 * **The order is the whole answer (measured 2026-12-02).** On a 58x34x39 plate with a
   38-wide, 25-deep slot (ceiling at 25, R15 tangent to the wall at 10, so the wall's
