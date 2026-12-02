@@ -105,6 +105,59 @@ def test_eight_point_five_times_is_an_over_cut_and_one_point_three_is_not():
     assert tools._is_overcut(0.2, budget) is False
 
 
+def test_a_concave_fillet_that_adds_material_is_checked_by_size_not_sign():
+    """A concave fillet ADDS material, and an over-cut there is still one.
+
+    Measured on a plate 2026-12-02: R15 on a ceiling corner answered -1668.4975
+    mm3, i.e. material put back. The guard compared the SIGNED difference, so
+    ``removed > 3 x budget`` was false for every concave fillet - one that added
+    ten times what its edges could explain would have been reported as done. The
+    same defect as the 8.57x over-cut, on the other sign.
+    """
+    tools = _tools()
+    budget = tools._round_removal_mm3(15.0, 28.0)
+    assert tools._is_overcut(-1668.4975, budget) is False   # 1.23x, legitimate
+    assert tools._is_overcut(-10 * budget, budget) is True  # the hole, closed
+    assert tools._is_overcut(-0.2, budget) is False         # under the floor
+
+
+def test_a_fillet_that_adds_material_says_added_not_removed():
+    tools = _tools()
+    volumes = [44608.0, 46276.4975]      # the body GREW: a concave R15
+    tools._solid_volume_mm3 = lambda part, body=None: volumes.pop(0)  # type: ignore[assignment]
+
+    reply = tools._apply_fillets(
+        15.0, ["Edge.1 (L28.0000|Pocket.1;2|Sketch.2;4)"], ["ref"],
+        add=lambda ref: "feature", part=_Part(), body=object(),
+        estimates=[1351.9916])
+
+    assert "1/1 edge(s) done" in reply
+    assert "added 1668.4975 mm3" in reply
+    assert "1.23x" in reply
+    assert "removed -" not in reply, "a signed number is not a sentence"
+
+
+def test_a_concave_over_cut_is_rolled_back_like_any_other():
+    tools = _tools()
+    removed: list = []
+    tools._remove_created = lambda features: removed.extend(features)  # type: ignore[assignment]
+    budget = 1351.9916
+    volumes = [44608.0, 44608.0 + 10 * budget, 44608.0, 44608.0 + 10 * budget]
+    tools._solid_volume_mm3 = lambda part, body=None: volumes.pop(0)  # type: ignore[assignment]
+
+    with pytest.raises(CodedError) as caught:
+        tools._apply_fillets(
+            15.0, ["Edge.1 (L28.0000|Pocket.1;2|Sketch.2;4)"], ["ref"],
+            add=lambda ref: "feature", part=_Part(), body=object(),
+            estimates=[budget])
+
+    error = caught.value
+    assert error.code == "FILLET_OVERCUT"
+    assert error.modified is False
+    assert error.data["overcut"][0]["ratio"] == pytest.approx(10.0, abs=0.01)
+    assert "added 13519.9160 mm3" in str(error)
+
+
 def test_an_over_cut_batch_is_rolled_back_and_the_offending_edge_named():
     """The reporter's exact shape: one edge, 8.57x, and the body must not move."""
     tools = _tools()

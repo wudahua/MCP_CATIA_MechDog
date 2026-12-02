@@ -2,6 +2,44 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.167] — 2026-12-02 · a concave fillet is measured too, and the order is measured
+
+Two things came out of continuing the 2026-12-02 report past what 0.3.166 fixed.
+
+**P0 - the guard only looked at one sign.** A convex fillet takes material off; a
+concave one puts it back, and `_is_overcut` compared the SIGNED difference with
+`removed > 3 x budget`. Every concave over-cut was therefore invisible. Measured
+on B30 while testing the order question: R15 on a ceiling corner answers
+**-1668.4975 mm3** - material ADDED - and the reply printed `removed -1641.7041`
+with a ratio of `-1.00x`, which no caller should have to decode. The check is on
+`abs()` now, the reply says `added` or `removed`, and the ratio is published
+unsigned. The case that matters is the one nobody hit yet: a concave fillet that
+adds ten times what its edges can explain used to be reported as done.
+
+**P1 - the order does fix the short edge, if it is the other order.** 0.3.166
+said "draw the radius in the sketch, or select the chain"; a first attempt at
+"build the small fillet first" was tried in the wrong orientation (the gap cut
+down from the top, where R15 cannot be tangent at all) and looked like a
+refutation. Done properly - 58x34x39 plate, 38-wide 25-deep gap cut UP from the
+bottom, ceiling at 25, R15 tangent to the wall at 10, so the wall's corner edges
+are exactly 10.0000 mm:
+
+| order | result |
+|---|---|
+| R15 first, then R3 on the 10 mm edge | **149.1615 mm3** against 19.3142 = **7.72x**, rolled back |
+| R3 first (edge is 25.0000 mm, 48.2854 = 1.00x), then R15 | both R15s build; R3 face trimmed to **47.124 mm2** = 4.712 x 10, the R15 face **659.734 mm2** = 23.562 x 28 |
+
+47.124 is exactly 10 mm of R3 arc and 659.734 is exactly the 28 mm between the
+two R3s, so the big fillet terminates on the small one - the shape the report
+wanted. What that means for P01: those four edges are not un-filletable, they are
+filleted too late; the R3s have to be built before `倒圆角.6-9`, and an existing
+part has no reorder (0.3.163), so it is a rebuild-in-that-order answer. The
+part's own tree says the same thing: nine R3s sit before the three pockets and
+the two that over-cut were appended last.
+
+Tests: 2653 (3 new). B30: the reply on a real concave R15 changed from
+`removed -1641.7041 mm3 ... -1.00x` to `added 1641.7041 mm3 ... 1.00x`.
+
 ## [0.3.166] — 2026-12-02 · a fillet that says how much it cut
 
 The 2026-12-02 report rebuilt a six-part universal joint from a Chinese text

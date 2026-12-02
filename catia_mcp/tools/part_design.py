@@ -5626,12 +5626,21 @@ class PartDesignTools:
 
     @classmethod
     def _is_overcut(cls, removed: float | None, budget: float | None) -> bool:
-        """Whether a measured removal is more than these edges can explain."""
+        """Whether the measured change is more than these edges can explain.
+
+        The SIZE is the question, not the sign. A convex fillet takes material
+        off and a concave one puts it back, and until now this compared the
+        signed number: measured on a plate 2026-12-02, R15 on a ceiling corner
+        answered -1668.4975 mm3 (material ADDED), so a concave fillet that added
+        ten times what its edges could explain would have been reported as done.
+        That is the same defect as the 8.57x over-cut, on the other sign.
+        """
         if removed is None or budget is None or budget <= 0:
             return False
-        if removed <= cls._OVERCUT_FLOOR_MM3:
+        size = abs(removed)
+        if size <= cls._OVERCUT_FLOOR_MM3:
             return False
-        return removed > cls._OVERCUT_RATIO * budget
+        return size > cls._OVERCUT_RATIO * budget
 
     def _apply_fillets(self, radius: float, names: list[str], refs: list[Any],
                        add: Any = None, part: Any = None,
@@ -5918,7 +5927,9 @@ class PartDesignTools:
             edges = ", ".join(row["edges"][:3])
             if len(row["edges"]) > 3:
                 edges += f" and {len(row['edges']) - 3} more"
-            text = (f"{edges} removed {row['removed_mm3']:.4f} mm3 where the "
+            size = abs(float(row["removed_mm3"]))
+            word = "added" if row["removed_mm3"] < 0 else "removed"
+            text = (f"{edges} {word} {size:.4f} mm3 where the "
                     f"edge can account for {row['predicted_mm3']:.4f}")
             if row.get("ratio"):
                 text += f" ({row['ratio']:.2f}x)"
@@ -5928,8 +5939,9 @@ class PartDesignTools:
             shown.append(text)
         more = "" if len(overcut) <= 4 else f"; and {len(overcut) - 4} more"
         kind = "chamfer" if label == "Chamfer" else f"fillet R{float(radius):g}"
-        return (f" OVER-CUT: {kind} removed far more material than the edges it "
-                f"was given can explain, so it was ROLLED BACK rather than kept. "
+        return (f" OVER-CUT: {kind} changed the body by far more than the edges "
+                f"it was given can explain, so it was ROLLED BACK rather than "
+                f"kept. "
                 + "; ".join(shown) + more +
                 ". CATIA's fillet call has only two propagation modes and neither "
                 "means 'this edge only': 0 = catMinimalFilletEdgePropagation, "
@@ -5958,7 +5970,9 @@ class PartDesignTools:
             "edge_length_mm": None,
         }
         if removed is not None and budget:
-            record["ratio"] = round(removed / budget, 3)
+            # magnitude: a concave fillet ADDS material, and its over-cut is just
+            # as much an over-cut (2026-12-02, measured -1668.4975 for a legal R15).
+            record["ratio"] = round(abs(removed) / budget, 3)
         rate = None
         try:
             value = float(radius)
@@ -5967,7 +5981,7 @@ class PartDesignTools:
         if label.upper().startswith("FILLET") and value:
             rate = (1 - 3.141592653589793 / 4) * value * value
         if rate:
-            record["chain_mm"] = round(max(removed or 0.0, 0.0) / rate, 3)
+            record["chain_mm"] = round(abs(removed or 0.0) / rate, 3)
             if budget:
                 record["edge_length_mm"] = round(budget / rate, 4)
         return record
@@ -5987,11 +6001,12 @@ class PartDesignTools:
                        else "") + ", so no over-cut check ran]")
         if removed is None:
             return " [volume: not measured, so no over-cut check ran]"
+        word = "removed" if removed >= 0 else "added"
         if budget is None:
-            return (f" [volume: removed {removed:.4f} mm3; no estimate for these "
-                    "edges, so the ratio is unknown]")
-        ratio = removed / budget if budget else 0.0
-        return (f" [volume: removed {removed:.4f} mm3 where these edges can "
+            return (f" [volume: {word} {abs(removed):.4f} mm3; no estimate for "
+                    "these edges, so the ratio is unknown]")
+        ratio = abs(removed) / budget if budget else 0.0
+        return (f" [volume: {word} {abs(removed):.4f} mm3 where these edges can "
                 f"account for {budget:.4f} - {ratio:.2f}x]")
 
     def _raise_batch_failure(self, label: str, value: float,

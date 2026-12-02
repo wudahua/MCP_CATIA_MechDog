@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.3.166** · [what changed](CHANGELOG.md) ·
+**0.3.167** · [what changed](CHANGELOG.md) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
 
@@ -2502,6 +2502,15 @@ Place the result with `catia_get_component_transform`.
 
 ## Known limits
 
+* **The order is the whole answer (measured 2026-12-02).** On a 58x34x39 plate with a
+  38-wide, 25-deep slot (ceiling at 25, R15 tangent to the wall at 10, so the wall's
+  corner edges are exactly 10.0000 mm): R15 first, then R3 on that edge, removes
+  **149.1615 mm3** against the edge's own 19.3142 - **7.72x**, rolled back. Reverse it
+  - R3 first, while the edge is 25.0000 mm - and BOTH R15s build, the R3 face is
+  trimmed to **47.124 mm2** (= 4.712 x 10, exactly 10 mm of R3 arc), and the R15 face
+  comes out **659.734 mm2** (= 23.562 x 28): it stops exactly between the two R3s. So
+  such an edge is not un-filletable, it is filleted too late; an existing part has no
+  reorder, so this is a rebuild-in-that-order answer.
 * **A fillet has no "this edge only" mode, and the tool used to say it did.**
   `CatFilletEdgePropagation` has exactly two values, read out of
   `PartTypeLib.tlb` on B30 (2026-12-02): `catMinimalFilletEdgePropagation = 0`

@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.166
+# MCP_CATIA_MechDog 0.3.167
 
-![version](https://img.shields.io/badge/version-0.3.166-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.167-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.166**——2026-12-02 的报告照一份中文说明书重建了十字接头万向节（6 零件 + 19 实例），数字几乎全部命中，只有一条把它挡住了：**`catia_fillet` 切掉了这条棱能支撑的 8.57 倍材料，却回一句 `Fillet created`**。在他自己的 P01 上复现：10 mm 槽壁棱、R3，解析切除量 19.3142 mm³，实测 **165.5690 mm³**（等于 85.7 mm 的 R3 棱），因为这条棱的上端落在 R15 圆角的切向接缝上。两个缺陷：**传播枚举一直被写反了**——从 `PartTypeLib.tlb` 读出来只有 `catMinimalFilletEdgePropagation = 0` 与 `catTangencyFilletEdgePropagation = 1`，**根本没有「只这条棱」这个值**，而 `propagation='none'` 发的是 0；以及**建完不量**。现在每条圆角/倒角路径都在建前建后读体积，与 `(1 − π/4)R²L` 比对，超过 3 倍就删掉、逐条重试点名、回 `FILLET_OVERCUT`（带 `removed_mm3` / `predicted_mm3` / `ratio` / `chain_mm`），实测同一条棱报「85.7 mm 的棱，而棱长 10.0000 mm」且体积精确回补 75132.7352；正常圆角不受影响（R5 / 100 mm 棱：536.5046 对 536.5046，1.00x）。另外：锚点「3.0 mm」的漂移被解释并写进回执（就是已建圆角的半径）、新增 `resolve_only` 一次性把坐标换成指纹、`faces_by_type` 给出跨内核可比的面类型普查（P01：`r=3` 12 面 = 14 条 R3 里的 12 条）、顶点盒装不下实体时改用网格并说明、报错信息指名真正出错的参数、启动时先把解释器写进日志并提供 `catia-mcp --doctor`。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.167**——修掉 0.3.166 漏掉的一半，并把「圆角该按什么顺序建」量清楚。**凹圆角的过切没人看**：判据比的是带符号的体积差，而凹圆角是「加法」，负值永远过不了 `> 3 倍` 那道闸——也就是说一个把材料加了 10 倍于棱能解释的量的凹圆角，会被报成成功。现在比的是大小，回执也写清 `added`/`removed`（B30 复核：R15 凹圆角 `added 1641.7041 mm3 … 1.00x`）。**顺序**：在一块 58×34×39、38 宽 25 深的槽上，先 R15 后 R3，R3 切掉 **149.1615** mm³ 对解析 19.3142（**7.72x**）被回滚；反过来先 R3（那时棱还是 **25.0000** mm）再 R15，两个 R15 都建成，并把 R3 正好截在 **10.0000 mm**（R3 面 47.124 mm² = 4.712 × 10），R15 面停在两条 R3 之间（659.734 mm² = 23.562 × 28）。所以 P01 那 4 条棱不是「建不出来」，是**建得太晚**：重建时把那 4 个 R3 放到 R15（`倒圆角.6-9`）之前。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -19,7 +19,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **边有指纹，不是索引**：`catia_list_edges` 返回 `L17.6112|Pad.6;2|Sketch.7;2`，`fillet` / `chamfer` 在调用时解析它，所以多圆角脚本扛得住自己后续的编辑。
 - **草图可回改**：`catia_sketch_edit` 重开已关闭的草图，`catia_sketch_delete_element` 删掉画错的一条，零件随之重建——错一条线不必整件重做。
 - **切多了会自己退回来**：圆角/倒角建完立刻读体积，与其边长能支撑的解析值比对；超过 3 倍就回滚、逐条点名并回 `FILLET_OVERCUT`，不会把「切掉 8.6 倍」写成成功（2026-12-02 报告的 P01：165.5690 对 19.3142）。
-- **换顺序也救不了那条棱（2026-12-02 实测，B30）**：报告建议「先建竖棱的小圆角、再建 R15」。按这个顺序试了两格，都不成立：槽深 14、槽壁只剩 14 mm（39−25），R15 的切点要落在 25+15=40，在顶面之外——**两次都是 `UpdateObject` 失败并回滚**；而 R15 之前那条棱是 14.0000 mm，R3 切掉 27.0398 对解析 27.0398（1.00x），已经是另一条棱。所以 P01 那 4 条 10.0000 mm 的棱是大圆角截出来的，没有一个「把它当普通棱处理」的顺序：只能在产生它的草图里画出 R3、或整条切向链一次选完（`allow_overcut`，几何不对）、或留尖。
+- **顺序能救，但必须反过来（2026-12-02 实测，B30）**：58×34×39 的板、38 宽 25 深的槽（天花板在 25，R15 在 z=10 与壁相切，棱正好 10.0000 mm）。先 R15 再 R3：**149.1615 mm3 对解析 19.3142，7.72x，回滚**。先 R3（那时棱是 25.0000 mm，1.00x）再 R15：两个 R15 都建成，R3 面被截到 **47.124 mm2**（= 4.712 × 10，正好 10 mm 弧长），R15 面 **659.734 mm2**（= 23.562 × 28，正好停在两条 R3 之间）。所以 P01 那 4 条 10 mm 棱不是建不出来，是**建得太晚**：R3 要在 R15（`倒圆角.6-9`）之前建；已经建成的零件不能重排，只能按这个顺序重建。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
 - **离线可测**：**2484** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
