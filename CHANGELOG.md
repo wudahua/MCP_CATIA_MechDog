@@ -2,6 +2,58 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.168] — 2026-12-02 · the four things the reply did not say
+
+The second-round report confirmed the first round's P0s on the reporter's own
+failing conditions - the over-cut guard rolled a 4.12x fillet back with the volume
+unchanged (75208.0 before and after), and rebuilding P01 with the R3s before the
+R15s moved its volume from **+1.02% to +0.0136%**, the assembly to **+0.0071%**
+and its centroid to **0.0039 mm**. What was left were four things the reply did
+not say, plus one warning nobody saw.
+
+**§3.1 a refused edge is not the end.** Four top-face edges in one call: the +x
+pair built, the -x pair then failed with UpdateObject - including through the
+one-at-a-time retry, because it is the same topology. After the R15 feature had
+trimmed those edges from 31.0000 mm to 19.0000 mm, the same two built **2/2 at
+0.99x**. The reply said none of that, so the only reading was "these edges cannot
+be filleted", and that is where the report's last 10 mm3 went. A batch failure
+now appends `NOT FINAL: ...` for the edges whose reason mentions UpdateObject,
+with their fingerprints (Edge.N is renumbered by the next feature; the
+fingerprint is not).
+
+**§3.2 a mixed group has no ratio.** Four R15s - two convex, two concave -
+answered `net 0.0000 mm3 - 0.00x`: accurate, and it reads like a failure. When
+the per-edge readings exist (the one-at-a-time path) the reply now splits them
+(`net removed 7.7257 mm3 (2 edge(s) removed 73.3938, 1 edge(s) added 65.6682)`)
+and prints no ratio at all; when the batch succeeded in one rebuild there are no
+per-edge numbers, so a net under 0.5x is labelled `MIXED SIGNS` with the reason
+and the way to get per-edge readings. The over-cut check was already per edge.
+
+**§3.3 the census, in one call.** `catia_list_faces(group_by='radius')` answers
+planar / cylindrical by radius / toroidal / spherical / conical / other with
+count AND area per bucket. The report had to write that aggregation around the
+per-face listing. Its own numbers are the argument for comparing buckets rather
+than totals: planar 11 against 11 and cylindrical 30 against 30 matched exactly,
+and the whole 12-face difference sat in the toroidal bucket where CATIA merged
+tangent faces.
+
+**§3.4 resolve_only is a parse, not a batch.** It builds nothing, so a missed
+anchor refusing the call only threw away the rows that did match, and the caller
+had to ask again with `on_anchor_miss='skip'` - whose meaning ("skip when
+building") is backwards for a parse. `resolve_only=true` now implies `skip`
+unless the caller says otherwise.
+
+**§4 the warning leads.** Rebuilding a part that an open assembly uses breaks its
+instances (part number and reference answer None, and reopening does not repair
+them). The reply already explained this at the end of a long sentence; the report
+rebuilt a part with 2 instances and never saw it. It is now the first line:
+`WARNING: this REBUILT a file that 2 instance(s) in an open assembly point at...`.
+
+Also: `catia_fillet`'s group ratios, the census and the retry advice are all in
+the schema, so a caller reads them before the call rather than after it.
+
+Tests: 2664 (11 new). B30 acceptance: 10/10 on `scripts/b30_v0506_acceptance.py`.
+
 ## [0.3.167] — 2026-12-02 · a concave fillet is measured too, and the order is measured
 
 Two things came out of continuing the 2026-12-02 report past what 0.3.166 fixed.

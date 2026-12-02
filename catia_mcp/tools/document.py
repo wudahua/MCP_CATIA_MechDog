@@ -702,10 +702,11 @@ class DocumentTools:
         # the same file again" case. Same facts, past tense - the overwrite is
         # about to happen rather than blocked.
         overwrite_note = ""
+        overwrite_facts: dict[str, Any] | None = None
         if file_path and overwrite and os.path.isfile(str(file_path)):
+            overwrite_facts = self._referenced_assemblies(str(file_path), docs)
             overwrite_note = self._reference_warning(
-                str(file_path), self._referenced_assemblies(str(file_path), docs),
-                occurred=True)
+                str(file_path), overwrite_facts, occurred=True)
         doc = docs.Add("Part")
         # A fresh part has no sketches; carrying the previous part's would make
         # the first pad/pocket in this document use the wrong profile.
@@ -845,11 +846,38 @@ class DocumentTools:
                     f"FILE name '{file_name}', not the part name"
                     + (f" '{shown}'" if shown and shown != file_name else "")
                     + ".")
-        return (f"Created new Part document: '{part_name}'"
+        return (self._rebuild_warning_lead(overwrite_facts)
+                + f"Created new Part document: '{part_name}'"
                 + (f" [{part_number}]" if part_number else "")
                 + f".{note}{saved}{hint}{fallback_note}"
                 + self._name_collision_note(doc)
                 + overwrite_note)
+
+    @staticmethod
+    def _rebuild_warning_lead(facts: dict[str, Any] | None) -> str:
+        """The overwrite warning, FIRST, when it applies.
+
+        The detail was already in the reply - measured 0.3.x, ``_reference_warning``
+        appends it to a sentence that is already long - and the 2026-12-02 report
+        (§4) rebuilt a part its assembly used and never saw it: "that sentence is
+        only in catia_replace_component's description, and you have to have
+        stepped on it already to read that tool". A rebuild that breaks N
+        instances does not belong at the end of a paragraph.
+        """
+        if not facts:
+            return ""
+        total = facts.get("total") or 0
+        unreadable = facts.get("unreadable") or 0
+        if total:
+            who = f"{total} instance(s)"
+        elif unreadable:
+            who = f"{unreadable} instance(s) whose reference is already unreadable"
+        else:
+            return ""
+        return (f"WARNING: this REBUILT a file that {who} in an open assembly "
+                "point at. Those instances are broken now (their part number and "
+                "reference answer None) - the repair is one catia_replace_component "
+                "call per part, quoted at the end of this reply. ")
 
     def _referenced_assemblies(self, path: str, docs: Any) -> dict[str, Any] | None:
         """The open assemblies that hold instances of ``path``, or ``None``.

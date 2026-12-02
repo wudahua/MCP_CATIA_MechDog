@@ -2472,6 +2472,25 @@ class PartDesignTools:
                                 "faces."
                             ),
                         },
+                        "group_by": {
+                            "type": "string",
+                            "enum": ["radius"],
+                            "description": (
+                                "group_by='radius' answers a CENSUS instead of a "
+                                "listing: planar / cylindrical by radius / "
+                                "toroidal / spherical / conical / other, each "
+                                "with its face count and total area, plus the "
+                                "part's own totals. This is the bucket shape the "
+                                "2026-12-02 report (§3.3) asked for - it had to "
+                                "write a script around catia_list_faces to get "
+                                "it, and its source model's own census is in "
+                                "exactly this form. Counts alone are not "
+                                "comparable across kernels (CATIA merges tangent "
+                                "faces: 50 here against 62 in the source model, "
+                                "with planar 11=11 and cylindrical 30=30), so "
+                                "compare the buckets, not the total."
+                            ),
+                        },
                     },
                 },
             },
@@ -2551,7 +2570,8 @@ class PartDesignTools:
                 return self._split_solid(arguments)
             case "catia_list_faces":
                 return self._list_faces(arguments.get("body_name"),
-                                        bool(arguments.get("geometry", True)))
+                                        bool(arguments.get("geometry", True)),
+                                        arguments.get("group_by"))
             case "catia_list_edges":
                 return self._list_edges(
                     arguments.get("min_length"), arguments.get("max_length"),
@@ -5120,10 +5140,18 @@ class PartDesignTools:
             specs = list(names)
             if args.get("edge_name"):
                 specs.append(args["edge_name"])
+            resolve_only = bool(args.get("resolve_only"))
+            # resolve_only makes no feature, so there is nothing to "skip": a miss
+            # that refuses the call only throws away the rows that DID match, and
+            # the caller then has to ask again with skip (reported 2026-12-02,
+            # §3.4 - "the semantics are the wrong way round for a parse-only
+            # call"). One pass returns every row with its own status instead.
+            on_miss = str(args.get("on_anchor_miss")
+                          or ("skip" if resolve_only else "fail"))
             return self._edges_by_anchor(
                 args["radius"], specs, anchors, tol, self._propagation(args),
-                kind="fillet", on_miss=str(args.get("on_anchor_miss") or "fail"),
-                resolve_only=bool(args.get("resolve_only")), **extra)
+                kind="fillet", on_miss=on_miss,
+                resolve_only=resolve_only, **extra)
         if len(names) > 1 or (names and not args.get("edge_name")):
             return self._fillet_many(args["radius"], list(names),
                                      self._propagation(args), **extra)
@@ -5740,6 +5768,12 @@ class PartDesignTools:
         # once - but the total is enough to know the answer is wrong, and the
         # per-edge retry below then measures each edge separately.
         removed_total: float | None = None
+        # WHICH WAY EACH EDGE MOVED, because the net of a mixed group says
+        # nothing. A concave fillet adds what a convex one removed, so four R15s
+        # answered "net 0.0000 - 0.00x" (2026-12-02 report, §3.2): a number that
+        # reads like a failure everywhere else and is the correct answer here.
+        taken = put_back = 0.0
+        taken_edges = put_edges = 0
         if verify and not rebuild_error and created:
             volume_after = self._solid_volume_mm3(part, body)
             if volume_before is not None and volume_after is not None:
@@ -5833,6 +5867,12 @@ class PartDesignTools:
                             continue
                         removed_total = (cut if removed_total is None
                                          else removed_total + cut)
+                        if cut >= 0:
+                            taken += cut
+                            taken_edges += 1
+                        else:
+                            put_back -= cut
+                            put_edges += 1
                 done.append(name)
                 if feature is not None:
                     created.append(feature)
@@ -5863,6 +5903,9 @@ class PartDesignTools:
                          "way - catia_list_edges lists them all with length and "
                          "bounding faces")
             head += self._rejection_reason([n for n, _ in failed])
+            retry = self._retry_later_hint(failed)
+            if retry:
+                head += retry
             hint = self._coplanar_hint([n for n, _ in failed])
             if hint:
                 head += hint
@@ -5876,8 +5919,11 @@ class PartDesignTools:
             # measured" there would be false: the reading is the over-cut below.
             head += ((" [volume: measured for every edge; the OVER-CUT below is "
                       "what the reading said]") if overcut and removed_total is None
-                     else self._volume_note(removed_total, budget,
-                                            unreadable=volume_before is None))
+                     else self._volume_note(
+                         removed_total, budget,
+                         unreadable=volume_before is None,
+                         split=(taken_edges, put_edges, taken, put_back),
+                         edges=len(names)))
         if overcut:
             # A FAILURE STATE, always reported as one. 0.3.165 answered
             # "1/1 edge(s) done" for a fillet that removed 8.6x what the edge
@@ -5988,7 +6034,9 @@ class PartDesignTools:
 
     @staticmethod
     def _volume_note(removed: float | None, budget: float | None,
-                     unreadable: bool = False) -> str:
+                     unreadable: bool = False,
+                     split: tuple[int, int, float, float] | None = None,
+                     edges: int = 0) -> str:
         """What the call actually took off, beside what it was allowed to.
 
         Published on EVERY verified call, not only on the over-cut: a caller who
@@ -6002,12 +6050,63 @@ class PartDesignTools:
         if removed is None:
             return " [volume: not measured, so no over-cut check ran]"
         word = "removed" if removed >= 0 else "added"
+        if split and split[0] and split[1]:
+            # Both directions in one call. The net is still published - it is what
+            # the body did - but a RATIO on it would compare a sum of additions and
+            # removals against a sum of estimates, which is not a fillet's size.
+            got_removed, got_added = split[2], split[3]
+            return (f" [volume: net {word} {abs(removed):.4f} mm3 "
+                    f"({split[0]} edge(s) removed {got_removed:.4f}, "
+                    f"{split[1]} edge(s) added {got_added:.4f}); no ratio - a net "
+                    "of mixed signs is not a fillet's size, and the over-cut check "
+                    "runs per edge, not on this number]")
         if budget is None:
             return (f" [volume: {word} {abs(removed):.4f} mm3; no estimate for "
                     "these edges, so the ratio is unknown]")
         ratio = abs(removed) / budget if budget else 0.0
-        return (f" [volume: {word} {abs(removed):.4f} mm3 where these edges can "
+        note = (f" [volume: {word} {abs(removed):.4f} mm3 where these edges can "
                 f"account for {budget:.4f} - {ratio:.2f}x]")
+        if edges > 1 and ratio < 0.5:
+            # No per-edge volumes here (the batch builds every feature before one
+            # rebuild), so the only honest reading of a near-zero net is "some of
+            # these pushed the other way": a concave fillet adds material.
+            note += (" [a net this small across "
+                     f"{edges} edge(s) is what MIXED SIGNS look like - a concave "
+                     "fillet adds what a convex one removed - so this ratio says "
+                     "nothing about any single edge; one edge per call gives the "
+                     "per-edge numbers]")
+        return note
+
+    @staticmethod
+    def _retry_later_hint(failed: list[tuple[str, str]]) -> str:
+        """The refusals that are about the CURRENT topology, not about the edge.
+
+        Reported 2026-12-02 (§3.1): four top-face edges in one call - the +x pair
+        built, then the -x pair's ends became three-face corners and UpdateObject
+        failed, including through the one-at-a-time retry (same topology, tried
+        again). After the R15 feature had trimmed those edges from 31.0000 mm to
+        19.0000 mm, the same two built 2/2 at 0.99x. Nothing in the reply said the
+        refusal could be temporary, so the only reading available was "these edges
+        cannot be filleted" - and that cost the reporter 10 mm3 of the part.
+
+        Only UpdateObject failures get this sentence. A refusal CATIA explains as
+        a geometric impossibility ("no material to remove", an edge too short for
+        the radius) is not made better by waiting for the next feature, and saying
+        it is would send the caller back with the same call.
+        """
+        late = [name for name, why in failed if "UpdateObject" in str(why or "")]
+        if not late:
+            return ""
+        shown = "; ".join(late[:6])
+        if len(late) > 6:
+            shown += f"; and {len(late) - 6} more"
+        return (". NOT FINAL: the edge(s) that failed on UpdateObject - " + shown +
+                " - failed on this TOPOLOGY, not on geometry. A later feature that "
+                "cuts or trims them moves the vertex they end on. Measured on the "
+                "2026-12-02 report's part: 2 of 4 top-face edges refused at 31.0000 "
+                "mm, then the same 2 built 2/2 at 0.99x once the R15 had trimmed "
+                "them to 19.0000 mm. The names above carry their fingerprints, so "
+                "send them again after the next feature without re-listing")
 
     def _raise_batch_failure(self, label: str, value: float,
                              names: list[str], done: list[str],
@@ -13336,8 +13435,73 @@ class PartDesignTools:
         cells = topology_cells(self.conn, body, kind)
         return cells, len(cells)
 
+    @staticmethod
+    def _face_census(faces: list[dict[str, Any]],
+                     raw_total: int | None = None) -> dict[str, Any]:
+        """Faces grouped by analytic type, with count and area per bucket.
+
+        The bucketing the 2026-12-02 report (§3.3) asked for, split out from
+        `_list_faces` so it can be tested without CATIA: the report had to write
+        this aggregation itself, and its source model's own census (planar /
+        cylindrical by radius / toroidal) is in exactly this shape. On its P01
+        the two big buckets matched exactly - planar 11 against 11, cylindrical
+        30 against 30 - and the whole 12-face difference sat in the toroidal
+        bucket, where CATIA had merged 12 tangent faces into their neighbours.
+        """
+        buckets: dict[str, dict[str, Any]] = {}
+        total_area = 0.0
+        for entry in faces:
+            raw = str(entry.get("type") or "Face")
+            word = raw[:-4].lower() if raw.lower().endswith("face") else raw.lower()
+            radius = entry.get("radius_mm")
+            if word == "planar":
+                key = "planar"
+            elif word == "cylindrical" and radius is not None:
+                # radius is the thing that identifies a cylinder: the report's own
+                # census is "r=17: 4 faces, r=3: 14", and two different cylinders
+                # in one bucket would hide a missing one.
+                key = f"cylindrical r={float(radius):g}"
+            elif word in ("cylindrical", "toroidal", "spherical", "conical"):
+                # A torus's .Radius is its tube radius, not a size that identifies
+                # the face, so these group by TYPE: the report compares them as
+                # one bucket ("环面及其他 21"), and that is the comparable unit.
+                key = word
+            else:
+                key = f"other {raw}"
+            bucket = buckets.setdefault(key, {"faces": 0, "area_mm2": 0.0})
+            bucket["faces"] += 1
+            area = float(entry.get("area_mm2") or 0.0)
+            bucket["area_mm2"] = round(bucket["area_mm2"] + area, 3)
+            total_area += area
+        return {
+            "count": len(faces),
+            "total_area_mm2": round(total_area, 3),
+            "buckets": buckets,
+            "group_by": "radius",
+            "raw_total": raw_total,
+            "note": (
+                "A COUNT of all faces is not comparable across kernels: CATIA "
+                "MERGES tangent faces into one, so the same part can answer 50 "
+                "here and 62 in the model it was rebuilt from (measured on the "
+                "2026-12-02 report's P01: planar 11 against 11 and cylindrical "
+                "30 against 30 matched exactly, and the whole 12-face difference "
+                "sat in the toroidal bucket). Compare the buckets, not the total, "
+                "and treat a bucket's AREA as the check that the merge kept the "
+                "surface."),
+        }
+
     def _list_faces(self, body_name: str | None = None,
-                    with_geometry: bool = True) -> str:
+                    with_geometry: bool = True,
+                    group_by: str | None = None) -> str:
+        if group_by and str(group_by).lower() != "radius":
+            # Refused before CATIA is touched: a typo in a grouping does not need
+            # a connection to answer, and a caller without CATIA gets the same
+            # sentence as one with it.
+            raise ArgumentRejected(
+                f"group_by='{group_by}' is not a grouping this tool knows. The "
+                "only one is 'radius' (planar / cylindrical by radius / toroidal "
+                "/ spherical / conical / other, with count and area per bucket).",
+                code="INVALID_ARGUMENT", stage="validate")
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         body = self._prepare_body(part)
@@ -13386,6 +13550,8 @@ class PartDesignTools:
 
         if not faces:
             return "No faces found on the final shape"
+        if group_by:
+            return json.dumps(self._face_census(faces, raw_total), indent=2)
         payload: dict[str, Any] = {
             "count": len(faces),
             "raw_total": raw_total,
