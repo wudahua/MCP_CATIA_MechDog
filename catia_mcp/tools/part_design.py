@@ -77,6 +77,21 @@ _EDGE_ANCHOR_PROPERTIES: dict[str, Any] = {
             "coordinate should not cost 20 round trips."
         ),
     },
+    "resolve_only": {
+        "type": "boolean",
+        "default": False,
+        "description": (
+            "Match the anchors and STOP - build nothing, return JSON. Each row "
+            "carries {anchor, edge, fingerprint, length_mm, bounded_by, "
+            "distance_mm, status}. Matching costs one measurement per anchor per "
+            "edge of the body (46 ms each on the 91-edge part in the 2026-12-02 "
+            "report, 3.3 s for one anchor), and every call that takes anchors "
+            "pays it again - so a caller with a coordinate table should resolve "
+            "ONCE here, then address the edges by 'fingerprint', which needs no "
+            "sweep at all. Nothing is created, so this is safe to run against a "
+            "part you are not ready to change."
+        ),
+    },
 }
 
 
@@ -908,15 +923,44 @@ class PartDesignTools:
                         "propagation": {
                             "type": "string",
                             "description": (
-                                "'none' (default since 0.3.7) fillets exactly the edges "
-                                "given. 'tangency' is CATIA's own default and runs the "
-                                "fillet along every tangent-continuous edge - on a "
-                                "smooth chain that is the whole boundary, not the edge "
-                                "you asked for. It is still right when the spec really "
-                                "means 'round this whole lip'."
+                                "How far the fillet may run past the edge you named. "
+                                "CATIA exposes exactly TWO modes and NEITHER of them "
+                                "means 'this edge and no other' (read from "
+                                "PartTypeLib.tlb on B30 2026-12-02: "
+                                "catMinimalFilletEdgePropagation = 0, "
+                                "catTangencyFilletEdgePropagation = 1 - there is no "
+                                "third value, and 2 is refused with E_INVALIDARG). "
+                                "'minimal' (the default) stops where the radius can no "
+                                "longer be held; on a chain that is SMOOTH all the way "
+                                "that is further than it sounds - measured on the "
+                                "2026-12-02 report's own part, a 10 mm edge whose "
+                                "analytic removal is 19.31 mm3 removed 165.57 mm3, "
+                                "i.e. 85.7 mm of R3 edge, because its upper end lands "
+                                "on a tangency seam and CATIA kept going along it. "
+                                "'tangency' runs to the end of every tangent-continuous "
+                                "edge: same edge, same radius, 496.49 mm3 (25.7x). "
+                                "Because neither mode can promise one edge, every "
+                                "fillet is now measured after it builds and an over-cut "
+                                "is ROLLED BACK instead of reported as success - see "
+                                "allow_overcut."
                             ),
-                            "enum": ["tangency", "none"],
-                            "default": "none",
+                            "enum": ["minimal", "none", "tangency"],
+                            "default": "minimal",
+                        },
+                        "allow_overcut": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Build the fillet even when it removes more material "
+                                "than the named edges can account for. The default is "
+                                "to roll such a fillet back and fail, because 'the tool "
+                                "cut 8.6x what the edge supports and answered ok:true' "
+                                "is the most expensive reply this tool can give: the "
+                                "2026-12-02 reporter only found it by subtracting "
+                                "volumes by hand. Pass true when the chain is what you "
+                                "actually want, or when the edge is on a body whose "
+                                "volume cannot be read."
+                            ),
                         },
                         "max_edges": {
                             "type": "integer",
@@ -1044,6 +1088,21 @@ class PartDesignTools:
                                 "Up to this many edges each one is retried on its "
                                 "own when the batch rebuild fails; above it only "
                                 "the batch is attempted and the reply says so."
+                            ),
+                        },
+                        "allow_overcut": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Build the bevel even when it removes more "
+                                "material than the named edges can account for. "
+                                "Same rule and same floor as catia_fillet: an "
+                                "over-cut is rolled back and reported as "
+                                "FILLET_OVERCUT by default. Only the two-distance "
+                                "form (length + length2) has an estimate; a "
+                                "length/angle bevel is measured and published but "
+                                "not refused, because its removed area depends on "
+                                "which face the length is measured along."
                             ),
                         },
                         **_EDGE_ANCHOR_PROPERTIES,
@@ -2605,6 +2664,8 @@ class PartDesignTools:
     def _anchors_to_edges(
         self, body: Any, anchors: list[list[float]], tol: float,
         on_miss: str = "fail", sweep: float | None = None,
+        lengths_out: list[float | None] | None = None,
+        records_out: list[dict[str, Any]] | None = None,
     ) -> tuple[list[str], list[Any], str, list[dict[str, Any]]]:
         """Map anchor coordinates to edges by minimum distance.
 
@@ -2662,6 +2723,24 @@ class PartDesignTools:
         missed: list[dict[str, Any]] = []
         ambiguous: list[dict[str, Any]] = []
         seen: set[int] = set()
+
+        def describe(entry: dict[str, Any]) -> dict[str, Any]:
+            """Fill the length and the fingerprint of one row, once.
+
+            Both are needed by the reply now: the sentence quotes the
+            fingerprint (so the caller can address the edge without another
+            30-second listing) and the ratio needs the length. The measurable is
+            already in hand from the sweep above, so this is a property read.
+            """
+            if entry["length"] is None:
+                entry["length"] = self._cell_measure(
+                    spa, entry["cell"], "Length",
+                    measurable=entry.get("measurable"))
+            if not entry.get("fingerprint"):
+                entry["fingerprint"] = edge_fingerprint(entry["bounded_by"],
+                                                        entry["length"])
+            return entry
+
         probe = self._edge_probe_points(part, body)
         point_refs: dict[int, Any] = {}
         try:
@@ -2698,27 +2777,36 @@ class PartDesignTools:
                     # One length, because the caller's next move is to aim at
                     # this edge: the measurable is already in hand, so this is a
                     # property read, not another 53 ms pass.
-                    if entry["length"] is None:
-                        entry["length"] = self._cell_measure(
-                            spa, entry["cell"], "Length",
-                            measurable=entry.get("measurable"))
-                    missed.append({
+                    describe(entry)
+                    miss = {
                         "anchor": [round(float(v), 6) for v in anchor],
                         "nearest_edge": entry["name"],
                         "nearest_length_mm": (
                             None if entry["length"] is None else
                             round(entry["length"], 4)),
+                        "nearest_fingerprint": entry.get("fingerprint"),
+                        "bounded_by": list(entry["bounded_by"]),
                         "distance_mm": round(best_distance, 4),
-                    })
+                        "status": "missed",
+                    }
+                    missed.append(miss)
+                    if records_out is not None:
+                        records_out.append(dict(miss))
                     continue
                 near = [d for d in dists[1:]
                         if d[0] <= tol and abs(d[0] - best_distance) < 1e-6]
                 if near:
-                    ambiguous.append({
+                    record = {
                         "anchor": [round(float(v), 6) for v in anchor],
                         "candidates": [entry["name"]] + [table[i]["name"] for _, i in near],
+                        "candidate_fingerprints": [describe(entry).get("fingerprint")]
+                        + [describe(table[i]).get("fingerprint") for _, i in near],
                         "distance_mm": round(best_distance, 4),
-                    })
+                        "status": "ambiguous",
+                    }
+                    ambiguous.append(record)
+                    if records_out is not None:
+                        records_out.append(dict(record))
                     continue
                 if best_index in seen:
                     report.append(
@@ -2728,8 +2816,21 @@ class PartDesignTools:
                     continue
                 seen.add(best_index)
                 matches.append(best_index)
+                describe(entry)
                 report.append(
-                    f"Anchor {anchor} -> {entry['name']} @ {best_distance:.4f} mm")
+                    f"Anchor {anchor} -> {entry['name']} "
+                    f"({entry['fingerprint']}) @ {best_distance:.4f} mm")
+                if records_out is not None:
+                    records_out.append({
+                        "anchor": [round(float(v), 6) for v in anchor],
+                        "edge": entry["name"],
+                        "fingerprint": entry.get("fingerprint"),
+                        "length_mm": (None if entry["length"] is None
+                                      else round(entry["length"], 4)),
+                        "bounded_by": list(entry["bounded_by"]),
+                        "distance_mm": round(best_distance, 4),
+                        "status": "matched",
+                    })
         finally:
             # The probe set is deleted here. Its points are scratch objects in a
             # throwaway geometrical set; the solid's topology is untouched, and
@@ -2738,6 +2839,8 @@ class PartDesignTools:
             probe.close()
 
         trouble = self._anchor_trouble_text(missed, ambiguous, tol)
+        if trouble and missed:
+            trouble += self._fillet_gap_hint(body, missed)
         if trouble and on_miss != "skip":
             # The candidates travel in `data` as well as in the sentence: a caller
             # correcting coordinates by hand reads the sentence, a caller
@@ -2782,8 +2885,10 @@ class PartDesignTools:
         # 140-face part (2026-11-19 report, P1-4).
         for index in matches:
             entry = table[index]
-            labels.append(f"{entry['name']} (by anchor)")
+            labels.append(f"{entry['name']} ({entry.get('fingerprint')})")
             refs.append(entry["cell"].Reference)
+            if lengths_out is not None:
+                lengths_out.append(entry["length"])
         clash = self._clash_note(table, matches, spa, sweep)
         return (labels, refs,
                 "Edge anchors: " + "; ".join(report) + "." + clash, table)
@@ -2881,6 +2986,61 @@ class PartDesignTools:
         if not refs:
             return fallback
         return labels, refs
+
+    @staticmethod
+    def _fillet_gap_hint(body: Any, missed: list[dict[str, Any]]) -> str:
+        """When an anchor is exactly one fillet radius from every edge, say so.
+
+        The 2026-12-02 report (§3) watched the same coordinate resolve "at
+        0.0000 mm" and then "3.0 mm from the nearest edge" three calls later, and
+        nothing in the reply explained the move. The explanation is geometric: an
+        R3 fillet on that edge REPLACES the sharp edge with two tangent seams
+        3.0 mm either side, so the coordinate is now 3.0 mm from everything. That
+        is the reason the drift is always the radius and never a random offset -
+        and it also says the cure, which is not a better coordinate.
+
+        Read from the tree, not guessed: every Fillet in the body answers
+        `.Radius.Value`, and the comparison is against those numbers.
+        """
+        radii: list[tuple[str, float]] = []
+        try:
+            shapes = body.Shapes
+            for i in range(1, shapes.Count + 1):
+                shape = shapes.Item(i)
+                try:
+                    radii.append((str(shape.Name), float(shape.Radius.Value)))
+                except Exception:       # noqa: BLE001 - not every feature has one
+                    continue
+        except Exception:               # noqa: BLE001 - the hint is optional
+            return ""
+        if not radii:
+            return ""
+        hits = []
+        for row in missed:
+            distance = abs(float(row.get("distance_mm") or 0.0))
+            if distance <= 0:
+                continue
+            for name, radius in radii:
+                if radius > 0 and abs(distance - radius) <= max(0.02, 0.01 * radius):
+                    hits.append((distance, name, radius))
+                    break
+        if not hits:
+            return ""
+        distance, name, radius = hits[0]
+        listed = ", ".join(sorted({f"'{n}' at R{r:g}" for _, n, r in hits[:4]}))
+        many = f"{len(hits)} of these anchors are" if len(hits) > 1 else (
+            "one of these anchors is")
+        return (f" WHY THE NUMBER IS THE RADIUS: {many} "
+                f"{distance:.4f} mm from every edge, and this body has {listed}. "
+                f"A fillet REPLACES the sharp edge with two tangent seams "
+                f"{radius:g} mm either side, so the coordinate is no longer on an "
+                "edge at all - it is in the middle of the round. That is why the "
+                "gap comes back as the radius instead of as a random offset, and "
+                "no better coordinate will fix it. Either address the fillet's own "
+                "boundary edges (catia_list_edges lists them, they are the ones "
+                "bounded by the Fillet.N), or delete that fillet and round the "
+                "whole chain in ONE call (edge_names=[...]) so no intermediate "
+                "sharp edge is needed")
 
     @staticmethod
     def _anchor_trouble_text(missed: list[dict[str, Any]],
@@ -4838,6 +4998,7 @@ class PartDesignTools:
 
     def _resolve_edge_specs(self, body: Any, specs: list[Any],
                             table: list[dict[str, Any]] | None = None,
+                            lengths_out: list[float | None] | None = None,
                             ) -> tuple[list[str], list[Any]]:
         """Resolve edge references against the body as it is *now*.
 
@@ -4883,6 +5044,11 @@ class PartDesignTools:
             fill([entry])       # the label quotes the length, so one row is read
             labels.append(f"{entry['name']} ({entry['fingerprint']})")
             refs.append(entry["cell"].Reference)
+            if lengths_out is not None:
+                # The length is already in hand from the label, so the mm3 an edge
+                # can give up costs nothing extra to collect - and without it the
+                # over-cut check has nothing to compare against.
+                lengths_out.append(entry["length"])
         return labels, refs
 
     @classmethod
@@ -4945,23 +5111,29 @@ class PartDesignTools:
         if isinstance(names, str):
             names = [names]
         anchors, tol = self._anchor_args(args)
+        # ONLY WHEN SET. A new keyword breaks every stand-in for these three
+        # methods (a three-argument lambda is what the tests use), so the default
+        # call keeps the shape it always had - the same rule 0.3.152 adopted for
+        # the measurement keyword.
+        extra = {"allow_overcut": True} if args.get("allow_overcut") else {}
         if anchors:
             specs = list(names)
             if args.get("edge_name"):
                 specs.append(args["edge_name"])
             return self._edges_by_anchor(
                 args["radius"], specs, anchors, tol, self._propagation(args),
-                kind="fillet", on_miss=str(args.get("on_anchor_miss") or "fail"))
+                kind="fillet", on_miss=str(args.get("on_anchor_miss") or "fail"),
+                resolve_only=bool(args.get("resolve_only")), **extra)
         if len(names) > 1 or (names and not args.get("edge_name")):
             return self._fillet_many(args["radius"], list(names),
-                                     self._propagation(args))
+                                     self._propagation(args), **extra)
         target = args.get("edge_name")
         if target is None:
             return self._fillet_all_edges(args["radius"],
                                           self._propagation(args),
-                                          self._edge_budget(args))
+                                          self._edge_budget(args), **extra)
         return self._fillet_one(args["radius"], target,
-                                self._propagation(args))
+                                self._propagation(args), **extra)
 
     #: Above this many edges the all-edges path stops after ONE batch attempt.
     #: Measured on B30 2026-11-12, with the batch path's single resolve: the
@@ -5034,7 +5206,7 @@ class PartDesignTools:
             ])
 
     def _fillet_all_edges(self, radius: float, propagation: int,
-                          limit: int) -> str:
+                          limit: int, allow_overcut: bool = False) -> str:
         """Fillet every edge of the body by ENUMERATING them.
 
         WHAT THE OLD PATH DID, measured on B30 2026-11-12. Leaving ``edge_name``
@@ -5120,7 +5292,9 @@ class PartDesignTools:
         started = time.perf_counter()
         try:
             reply = self._fillet_many(radius, specs, propagation,
-                                      sequential_retry=sequential, strict=True)
+                                      sequential_retry=sequential, strict=True,
+                                      **({"allow_overcut": True}
+                                         if allow_overcut else {}))
         except CodedError as refusal:
             enriched = self._as_enumerated(refusal, total, "fillet")
             enriched.args = (head + str(enriched),)
@@ -5165,24 +5339,54 @@ class PartDesignTools:
                          anchors: list[list[float]], tol: float,
                          propagation: int, kind: str = "fillet",
                          angle: float = 45.0, on_miss: str = "fail",
-                         length2: float | None = None) -> str:
-        """Fillet/chamfer a list of coordinate anchors instead of edge names."""
+                         length2: float | None = None,
+                         allow_overcut: bool = False,
+                         resolve_only: bool = False) -> str:
+        """Fillet/chamfer a list of coordinate anchors instead of edge names.
+
+        ``resolve_only`` answers the mapping and builds nothing - the 2026-12-02
+        report (§4) paid 3.3 s per call to match one coordinate against every
+        edge, and a 14-edge batch that failed and retried paid it 28 times. With
+        this, a caller matches once, takes the fingerprints, and addresses the
+        rest of the work by fingerprint (which costs no sweep at all).
+        """
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         body = self._prepare_body(part)
         sf = part.ShapeFactory
 
         resolve_started = time.perf_counter()
+        lengths: list[float | None] = []
+        records: list[dict[str, Any]] = []
         labels, refs, report, table = self._anchors_to_edges(
-            body, anchors, tol, on_miss=on_miss, sweep=value)
+            body, anchors, tol, on_miss=on_miss, sweep=value,
+            lengths_out=lengths, records_out=records)
         if specs:
-            more_labels, more_refs = self._resolve_edge_specs(body, specs,
-                                                              table=table)
+            more_lengths: list[float | None] = []
+            more_labels, more_refs = self._resolve_edge_specs(
+                body, specs, table=table, lengths_out=more_lengths)
             labels = more_labels + labels
             refs = more_refs + refs
+            lengths = more_lengths + lengths
         resolve_ms = int((time.perf_counter() - resolve_started) * 1000)
         timings: dict[str, int] = {"resolve_ms": resolve_ms,
                                    "edge_count": len(table)}
+        if resolve_only:
+            self._clear_selection()
+            return json.dumps({
+                "resolved": records,
+                "edge_count": len(table),
+                "resolve_ms": resolve_ms,
+                "anchor_tol": tol,
+                "note": ("Nothing was built: 'resolve_only' stops after the "
+                         "matching. Feed the 'fingerprint' of each row back to "
+                         "catia_fillet / catia_chamfer - a fingerprint resolves "
+                         "against one edge and skips the sweep that costs this "
+                         "call its milliseconds per edge. 'status' says matched / "
+                         "missed / ambiguous / duplicate; only 'matched' rows "
+                         "were on the way to becoming a feature."),
+                "report": report,
+            }, ensure_ascii=False, indent=2)
 
         if kind == "chamfer":
             # mode 0 = catLengthLength, so the 6th argument is a SECOND LENGTH.
@@ -5194,7 +5398,12 @@ class PartDesignTools:
             def add(ref: Any) -> Any:
                 return sf.AddNewChamfer(
                     ref,
-                    1,        # catTangencyChamferPropagation
+                    # catMinimalChamfer = 1 - NOT the tangency value, whatever
+                    # the comment said before 0.3.166. Read from PartTypeLib.tlb
+                    # on B30 2026-12-02: catTangencyChamfer = 0,
+                    # catMinimalChamfer = 1. Kept as it was, so no chamfer changes
+                    # shape; only the sentence about it was wrong.
+                    1,
                     mode,     # 0 = length/length, 1 = length/angle
                     0,        # catNoReverseChamfer
                     value,
@@ -5207,9 +5416,25 @@ class PartDesignTools:
                     ref, propagation, value)
             label = "Fillet R"
 
+        # What each edge can legitimately give up, so the call can be measured.
+        # Chamfers in length/angle mode have no closed-form estimate here (the
+        # removed area depends on which face the length is measured along), so
+        # they pass None and the reply says the ratio is unknown instead of
+        # inventing one.
+        if kind == "chamfer":
+            estimates = ([self._bevel_removal_mm3(value, length2, length)
+                          for length in lengths] if length2 else
+                         [None for _ in lengths])
+        else:
+            estimates = [self._round_removal_mm3(value, length)
+                         for length in lengths]
         try:
             out = self._apply_fillets(value, labels, refs, add, part=part,
                                       label=label,
+                                      body=body,
+                                      estimates=estimates,
+                                      allow_overcut=allow_overcut,
+                                      enforce=propagation != self._PROPAGATION["tangency"],
                                       # THE RETRY MUST RE-RESOLVE THE ANCHORS, not
                                       # re-use the references it already has.
                                       # `resolve` is only called after a failed
@@ -5254,22 +5479,53 @@ class PartDesignTools:
                     if per_edge >= 8 else ""))
         return out + " " + report + spent
 
-    @staticmethod
-    def _propagation(args: dict[str, Any]) -> int:
-        """CATIA edge-propagation enum: 0 = only the given edges, 1 = tangency.
+    #: `CatFilletEdgePropagation`, read out of PartTypeLib.tlb on B30 on
+    #: 2026-12-02 (pythoncom.LoadTypeLib, the enum's own type info):
+    #:     catMinimalFilletEdgePropagation = 0
+    #:     catTangencyFilletEdgePropagation = 1
+    #: 0.3.165 called 0 "only the given edges" and told the caller that
+    #: propagation='none' fillets exactly what it was given. That is not what 0
+    #: does and there is no value that does it: on the 2026-12-02 report's part a
+    #: 10 mm edge at R3 removed 165.5690 mm3 under 0 (8.57x its analytic 19.3142)
+    #: and 496.4937 mm3 under 1, while 2 is refused by the factory call itself
+    #: with E_INVALIDARG. 'none' is kept as an ALIAS of 'minimal' so that no
+    #: caller's script starts failing over a name, but the reply no longer
+    #: promises something the API cannot deliver.
+    _PROPAGATION = {"minimal": 0, "none": 0, "tangency": 1}
+    #: `CatChamferPropagation`, same type library, same day:
+    #:     catTangencyChamfer = 0, catMinimalChamfer = 1
+    #: Chamfers have always been built with 1, i.e. MINIMAL - the code comment
+    #: said "catTangencyChamferPropagation" and was wrong about its own argument.
+    _CHAMFER_PROPAGATION = {"minimal": 1, "none": 1, "tangency": 0}
 
-        The default is 0 (off) since 0.3.7: with tangency on, selecting one edge
-        of a tangent chain fillets the whole chain, which is a silent way to cut
-        geometry nobody asked for - reported 2026-10-23 from a part where a
-        10-edge batch reached a non-target edge and broke the part's symmetry.
-        Pass ``"propagation": "tangency"`` to get the old behaviour.
+    @classmethod
+    def _propagation(cls, args: dict[str, Any], kind: str = "fillet") -> int:
+        """`propagation` -> the value CATIA's call takes, or refuse.
+
+        Unknown names used to be silently read as 0, so a typo chose a mode
+        instead of reporting one. There are only two values, both measured, so
+        anything else is a caller mistake that costs nothing to catch.
         """
-        return 1 if args.get("propagation") == "tangency" else 0
+        table = (cls._CHAMFER_PROPAGATION if kind == "chamfer"
+                 else cls._PROPAGATION)
+        raw = args.get("propagation")
+        if raw is None:
+            return table["minimal"]
+        key = str(raw).strip().lower()
+        if key not in table:
+            raise ArgumentRejected(
+                f"propagation={raw!r} is not a mode this build has. It takes "
+                f"{', '.join(sorted(table))} - CATIA exposes exactly two "
+                "propagation values and neither means 'this edge only'. "
+                "Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate")
+        return table[key]
 
     def _fillet_many(self, radius: float, specs: list[Any],
                      propagation: int = 0,
                      sequential_retry: bool = True,
-                     strict: bool = True) -> str:
+                     strict: bool = True,
+                     allow_overcut: bool = False) -> str:
         """One feature per edge, built as a batch and rebuilt once.
 
         Two measured facts drive the shape of this method.
@@ -5299,7 +5555,8 @@ class PartDesignTools:
         body = self._prepare_body(part)
         sf = part.ShapeFactory
 
-        names, refs = self._resolve_edge_specs(body, specs)
+        lengths: list[float | None] = []
+        names, refs = self._resolve_edge_specs(body, specs, lengths_out=lengths)
 
         def add(ref: Any) -> Any:
             return sf.AddNewSolidEdgeFilletWithConstantRadius(ref, propagation, radius)
@@ -5308,10 +5565,73 @@ class PartDesignTools:
             return self._apply_fillets(
                 radius, names, refs, add, part=part,
                 resolve=lambda: self._resolve_edge_specs(body, specs),
-                sequential_retry=sequential_retry, strict=strict)
+                sequential_retry=sequential_retry, strict=strict,
+                body=body, allow_overcut=allow_overcut,
+                # 'tangency' asks for the chain, so its removal is measured and
+                # published but not refused (see _apply_fillets.enforce).
+                enforce=propagation != self._PROPAGATION["tangency"],
+                estimates=[self._round_removal_mm3(radius, length)
+                           for length in lengths])
         finally:
             self._clear_selection()
             self.conn.refresh_display()
+
+    #: How far the measured removal may exceed what the named edges can account
+    #: for before the feature is treated as an over-cut. 3.0 is set from two
+    #: measurements on the 2026-12-02 report's part: a legitimate fillet that
+    #: runs into the end face of its own edge came to 1.34x, and the runaway ones
+    #: came to 8.57x. Anything between is published with its ratio and left
+    #: alone - a refusal on a legal fillet is as expensive as a silent one.
+    _OVERCUT_RATIO = 3.0
+    #: A removal this small cannot be told apart from the reading's own noise, so
+    #: the ratio is not applied under it.
+    _OVERCUT_FLOOR_MM3 = 0.5
+
+    def _solid_volume_mm3(self, part: Any, body: Any = None) -> float | None:
+        """The body's volume in mm3, or None when it cannot be read.
+
+        This is the one number that turns "the tool says it made a fillet" into
+        something a machine can check. Measured on B30 2026-12-02: one
+        `GetMeasurable(body).Volume` is 1-2 ms warm on the reporter's part (the
+        171 ms in `catia_get_inertia` is the document lookup and the reply).
+        """
+        try:
+            return self._mass_probe(part, body if body is not None
+                                    else part.MainBody)[0]
+        except Exception:                       # noqa: BLE001 - reported as None
+            return None
+
+    @staticmethod
+    def _round_removal_mm3(radius: float, length: float | None) -> float | None:
+        """Material a 90-degree fillet of that radius takes off a straight edge.
+
+        (1 - pi/4) * R^2 * L, the area between the corner and the quarter circle.
+        Same formula and same numbers as the 2026-12-02 report's own analytic
+        column: R3 on a 19 mm edge gives 36.70 mm3, on 10 mm 19.31 mm3.
+        """
+        if not length or length <= 0:
+            return None
+        return (1 - 3.141592653589793 / 4) * radius * radius * length
+
+    @staticmethod
+    def _bevel_removal_mm3(first: float, second: float,
+                           length: float | None) -> float | None:
+        """Material a two-leg bevel takes off: first * second / 2 * L.
+
+        Measured on a 100 mm edge at 25/20: 25 000 mm3 exactly (0.3.156).
+        """
+        if not length or length <= 0:
+            return None
+        return first * second / 2.0 * length
+
+    @classmethod
+    def _is_overcut(cls, removed: float | None, budget: float | None) -> bool:
+        """Whether a measured removal is more than these edges can explain."""
+        if removed is None or budget is None or budget <= 0:
+            return False
+        if removed <= cls._OVERCUT_FLOOR_MM3:
+            return False
+        return removed > cls._OVERCUT_RATIO * budget
 
     def _apply_fillets(self, radius: float, names: list[str], refs: list[Any],
                        add: Any = None, part: Any = None,
@@ -5320,7 +5640,11 @@ class PartDesignTools:
                        sequential_retry: bool = True,
                        strict: bool = True,
                        context: str = "",
-                       timings: dict[str, int] | None = None) -> str:
+                       timings: dict[str, int] | None = None,
+                       body: Any = None,
+                       estimates: list[float | None] | None = None,
+                       allow_overcut: bool = False,
+                       enforce: bool = True) -> str:
         """Create one fillet per (name, ref), then rebuild once.
 
         ``add`` is injectable for tests; it may return the new feature (in which
@@ -5337,8 +5661,38 @@ class PartDesignTools:
         ``timings`` collects ``build_ms`` and ``rebuild_ms`` so a caller can see
         where a slow call spent its time instead of guessing (2026-11-19 report,
         P1-4: a single chamfer took 25-56 s and nothing in the reply said why).
+
+        ``estimates`` turns the call into a MEASURED one: a list parallel to
+        ``names`` holding the mm3 each edge can legitimately give up, and the
+        body's volume is read before and after. This exists because of the
+        2026-12-02 report, and the failure it documents is not a wrong number in
+        a field - it is a reply that says the fillet was made. A 10 mm edge at R3
+        supports 19.31 mm3; CATIA removed 165.57 mm3, because the edge's upper end
+        lands on a tangency seam and neither propagation mode stops there, and
+        this method answered `1/1 done`, `isError=False`. The reporter found it
+        only by subtracting volumes by hand.
+
+        So: an over-cut is treated exactly like a failed rebuild - the batch is
+        removed and rebuilt one edge at a time, with a volume reading per edge, so
+        the offending edge can be NAMED, rolled back, and the rest kept. That
+        ordering matters: without it the only options are "keep 8.6x" and "throw
+        the whole call away". ``allow_overcut`` skips the check for a caller who
+        knows the chain is what they want.
+
+        ``enforce=False`` MEASURES BUT DOES NOT REFUSE, and that is what
+        ``propagation='tangency'`` passes. Following the tangent chain is the
+        point of that mode, so a removal far above the named edges' estimate is
+        the expected answer there - the ratio is still published, because "you
+        asked for a chain and got 25.7x" is worth reading.
         """
         done, failed, created = [], [], []
+        verify = estimates is not None and not allow_overcut and part is not None
+        refuse_overcut = verify and enforce
+        overcut: list[dict[str, Any]] = []
+        batch_overcut: dict[str, Any] | None = None
+        volume_before = self._solid_volume_mm3(part, body) if verify else None
+        budget = (sum(value for value in (estimates or []) if value)
+                  if verify else None)
         build_started = time.perf_counter()
         for name, ref in zip(names, refs):
             try:
@@ -5372,9 +5726,22 @@ class PartDesignTools:
         if timings is not None:
             timings["rebuild_ms"] = int((time.perf_counter() - rebuild_started) * 1000)
 
+        # THE BATCH IS CHECKED AS A WHOLE, ONCE. Per-edge volumes are not
+        # available here - the batch builds every feature first and rebuilds
+        # once - but the total is enough to know the answer is wrong, and the
+        # per-edge retry below then measures each edge separately.
+        removed_total: float | None = None
+        if verify and not rebuild_error and created:
+            volume_after = self._solid_volume_mm3(part, body)
+            if volume_before is not None and volume_after is not None:
+                removed_total = volume_before - volume_after
+                if refuse_overcut and self._is_overcut(removed_total, budget):
+                    batch_overcut = self._overcut_record(
+                        list(names), removed_total, budget, radius, label)
+
         shown = f"{label}{radius}" if label.endswith("R") else f"{label} {radius}"
         head = f"{shown}: {len(done)}/{len(names)} edge(s) done"
-        if rebuild_error:
+        if rebuild_error or batch_overcut:
             # One edge that cannot rebuild used to lose the whole batch: "0/3
             # done" for three edges of which two were fine (reported 2026-10-23).
             # Separate updates are what actually works for adjacent edges, so
@@ -5382,9 +5749,16 @@ class PartDesignTools:
             # optimisation.
             self._remove_created(created)
             done, failed, created = [], [], []
+            removed_total = None
+            why = (rebuild_error if rebuild_error is not None else
+                   f"the batch removed {batch_overcut['removed_mm3']:.4f} mm3 "
+                   f"where these edges can account for "
+                   f"{batch_overcut['predicted_mm3']:.4f} mm3 "
+                   f"({batch_overcut['ratio']:.2f}x)")
             if not sequential_retry:
-                head = (f"{shown}: 0/{len(names)} edge(s) done. The single batch "
-                        f"rebuild failed ({rebuild_error}) and the features it "
+                head = (f"{shown}: 0/{len(names)} edge(s) done. "
+                        f"{'The single batch rebuild failed' if rebuild_error else 'The single batch attempt was rolled back'} "
+                        f"({why}) and the features it "
                         "created were removed again, so the body is unchanged. "
                         f"The {len(names)} edges were NOT retried one at a time: "
                         "each retry is a separate rebuild and a separate feature "
@@ -5411,7 +5785,9 @@ class PartDesignTools:
                 return head
             fresh_names, fresh_refs = (resolve() if resolve is not None
                                        else (names, refs))
-            for name, ref in zip(fresh_names, fresh_refs):
+            for position, (name, ref) in enumerate(zip(fresh_names, fresh_refs)):
+                edge_before = (self._solid_volume_mm3(part, body)
+                               if verify else None)
                 try:
                     feature = add(ref)
                 except Exception as error:    # noqa: BLE001 - reported per edge
@@ -5428,11 +5804,31 @@ class PartDesignTools:
                     failed.append((name, "rebuild failed: "
                                         + str(error).splitlines()[0][:110]))
                     continue
+                if verify and edge_before is not None:
+                    edge_after = self._solid_volume_mm3(part, body)
+                    edge_budget = (estimates[position]
+                                   if estimates and position < len(estimates)
+                                   else None)
+                    if edge_after is not None:
+                        cut = edge_before - edge_after
+                        if refuse_overcut and self._is_overcut(cut, edge_budget):
+                            # ROLLED BACK, and the rollback is the only reason the
+                            # next edge can still be built: a runaway fillet eats
+                            # the faces its neighbours sit on.
+                            if feature is not None:
+                                self._remove_created([feature])
+                            record = self._overcut_record([name], cut, edge_budget,
+                                                          radius, label)
+                            record["position"] = position + 1
+                            overcut.append(record)
+                            continue
+                        removed_total = (cut if removed_total is None
+                                         else removed_total + cut)
                 done.append(name)
                 if feature is not None:
                     created.append(feature)
             head = (f"{shown}: {len(done)}/{len(names)} edge(s) done after a "
-                    f"one-at-a-time retry (the batch rebuild failed: {rebuild_error})")
+                    f"one-at-a-time retry ({why})")
         if done:
             # A 246-edge outline can take 44 of them: listing every name turned
             # the reply into twenty thousand characters, so the first twelve are
@@ -5464,10 +5860,139 @@ class PartDesignTools:
             segmented = self._segmented_outline_hint([n for n, _ in failed])
             if segmented:
                 head += segmented
+        if verify:
+            # An over-cut already rolled itself back, so the number here is what
+            # SURVIVED - which is what a caller comparing volumes wanted. When
+            # every edge was refused there is no surviving total, and saying "not
+            # measured" there would be false: the reading is the over-cut below.
+            head += ((" [volume: measured for every edge; the OVER-CUT below is "
+                      "what the reading said]") if overcut and removed_total is None
+                     else self._volume_note(removed_total, budget,
+                                            unreadable=volume_before is None))
+        if overcut:
+            # A FAILURE STATE, always reported as one. 0.3.165 answered
+            # "1/1 edge(s) done" for a fillet that removed 8.6x what the edge
+            # supports, and the 2026-12-02 reporter had to subtract volumes by
+            # hand to find out. modified is true when something else in the same
+            # call still built, because "this failed" and "nothing happened" are
+            # different facts.
+            head += self._overcut_sentence(overcut, radius, label)
+            raise CodedError(
+                context + head,
+                code="FILLET_OVERCUT",
+                modified=bool(done),
+                stage="execute",
+                data={
+                    "kind": "chamfer" if label == "Chamfer" else "fillet",
+                    "value": radius,
+                    "requested": len(names),
+                    "done": len(done),
+                    "applied": list(done),
+                    "overcut": overcut,
+                    "rejected": [name for name, _ in failed],
+                },
+                next_actions=[
+                    "The over-cut edge was rolled back, so the body holds only "
+                    "the fillets that stayed within their estimate",
+                    "Check what the edge ENDS on: an edge whose endpoint lands on "
+                    "a tangency seam (a plane meeting a round face at 180 degrees) "
+                    "gives CATIA nothing to stop against, and neither propagation "
+                    "mode stops there - measured 165.5690 mm3 against 19.3142",
+                    "If the whole chain is what you meant, resend it with "
+                    "allow_overcut=true and read the 'chain_mm' in data.overcut "
+                    "to see how much edge the feature really covered",
+                    "Alternatively round the radius in the sketch that creates the "
+                    "edge, or cut the transition with the catia_gsd_* tools",
+                ])
         if strict and len(done) < len(names):
             self._raise_batch_failure(label, radius, names, done, failed, head,
                                       context=context)
         return head
+
+    @staticmethod
+    def _overcut_sentence(overcut: list[dict[str, Any]], radius: Any,
+                          label: str) -> str:
+        """The over-cut, named edge by edge, with the chain length it implies."""
+        shown = []
+        for row in overcut[:4]:
+            edges = ", ".join(row["edges"][:3])
+            if len(row["edges"]) > 3:
+                edges += f" and {len(row['edges']) - 3} more"
+            text = (f"{edges} removed {row['removed_mm3']:.4f} mm3 where the "
+                    f"edge can account for {row['predicted_mm3']:.4f}")
+            if row.get("ratio"):
+                text += f" ({row['ratio']:.2f}x)"
+            if row.get("chain_mm") and row.get("edge_length_mm"):
+                text += (f" - that is {row['chain_mm']:.1f} mm of edge, and the "
+                         f"edge is {row['edge_length_mm']:.4f} mm long")
+            shown.append(text)
+        more = "" if len(overcut) <= 4 else f"; and {len(overcut) - 4} more"
+        kind = "chamfer" if label == "Chamfer" else f"fillet R{float(radius):g}"
+        return (f" OVER-CUT: {kind} removed far more material than the edges it "
+                f"was given can explain, so it was ROLLED BACK rather than kept. "
+                + "; ".join(shown) + more +
+                ". CATIA's fillet call has only two propagation modes and neither "
+                "means 'this edge only': 0 = catMinimalFilletEdgePropagation, "
+                "1 = catTangencyFilletEdgePropagation (PartTypeLib.tlb), and an "
+                "edge ending on a tangency seam keeps going under both - measured "
+                "165.5690 mm3 at 0 against 496.4937 mm3 at 1 on the same 10 mm "
+                "edge.")
+
+    def _overcut_record(self, edges: list[str], removed: float | None,
+                        budget: float | None, radius: Any,
+                        label: str) -> dict[str, Any]:
+        """One over-cut, in the numbers that let a caller decide what to do.
+
+        ``chain_mm`` is the length of edge the removal corresponds to, and it is
+        the sentence's whole point: 165.5690 mm3 at R3 is 85.7 mm of fillet on an
+        edge that is 10.0000 mm long, which is the geometry saying "I kept going"
+        rather than "the radius was too big". ``edge_length_mm`` is recovered
+        from the budget, so both numbers come from quantities already measured.
+        """
+        record: dict[str, Any] = {
+            "edges": list(edges),
+            "removed_mm3": None if removed is None else round(removed, 4),
+            "predicted_mm3": None if budget is None else round(budget, 4),
+            "ratio": None,
+            "chain_mm": None,
+            "edge_length_mm": None,
+        }
+        if removed is not None and budget:
+            record["ratio"] = round(removed / budget, 3)
+        rate = None
+        try:
+            value = float(radius)
+        except (TypeError, ValueError):
+            value = None
+        if label.upper().startswith("FILLET") and value:
+            rate = (1 - 3.141592653589793 / 4) * value * value
+        if rate:
+            record["chain_mm"] = round(max(removed or 0.0, 0.0) / rate, 3)
+            if budget:
+                record["edge_length_mm"] = round(budget / rate, 4)
+        return record
+
+    @staticmethod
+    def _volume_note(removed: float | None, budget: float | None,
+                     unreadable: bool = False) -> str:
+        """What the call actually took off, beside what it was allowed to.
+
+        Published on EVERY verified call, not only on the over-cut: a caller who
+        wants to know whether a 14-edge batch did what they meant has no other
+        number to check, and the ratio is the one that says "look here".
+        """
+        if removed is None and budget is None:
+            return (" [volume: not measured"
+                    + (", because the body's volume could not be read" if unreadable
+                       else "") + ", so no over-cut check ran]")
+        if removed is None:
+            return " [volume: not measured, so no over-cut check ran]"
+        if budget is None:
+            return (f" [volume: removed {removed:.4f} mm3; no estimate for these "
+                    "edges, so the ratio is unknown]")
+        ratio = removed / budget if budget else 0.0
+        return (f" [volume: removed {removed:.4f} mm3 where these edges can "
+                f"account for {budget:.4f} - {ratio:.2f}x]")
 
     def _raise_batch_failure(self, label: str, value: float,
                              names: list[str], done: list[str],
@@ -5670,7 +6195,8 @@ class PartDesignTools:
             "instead.")
 
     def _fillet_one(self, radius: float, edge_name: Any,
-                    propagation: int = 0) -> str:
+                    propagation: int = 0,
+                    allow_overcut: bool = False) -> str:
         if not edge_name:
             # Reached only if a caller bypasses _fillet. The whole-feature
             # Reference this branch used to build never worked (see
@@ -5686,15 +6212,23 @@ class PartDesignTools:
         body = self._prepare_body(part)
         sf = part.ShapeFactory
 
-        labels, refs = self._resolve_edge_specs(body, [edge_name])
+        lengths: list[float | None] = []
+        labels, refs = self._resolve_edge_specs(body, [edge_name],
+                                               lengths_out=lengths)
         target, scope = refs[0], labels[0]
 
         fillet = sf.AddNewSolidEdgeFilletWithConstantRadius(
             target,
-            propagation,   # 0 = only these edges, 1 = catTangencyFilletEdgePropagation
+            propagation,   # 0 = catMinimalFilletEdgePropagation, 1 = tangency
             radius,
         )
 
+        # THE SINGLE-EDGE PATH IS MEASURED TOO. This is the shape the 2026-12-02
+        # reporter used for 14 separate calls: `1/1 edge(s) done` came back for a
+        # fillet that had removed 165.5690 mm3 where the edge supports 19.3142,
+        # and nothing in the reply was checkable by machine.
+        before = None if allow_overcut else self._solid_volume_mm3(part, body)
+        budget = self._round_removal_mm3(radius, lengths[0] if lengths else None)
         try:
             self._safe_update(part, fillet, body)
         except FeatureRejected as error:
@@ -5703,9 +6237,44 @@ class PartDesignTools:
                 raise FeatureRejected(str(error) + hint,
                                       rolled_back=error.rolled_back) from error
             raise
+        removed = None
+        if before is not None:
+            after = self._solid_volume_mm3(part, body)
+            if after is not None:
+                removed = before - after
+                if self._is_overcut(removed, budget):
+                    # Rolled back rather than kept: a fillet that ate 8.6x what
+                    # the edge supports also ate the faces its neighbours sit on,
+                    # so keeping it makes the next call refuse for no visible
+                    # reason.
+                    self._remove_created([fillet])
+                    self.conn.refresh_display()
+                    self._clear_selection()
+                    record = self._overcut_record([scope], removed, budget,
+                                                  radius, "Fillet R")
+                    raise CodedError(
+                        f"Fillet R{float(radius):g} on {scope} was ROLLED BACK "
+                        "instead of reported as done: "
+                        + self._overcut_sentence([record], radius, "Fillet R")
+                        + " The body is unchanged by this call.",
+                        code="FILLET_OVERCUT", modified=False,
+                        stage="execute",
+                        data={"kind": "fillet", "value": radius, "requested": 1,
+                              "done": 0, "applied": [], "overcut": [record],
+                              "rejected": [scope]},
+                        next_actions=[
+                            "This edge's end lands where CATIA has nothing to stop "
+                            "the fillet against. Round the whole chain in one call "
+                            "(edge_names=[...]) so no intermediate sharp edge is "
+                            "needed, or draw the radius in the sketch",
+                            "allow_overcut=true builds it anyway and publishes "
+                            "'chain_mm' - the length of edge the feature actually "
+                            "covered - in data.overcut",
+                        ])
         self.conn.refresh_display()
         self._clear_selection()
         return (f"Fillet created: R{radius} mm on {scope}. Feature: '{fillet.Name}'"
+                + self._volume_note(removed, budget)
                 + self._tree_position(part, body, fillet))
 
     def _tree_position(self, part: Any, body: Any, feature: Any) -> str:
@@ -5790,7 +6359,9 @@ class PartDesignTools:
             return self._edges_by_anchor(
                 float(args["length"]), specs, anchors, tol, 1,
                 kind="chamfer", angle=float(args.get("angle", 45)),
-                on_miss=str(args.get("on_anchor_miss") or "fail"), **extra)
+                on_miss=str(args.get("on_anchor_miss") or "fail"),
+                allow_overcut=bool(args.get("allow_overcut")),
+                resolve_only=bool(args.get("resolve_only")), **extra)
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         body = self._prepare_body(part)
@@ -6003,7 +6574,8 @@ class PartDesignTools:
         body = self._prepare_body(part)
         sf = part.ShapeFactory
 
-        names, refs = self._resolve_edge_specs(body, specs)
+        lengths: list[float | None] = []
+        names, refs = self._resolve_edge_specs(body, specs, lengths_out=lengths)
 
         # mode 0 = catLengthLength, 6th argument = second length (see _chamfer).
         mode, sixth = (0, length2) if length2 else (1, angle)
@@ -6024,12 +6596,20 @@ class PartDesignTools:
             return feature
 
         before_volume = self._mass_probe(part, body)[0]
+        # A bevel has the same failure mode as a fillet - the call says it built
+        # and the body says otherwise - so it is measured the same way. Mode 1
+        # (length + angle) has no closed-form estimate here, so those pass None
+        # and the reply says the ratio is unknown instead of inventing one.
+        estimates = ([self._bevel_removal_mm3(length, length2, value)
+                      for value in lengths] if length2 else
+                     [None for _ in lengths])
         try:
             reply = self._apply_fillets(length, names, refs, add, part=part,
                                         label="Chamfer",
                                         resolve=lambda: self._resolve_edge_specs(body, specs),
                                         sequential_retry=sequential_retry,
-                                        strict=strict)
+                                        strict=strict, body=body,
+                                        estimates=estimates)
         except CodedError as refusal:
             # A PARTIAL BEVEL STILL OWES THE READ-BACK. Since 0.3.161 the
             # all-edges path raises when some edges refuse instead of returning
@@ -12899,6 +13479,15 @@ class PartDesignTools:
         if values[13] < 0.5:
             # Not planar. GetPlane raises a CATScript stack on a cylinder, and the
             # area has already been read - a curved face simply has no normal.
+            # A CURVED FACE HAS A RADIUS INSTEAD, and until 0.3.166 the only way
+            # to find it was to guess from the area (2026-12-02 report, §6).
+            # Measured on B30 the same day: Measurable.Radius answers 9.5 for a
+            # cylindrical face of P06_bigshaft, in mm, from the measurable this
+            # method already holds - one property read, no extra call.
+            try:
+                out["radius_mm"] = round(float(measurable.Radius), 4)
+            except Exception:                   # noqa: BLE001 - torus/other
+                pass
             return out
         plane = values[3:12]
         if not any(abs(v) > 0 for v in plane):

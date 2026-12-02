@@ -1478,6 +1478,89 @@ class PlannerTools:
             return False
         return isinstance(name, str) and name.startswith("Selection_Wire")
 
+    #: Faces whose RADIUS the census reads. One `GetMeasurable` per curved face
+    #: (measured 2026-12-02: the 36-face part answered its whole census, radii
+    #: included, in 625 ms) - so past this many the TYPES are still counted and
+    #: the radii say why they are missing, instead of turning a fingerprint into
+    #: a 10-second call.
+    _FACE_RADIUS_LIMIT = 400
+
+    #: `Face.Type` on this build answers "PlanarFace" / "CylindricalFace" /
+    #: "ToroidalFace" / "SphericalFace" / "ConicalFace", and plain "Face" for at
+    #: least one transition face on the 2026-12-02 reporter's part (measured on
+    #: their P01 and P06, 36 and 15 faces). Stripping the suffix is what makes
+    #: the census readable; an unrecognised string is kept AS IT CAME rather
+    #: than folded into "other", because that is the vocabulary next time.
+    _FACE_WORDS = {"planar": "planar", "cylindrical": "cylindrical",
+                   "toroidal": "toroidal", "spherical": "spherical",
+                   "conical": "conical"}
+
+    def _faces_by_type(self, part: Any, cells: list[Any]) -> dict[str, Any]:
+        """The report's cross-kernel fingerprint: how many faces of each kind.
+
+        The 2026-12-02 report (§6) is right that a raw face COUNT cannot be
+        compared between kernels - CATIA merges tangent faces, so its 36 faces
+        against a source model's 62 was not a defect anybody could read. Grouped
+        by analytic type it is comparable, and on their part it is decisive: the
+        12 remaining R3 faces are 12 of the 14 fillets the model asks for, which
+        is the missing-fillet answer the volume already showed.
+
+        Costs nothing for the TYPE (`Face.Type` on a cell already enumerated);
+        the RADIUS needs a measurable, which is where the limit applies.
+        """
+        census: dict[str, Any] = {}
+        curved = 0
+        unreadable = 0
+        try:
+            spa = part.Parent.GetWorkbench("SPAWorkbench")
+        except Exception:                       # noqa: BLE001
+            spa = None
+        for cell in cells:
+            try:
+                raw = str(cell.Type)
+            except Exception:                   # noqa: BLE001
+                raw = "unreadable"
+            word = self._FACE_WORDS.get(
+                raw[:-4].lower() if raw.lower().endswith("face") else raw.lower())
+            if word is None:
+                bucket = census.setdefault("other", {})
+                bucket[raw] = bucket.get(raw, 0) + 1
+                continue
+            if word == "planar":
+                census["planar"] = census.get("planar", 0) + 1
+                continue
+            curved += 1
+            bucket = census.setdefault(word, {})
+            key = "radius unreadable"
+            if spa is not None and curved <= self._FACE_RADIUS_LIMIT:
+                try:
+                    # Radius comes back in MILLIMETRES, like Length (measured
+                    # 2026-12-02: 9.5 on a Ø19 face, 17.0 on the report's R17
+                    # arcs). Area is the one SPA property in metres.
+                    radius = float(spa.GetMeasurable(cell.Reference).Radius)
+                    key = f"r={round(radius, 3):g}"
+                except Exception:               # noqa: BLE001 - per face
+                    unreadable += 1
+            elif curved > self._FACE_RADIUS_LIMIT:
+                key = "not read (face limit)"
+            bucket[key] = bucket.get(key, 0) + 1
+        census["total"] = len(cells)
+        if curved:
+            census["note"] = (
+                "grouped by Face.Type, with each curved face's own radius. This is "
+                "the fingerprint that survives a kernel change: CATIA MERGES "
+                "tangent faces into one, so a raw count is not comparable across "
+                "kernels - measured on the 2026-12-02 reporter's part, 36 faces "
+                "here against 62 in the source model, and the 12 faces at r=3 are "
+                "the 12 of its 14 R3 fillets that actually built. 'other' keeps "
+                "the raw type string when it is not one of the five analytic "
+                "kinds."
+                + (f" Radii were read for the first {self._FACE_RADIUS_LIMIT} "
+                   "curved faces only." if curved > self._FACE_RADIUS_LIMIT else ""))
+        if unreadable:
+            census["unreadable_radii"] = unreadable
+        return census
+
     def _count_topology(self, document: str | None = None,
                         include_vertex_points: bool = False) -> dict[str, Any]:
         part, body = self._topology_target(document)
@@ -1504,6 +1587,7 @@ class PlannerTools:
             counts["counting_rule"] = self._COUNTING_RULE
             return counts
         sel = self.conn.hso
+        face_cells: list[Any] = []
         try:
             for kind, key in (("Face", "faces"), ("Edge", "edges"),
                               ("Vertex", "vertices")):
@@ -1518,6 +1602,11 @@ class PlannerTools:
                 stats: dict[str, Any] = {}
                 cells = topology_cells(self.conn, body, kind, stats=stats)
                 counts[key] = len(cells)
+                if kind == "Face":
+                    # Held for the census below, which needs the cells rather
+                    # than the count. They stay valid: topology_cells keeps its
+                    # selection alive for exactly this reason.
+                    face_cells = list(cells)
                 if stats.get("raw", len(cells)) != len(cells):
                     by_reason = dict(stats.get("excluded") or {})
                     counts[f"{key}_excluded"] = {
@@ -1551,6 +1640,11 @@ class PlannerTools:
                 f"{excluded['datum_plane_borders']}), so they are excluded here "
                 "exactly as in catia_list_edges - the count, Edge.N and the edge "
                 "fingerprints all refer to the same set.")
+        if face_cells:
+            try:
+                counts["faces_by_type"] = self._faces_by_type(part, face_cells)
+            except Exception as exc:            # noqa: BLE001 - never the answer
+                counts["faces_by_type_error"] = str(exc).splitlines()[0][:90]
         counts["part"] = part.Name
         if counts.get("vertices") == 0 and "vertices_excluded" in counts:
             # A revolved solid genuinely has no vertex (a cylinder, a sphere, a

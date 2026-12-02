@@ -222,6 +222,22 @@ class CATIAMCPServer:
         except Exception:  # noqa: BLE001 - a message must never fail here
             return "document=<unknown>"
 
+    @staticmethod
+    def _invalid_argument_message(error: Any) -> str:
+        """The schema's own sentence, with the ARGUMENT it is about in front.
+
+        jsonschema answers "'iso' is not one of [...]" - true, and unusable when
+        the call carried twelve arguments. The path is the field the sentence is
+        about, so it leads. The 2026-12-02 report (§7.1) is the same property
+        from the other side: a reply that names an argument the caller did not
+        pass costs more than no reply at all.
+        """
+        text = str(getattr(error, "message", error))
+        path = ".".join(str(part) for part in (getattr(error, "path", None) or ()))
+        if path and path not in text:
+            return f"{path}: {text}"
+        return text
+
     def _execute_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
         module = self._tool_router.get(name)
         # Computed ONCE, before the first failure path, because it is a fact about
@@ -270,12 +286,22 @@ class CATIAMCPServer:
                         f"{', '.join(sorted(declared_arguments)) or 'none'}. "
                         "Nothing was called, so no number in a reply could have "
                         "been about the argument you passed."),
+                    # The hint has to be about THIS call. Until 0.3.166 it was a
+                    # fixed sentence that always named 'component' - a parameter
+                    # of catia_get_bounding_box and the assembly tools - so a
+                    # caller whose unknown key was something else read a
+                    # paragraph about an argument that was never in their call
+                    # (reported 2026-12-02, §7.1). It now names the keys that were
+                    # passed, and mentions 'component' only when it is one of
+                    # them.
                     next_actions=[
-                        "Drop the argument listed above, or use the tool that "
-                        "declares it - 'component' belongs to "
-                        "catia_get_bounding_box and the assembly tools, while "
-                        "the measurement tools take 'document' to name a file",
-                    ],
+                        "Drop " + ", ".join(repr(key) for key in sorted(unknown))
+                        + ", or call the tool that declares it",
+                    ] + ([
+                        "'component' belongs to catia_get_bounding_box and the "
+                        "assembly tools; the measurement tools take 'document' to "
+                        "name a file",
+                    ] if "component" in unknown else []),
                     data={"unknown_arguments": sorted(unknown),
                           "declared_arguments": sorted(declared_arguments)}))
 
@@ -291,7 +317,8 @@ class CATIAMCPServer:
             # `catia_run_plan`). A rejection at the validate stage happens before
             # the first COM call, whoever the tool is.
             return structured_result(reject_validation(
-                tool=name, code="INVALID_ARGUMENT", message=error.message,
+                tool=name, code="INVALID_ARGUMENT",
+                message=self._invalid_argument_message(error),
                 next_actions=[
                     "Fix the argument named in the message and retry - this call "
                     "was rejected before it reached CATIA, so nothing was opened, "
@@ -477,6 +504,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Announced here as well as in catia_mcp.cli, and once per process: an
+    # installed `Scripts\catia-mcp.exe` from before 0.3.166 still points at this
+    # function, and the whole value of the line is that it appears even then
+    # (2026-12-02 report, §1).
+    try:
+        from catia_mcp.cli import announce
+        from catia_mcp import __version__
+
+        announce(__version__)
+    except Exception:                     # noqa: BLE001 - never block a start
+        pass
     args = parse_args(argv)
     if args.new_token:
         from catia_mcp.http_transport import new_token

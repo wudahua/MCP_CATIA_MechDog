@@ -1527,6 +1527,20 @@ MESH_NO_VERTEX = "no_vertex_at_extremum"
 #: that route over 17 instances; the same parts through their meshes cost
 #: seconds, and the mesh box is the tighter of the two.
 MESH_VERTEX_COUNT = "more_vertices_than_the_cap"
+#: Why a part was bounded from its mesh although its VERTEX sweep answered: the
+#: box those vertices give cannot contain the solid's own volume, so it is not an
+#: envelope of anything. Measured on the 2026-12-02 report's P06_bigshaft: 9
+#: vertices (a revolve contributes none - its extremum is on a cylindrical face -
+#: and these nine all came from the flat slot) gave 20 x 3 x 6 = 360 mm3 for a
+#: solid of 40 748.7 mm3. The assembly route published that as the part's
+#: `local_dimensions` with no caveat, and 130 x 25 x 25 is the answer it needed.
+#:
+#: THE TEST IS ONE COMPARISON AND IT CANNOT BE FOOLED: every mm3 of material is
+#: inside the true box, so box_volume >= solid_volume is NECESSARY. It is not
+#: sufficient - a box that is generous in one axis can still be short in another
+#: while holding the volume - but it catches this whole class (a sweep that never
+#: saw the feature the extent comes from) for the price of one measurable.
+MESH_VERTEX_BOX_SHORT = "vertex_box_cannot_hold_the_solid"
 
 
 def _from_mesh(source: Any) -> bool:
@@ -4069,7 +4083,14 @@ class MeasurementTools:
                 if allow_truncated else self._local_box(part, body, stats))
         except Exception as exc:  # noqa: BLE001 - reported per component
             return {"error": f"local box: {str(exc).splitlines()[0][:80]}"}
-        if points:
+        shortfall = self._box_short_of_solid(part, body, points) if points else None
+        if shortfall is not None:
+            # The vertex route answered, and the answer cannot be the envelope.
+            # Falling through to the mesh is the whole fix: `local_dimensions`
+            # has no room for a caveat, and the number it published was 6.5x
+            # small on one axis.
+            stats["vertex_box_short"] = shortfall
+        elif points:
             return {"points": points, "used": used, "source": "vertices",
                     "mesh_note": stats.get("mesh_fallback_note"),
                     "mesh_vertices": None, "copy_note": "",
@@ -4090,14 +4111,65 @@ class MeasurementTools:
             return {"error": "no vertices and no mesh: neither route could bound "
                              "this part"}
         refused = stats.get("refused_vertices")
+        shortfall = stats.get("vertex_box_short")
         return {"points": cloud, "used": len(cloud) // 3,
                 "source": "mesh_fallback",
-                "mesh_reason": (MESH_VERTEX_COUNT if refused else MESH_NO_VERTEX),
+                "mesh_reason": (MESH_VERTEX_BOX_SHORT if shortfall else
+                                MESH_VERTEX_COUNT if refused else MESH_NO_VERTEX),
                 "mesh_vertices": mesh_vertices,
                 "truncated": mesh_vertices > len(cloud) // 3,
                 "mesh_cache": self._mesh_last_cache,
                 "refused_vertices": refused,
+                "vertex_box_short": shortfall,
                 "copy_note": copy_note or ""}
+
+    def _box_short_of_solid(self, part: Any, body: Any,
+                            points: list[list[float]],
+                            ) -> dict[str, Any] | None:
+        """Whether this vertex box is too small to contain the part's own solid.
+
+        ``None`` means "nothing contradicts it" - NOT "it is exact": a sweep can
+        be short in one axis and still hold the volume (see MESH_VERTEX_BOX_SHORT
+        for why that limit is accepted). A dict means the box is impossible, and
+        carries the two numbers that say so.
+
+        Costs one measurable. On the report's part the volume reads in 1-2 ms
+        warm, against a 130 mm error.
+        """
+        if not points:
+            return None
+        try:
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            zs = [p[2] for p in points]
+            box_mm3 = ((max(xs) - min(xs)) * (max(ys) - min(ys))
+                       * (max(zs) - min(zs)))
+        except Exception:               # noqa: BLE001 - a malformed cloud
+            return None
+        try:
+            spa = part.Parent.GetWorkbench("SPAWorkbench")
+            solid_mm3 = float(spa.GetMeasurable(
+                part.CreateReferenceFromObject(body)).Volume) * 1e9
+        except Exception:               # noqa: BLE001 - nothing to compare with
+            return None
+        if solid_mm3 <= 0 or box_mm3 <= 0:
+            return None
+        # A sliver of slack for the reading itself; the failing case was 113x
+        # apart, so the exact threshold cannot decide any real answer.
+        if box_mm3 >= solid_mm3 * (1.0 - 1e-6):
+            return None
+        return {
+            "vertex_box_mm3": round(box_mm3, 4),
+            "solid_volume_mm3": round(solid_mm3, 4),
+            "vertices_used": len(points),
+            "dimensions": {axis: round(max(values) - min(values), 4)
+                           for axis, values in zip("xyz", (xs, ys, zs))},
+            "why": ("the box these vertices give holds "
+                    f"{box_mm3:.4f} mm3 of space for a solid of "
+                    f"{solid_mm3:.4f} mm3, so it cannot be an envelope of it: "
+                    "a vertex sweep never saw the feature the extent comes from "
+                    "(a revolved or lofted face has no vertex at its extremum)"),
+        }
 
     @staticmethod
     def _local_dimensions(points: Any, source: str) -> dict[str, float]:
@@ -5608,10 +5680,29 @@ class MeasurementTools:
 
         method, auto_note = self._auto_method(method, body)
         switch_note = ""   # set when the vertex route was refused for its cap
+        vertex_shortfall: dict[str, Any] | None = None
         if method in ("auto", "vertices"):
             stats: dict[str, Any] = {}
             points, truncated, total, dropped = self._vertex_points(
                 body, stats, allow_truncated=allow_truncated)
+            if points:
+                # A BOX THAT CANNOT HOLD THE SOLID IS NOT A LOWER BOUND ON IT -
+                # it is the box of a subset of vertices that happens to look
+                # plausible. 0.3.165 answered P06_bigshaft with 20 x 3 x 6 for a
+                # part of 130 x 25 x 25, and the only thing wrong with the reply
+                # was every word in it (reported 2026-12-02, §5).
+                vertex_shortfall = self._box_short_of_solid(part, body, points)
+                if vertex_shortfall is not None:
+                    points = []
+                    switch_note = (
+                        f" ({vertex_shortfall['vertices_used']} vertices gave "
+                        f"{vertex_shortfall['vertex_box_mm3']:.4f} mm3 of box for "
+                        f"a solid of {vertex_shortfall['solid_volume_mm3']:.4f} "
+                        "mm3, which is impossible as an envelope - a revolved or "
+                        "lofted face has no vertex at its extremum, so the sweep "
+                        "never saw the part's real extent. The mesh below is the "
+                        "answer for that reason, not because a method was "
+                        "missing.)")
             if points:
                 # A SWEEP THAT STOPPED AT THE CAP IS NOT A LOWER BOUND, it is the
                 # envelope of a sample: on a 194-point outline with 582 vertices
@@ -5692,7 +5783,7 @@ class MeasurementTools:
                     "mm short on a side it never visited, for 41 054 ms. The mesh "
                     "above is both tighter and ~200x cheaper. Pass "
                     "allow_truncated=true if you really want the sample.)")
-            if method == "vertices" and not refused:
+            if method == "vertices" and not refused and vertex_shortfall is None:
                 raise CodedError(
                     "UNSUPPORTED_CAPABILITY: that part exposes no vertices (fully "
                     "curved solid), so a vertex sweep cannot bound it. Use "
@@ -5752,12 +5843,17 @@ class MeasurementTools:
                    # this route, and on a 10 mm pad the difference was 25 mm.
                    "box_scope": scope,
                    "geometrical_sets": hybrid_count,
-                   # 0.3.72: this route is a lower bound too, by the chord
+                   # this route is a lower bound too, by the chord
                    # tolerance rather than by a factor. `exact: false` on both
                    # routes is the honest answer; the CODE says which way.
                    "exact": False,
                    "exact_envelope": False,
-                   "bounds_code": "mesh_chord",
+                   "bounds_code": ("mesh_vertex_box_short" if vertex_shortfall
+                                   else "mesh_chord"),
+                   # What the vertex route said, kept because it is the reason
+                   # this call is a mesh call at all.
+                   **({"vertex_box_short": vertex_shortfall}
+                      if vertex_shortfall else {}),
                    # Whether this answer was reused from the per-part cache. On
                    # this route the same file can answer in 0.6 ms instead of a
                    # 4 s export, so a caller seeing 0.6 ms must be told why.

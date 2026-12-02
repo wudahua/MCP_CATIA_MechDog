@@ -2,6 +2,107 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.166] — 2026-12-02 · a fillet that says how much it cut
+
+The 2026-12-02 report rebuilt a six-part universal joint from a Chinese text
+spec and hit one wall: **`catia_fillet` removed 8.57x the material its edge
+supports and answered `Fillet created`**. Everything else it asked for was
+verified on B30 before anything was changed, on the reporter's own parts (their
+six parts and the 19-instance assembly were open, and were only ever measured).
+
+**P0 - the over-cut.** Their P01_fork has a 38-wide, 14-deep slot whose R15
+bottom fillets put the tangency point at z = -29, so the 10 mm wall edges above
+them END on a seam with no dihedral. Fillet one of those at R3 and the edge's own
+analytic removal is 19.3142 mm3. Measured, on a copy, one cell per fresh document:
+**165.5690 mm3**, ratio **8.572**, i.e. **85.7 mm of R3 edge** - the fillet ran
+on along the seam and ate the R15 face and the slot floor. Deleting the feature
+gave the 331.1379 mm3 back exactly, so the feature was the whole difference.
+
+Two separate defects, both now fixed:
+
+* **the propagation enum was documented backwards.** `propagation='none'` sent
+  0, and the docstring called that "only the given edges". Read from
+  `PartTypeLib.tlb` (`pythoncom.LoadTypeLib`, 2026-12-02) the enum is
+  `catMinimalFilletEdgePropagation = 0` / `catTangencyFilletEdgePropagation = 1`
+  - **there is no "this edge only" value at all**, and 2 is refused by the
+  factory call with E_INVALIDARG. Measured on that same edge: 0 gave 165.5690,
+  1 gave **496.4937** (25.71x). So the tool was promising a mode CATIA does not
+  have; the schema, the docstrings and the reply now say what the two values do,
+  and `'none'` survives as an alias of `'minimal'` so no script breaks;
+* **a fillet is now MEASURED, and an over-cut is rolled back.** Every fillet path
+  (one edge, a named batch, anchors, all-edges) reads the body's volume before
+  and after and compares it with `(1 - pi/4) R^2 L` for the edges it was given.
+  Above 3x (with a 0.5 mm3 floor) the feature is deleted, the batch is retried one
+  edge at a time to NAME the offender, and the call fails with
+  `FILLET_OVERCUT` carrying `removed_mm3` / `predicted_mm3` / `ratio` /
+  `chain_mm` / `edge_length_mm`. Measured after the fix: the same cell answers
+  "removed 165.5690 mm3 where the edge can account for 19.3142 (8.57x) - that is
+  85.7 mm of edge, and the edge is 10.0000 mm long" and the body is back at
+  75132.7352, unchanged. A legitimate fillet still passes: R5 on a 100 mm edge
+  removes 536.5046 against 536.5046 - **1.00x**. The threshold is set from the
+  same report's other measurement, a legitimate 1.34x where the fillet ran into
+  its own end face. `allow_overcut=true` builds it anyway; `tangency` is measured
+  and published but never refused, because following the chain is what that mode
+  is FOR.
+
+**P1 - the anchor gap of exactly 3.0 mm, explained.** §3 watched the same
+coordinate resolve "@ 0.0000 mm" and then "3.0 mm from the nearest edge", and the
+reply never said why. It is the fillet's own radius: a round REPLACES the sharp
+edge with two tangent seams one radius either side. Reproduced end to end on their
+part - resolve, `allow_overcut` the 165.57 mm3 feature, resolve again - and the
+refusal now reads "1 of these anchors is 3.0000 mm from every edge, and this body
+has '倒圆角.5' at R3 ... it is in the middle of the round". Every matched anchor
+line also quotes the fingerprint, so the next call needs no re-listing.
+
+**P2 - `resolve_only`.** Matching costs one measurement per anchor per edge (43 ms
+on their 91-edge part, 3.9 s for one anchor) and every call that takes anchors
+pays it again. `catia_fillet(resolve_only=true)` returns
+`[{anchor, edge, fingerprint, length_mm, bounded_by, distance_mm, status}]` and
+builds nothing, so a coordinate table is resolved once and addressed by
+fingerprint afterwards.
+
+**P2 - a bounding box that cannot contain the solid is not a box.** Their P06
+answered `20 x 3 x 6` for a part of `130 x 25 x 25`: 9 vertices for a solid of
+40 748.7 mm3, because a revolve contributes none and all nine came from the flat
+slot. The assembly route published that as `local_dimensions` with no caveat. The
+test is one comparison and it cannot be fooled - every mm3 is inside the true box,
+so `box_volume >= solid_volume` is necessary - and both routes now fall back to
+the mesh with `bounds_code: mesh_vertex_box_short` and the rejected box in
+`vertex_box_short`. Measured: 130.0 x 24.7158 x 24.993, against 20 x 3 x 6.
+
+**P2 - the fingerprint the report asked for.** `catia_measure_topology` now
+publishes `faces_by_type`, grouped by `Face.Type` with each curved face's own
+`Measurable.Radius`. On their P01: `{"planar": 11, "cylindrical": {"r=3": 12,
+"r=17": 5, "r=15": 4, "r=9.5": 1, "r=6": 2}, "other": {"Face": 1}}` - and the 12
+faces at r=3 are the 12 of 14 R3 fillets that actually built, which is the L3
+answer a raw face count (36 vs the source model's 62) could never give.
+`catia_list_faces` carries `radius_mm` per face, so the old "guess the radius from
+the area" is gone. Radius is a length and comes back in mm; Area is the one SPA
+property in metres (the first draft multiplied by 1000 and published r=17000).
+
+**P3 - messages that name what is wrong.** An enum failure now leads with the
+argument (`view: 'iso' is not one of [...]`), and the unknown-argument hint
+quotes the keys that were actually passed instead of always naming `component` - a
+parameter of a different tool, which is where §7.1's two wasted minutes went. Note
+for the record: `catia_set_view({'view': 'iso'})` answered correctly before this
+release too (its own `INVALID_ARGUMENT`, naming `view` and listing the seven
+values); the paragraph the report quotes is the UNKNOWN_ARGUMENT hint, which fires
+only when an undeclared key IS passed.
+
+**P3 - the server says which interpreter it is.** §1's blocker was deployment, but
+its symptom was the worst kind: 158 tools absent, a log with no line from that
+start, and nothing anywhere pointing at a `pyvenv.cfg` whose `home` had been
+moved by a WorkBuddy upgrade. The entry point is now `catia_mcp.cli`, which writes
+one line - version, python, executable, prefix, base_prefix, venv state - to
+stderr AND to `catia_mcp.log` before importing anything heavy, and
+`catia-mcp --doctor` answers "can this interpreter start the server" and compares
+`pyvenv.cfg`'s `home` with `sys.base_prefix`. The interpreter failure itself
+cannot be caught from inside Python (the redirector exits first), so the README
+gains the troubleshooting entry that starts with the command that shows it.
+
+2649 tests (22 new), README section "如果服务器起不来" and a fifth known limit
+about propagation; B30 acceptance 15/15 on `scripts/b30_v0504_*`.
+
 ## [0.3.165] — 2026-11-23 · a true reading of the wrong solid
 
 The 2026-11-23 report re-opened its four parts and fifteen instances on 0.3.164

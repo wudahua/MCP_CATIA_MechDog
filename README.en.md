@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.3.165** · [what changed](CHANGELOG.md) ·
+**0.3.166** · [what changed](CHANGELOG.md) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
 
@@ -2047,6 +2047,20 @@ it was fixed - and the reproduction narrows the cause:
   always used opposite edges - which is why six cells passed while the report kept
   coming back. The ceiling now names the trigger and still says the mechanism is
   unexplained.
+* **AND IT IS MEASURED NOW (0.3.166) - because "it built" was not the whole
+  story.** The 2026-12-02 report's part has 10 mm wall edges whose upper end lands
+  on a tangency seam, and R3 on one of them removed **165.5690 mm3** where the
+  edge can account for **19.3142** - 8.57x, 85.7 mm of edge - while the tool
+  answered `Fillet created`. Every path now reads the body's volume before and
+  after and compares it with `(1 - pi/4) R^2 L`; above 3x the feature is rolled
+  back, the batch is retried one edge at a time to name the offender, and the call
+  fails with `FILLET_OVERCUT` carrying `removed_mm3` / `predicted_mm3` / `ratio` /
+  `chain_mm` / `edge_length_mm`. The threshold is measured on both sides: a
+  legitimate fillet that runs into its own end face came to 1.34x and still
+  passes, and R5 on a 100 mm edge answers 536.5046 against 536.5046 (1.00x).
+  `allow_overcut=true` builds it anyway. See the propagation limit below for why
+  CATIA does this at all.
+
 * **The all-edges path still answers in prose**: there the caller named no set,
   and an 8 mm bevel on a 15 mm edge refusing is arithmetic.
 
@@ -2487,6 +2501,28 @@ context (that refusal is a modal dialog, and reads as a bare `[WinError 2]`).
 Place the result with `catia_get_component_transform`.
 
 ## Known limits
+
+* **A fillet has no "this edge only" mode, and the tool used to say it did.**
+  `CatFilletEdgePropagation` has exactly two values, read out of
+  `PartTypeLib.tlb` on B30 (2026-12-02): `catMinimalFilletEdgePropagation = 0`
+  and `catTangencyFilletEdgePropagation = 1`. There is no third, and 2 is refused
+  by the factory call with `E_INVALIDARG`. "Minimal" stops where the radius can no
+  longer be held - which, on an edge whose end lands on a tangency seam, is 85.7
+  mm past the edge: measured, 165.5690 mm3 against an analytic 19.3142, and
+  496.4937 mm3 for the same edge under `tangency`. So `propagation='none'` was
+  promising a mode CATIA does not have; it survives as an alias of `'minimal'`,
+  the schema now says what the two values do, and the removal is measured so an
+  over-cut is rolled back instead of reported. To round such an edge, draw the
+  radius in the sketch that creates it, or select the whole chain in ONE call.
+* **A bounding box that cannot hold the solid is not a box.** P06_bigshaft
+  answered `20 x 3 x 6` for a part of `130 x 25 x 25`: nine vertices for a solid
+  of 40 748.7 mm3, because a revolve contributes none and all nine came from the
+  flat slot. Every mm3 of material is inside the true box, so
+  `box_volume >= solid_volume` is a necessary condition and one comparison tests
+  it - both bounding-box routes now fall back to the mesh when it fails
+  (`bounds_code: mesh_vertex_box_short`, rejected box in `vertex_box_short`). It
+  is not sufficient: a box can be generous on one axis and short on another and
+  still hold the volume.
 
 * **A quantity computed from the input is not an observation.** The arc rebuild
   fitted a circle through the ends and the arc's midpoint, and that midpoint is
