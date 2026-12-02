@@ -1432,7 +1432,11 @@ class SketcherTools:
                                 "or {\"type\": \"arc\", \"center\": [x, y], \"radius\": "
                                 "r, \"start_angle\": a, \"end_angle\": b, "
                                 "\"direction\": \"cw\"|\"ccw\", \"major\": false} - an "
-                                "arc may give p1/p2 instead of the two angles. HOW AN "
+                                "arc may give p1/p2 instead of the two angles, and when "
+                                "it does, 'radius' is OPTIONAL: centre + p1 + p2 fix it, "
+                                "so the tool takes the value the two ends agree on and "
+                                "says so in the reply (it refuses, naming both "
+                                "distances, when the ends are not on one circle). HOW AN "
                                 "ARC IS PLACED: it STARTS at start_angle (or p1) and "
                                 "SWEEPS toward end_angle (or p2) along 'direction'; it "
                                 "takes the SHORT way round (<= 180 deg) unless "
@@ -4018,13 +4022,57 @@ class SketcherTools:
                     "start": p1, "end": p2}
 
         center = _pair(raw.get("center"), f"Segment {number} (arc) needs center as [x, y]")
-        try:
-            radius = float(raw.get("radius"))
-        except (TypeError, ValueError) as exc:
-            raise ArgumentRejected(
-                f"Segment {number} (arc) needs a numeric radius; got "
-                f"{raw.get('radius')!r}. Nothing was drawn.",
-                code="BAD_ARGUMENT", stage="validate") from exc
+        p1 = raw.get("p1")
+        p2 = raw.get("p2")
+        derived_note = ""
+        given_radius = raw.get("radius")
+        if given_radius is None and p1 is not None and p2 is not None:
+            # CENTRE + P1 + P2 ALREADY FIX THE RADIUS (report 2026-12-02, F-9).
+            # Three points define a circle, so demanding 'radius' as well refused
+            # a well-formed arc with "needs a numeric radius; got None", after the
+            # sketch had been created and before anything was drawn - one empty
+            # sketch to clean up per attempt. The radius taken is the value the
+            # two ends AGREE on: when they disagree they are not on one circle,
+            # and averaging them would draw a circle neither end sits on.
+            end_a = _pair(p1, f"Segment {number} (arc) needs p1 as [x, y]")
+            end_b = _pair(p2, f"Segment {number} (arc) needs p2 as [x, y]")
+            radii = (_point_gap(end_a, center), _point_gap(end_b, center))
+            if min(radii) <= 0:
+                raise ArgumentRejected(
+                    f"Segment {number} (arc) has no 'radius', and one of its ends "
+                    f"IS the centre {_fmt_point(center)}: p1 is {radii[0]:.6f} mm "
+                    f"and p2 is {radii[1]:.6f} mm from it, so the two ends are not "
+                    "on one circle and there is no radius to take. Pass 'radius' "
+                    "explicitly, or move that end off the centre. Nothing was "
+                    "drawn.",
+                    code="ARC_RADIUS_UNDERDETERMINED", stage="validate",
+                    data={"segment": number, "centre": list(center),
+                          "radius_from_each_end_mm": list(radii)})
+            gap = abs(radii[1] - radii[0])
+            if gap > max(1e-6, 1e-6 * max(radii)):
+                raise ArgumentRejected(
+                    f"Segment {number} (arc) has no 'radius', and its two ends are "
+                    f"not on one circle around {_fmt_point(center)}: p1 is "
+                    f"{radii[0]:.6f} mm from the centre and p2 is {radii[1]:.6f} mm "
+                    f"({_fmt_gap(gap)} mm apart). Three points fix a circle only "
+                    "when they lie on one. Pass 'radius', or move the end that is "
+                    "off the circle. Nothing was drawn.",
+                    code="ARC_RADIUS_UNDERDETERMINED", stage="validate",
+                    data={"segment": number, "centre": list(center),
+                          "radius_from_each_end_mm": list(radii),
+                          "end_gap_mm": gap})
+            radius = (radii[0] + radii[1]) / 2.0
+            derived_note = (f"arc {number}: no radius was given, so it was taken "
+                            f"from the two ends - R{radius:.6f}, the value they "
+                            "agree on")
+        else:
+            try:
+                radius = float(given_radius)
+            except (TypeError, ValueError) as exc:
+                raise ArgumentRejected(
+                    f"Segment {number} (arc) needs a numeric radius; got "
+                    f"{raw.get('radius')!r}. Nothing was drawn.",
+                    code="BAD_ARGUMENT", stage="validate") from exc
         if radius <= 0:
             raise ArgumentRejected(
                 f"Segment {number} (arc) has radius {radius:g}; it has to be "
@@ -4039,9 +4087,9 @@ class SketcherTools:
                 code="BAD_ARGUMENT", stage="validate")
         start_angle = raw.get("start_angle")
         end_angle = raw.get("end_angle")
-        p1 = raw.get("p1")
-        p2 = raw.get("p2")
         adjust: list[str] = []
+        if derived_note:
+            adjust.append(derived_note)
         if start_angle is not None and end_angle is not None:
             first = _on_circle(center, radius, float(start_angle))
             second = _on_circle(center, radius, float(end_angle))
@@ -4122,7 +4170,7 @@ class SketcherTools:
                         direction, bool(raw.get("major", False)))
                     amplification = (1.0 / (1.0 - math.cos(sweep / 2.0))
                                      if sweep < math.pi else 1.0)
-                    adjust = [
+                    adjust = adjust + [
                         f"arc {number}: R{radius:.4f} is KEPT and its centre "
                         f"moved {_fmt_gap(drift)} mm to {_fmt_point(moved_center)}, "
                         f"because the ends you gave were up to "

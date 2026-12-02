@@ -2,6 +2,59 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.171] — 2026-12-03 · what 0.3.170 left: the middle, the prism, the radius, the call
+
+The 2026-12-02 report had thirteen items. 0.3.170 took the three P0s on
+`catia_fillet`; this takes the four that were about what a reply SAYS - and one
+defect 0.3.170 itself shipped.
+
+**F-4 the middle of an edge does exist.** 0.3.170's own note said "no API in this
+build returns an edge's middle" and promised a `point_at_mid` field the code never
+wrote - while `samples` had been using that API on the same edges since 0.3.43.
+`AddNewPointOnCurveFromPercent(edge, 0.5)` answers the true middle of every OPEN
+edge: **12/12 straight edges of a 30x30x20 block**, and the 16 mm boss edge whose
+`point_on_edge` was x=80.000 (its own end - the report's exact case) comes back at
+**x=88.000**. `catia_list_edges(coords=true)` now carries `point_at_mid` beside
+`point_on_edge`; a closed rim has no middle and carries `point_at_mid_unknown`
+with CATIA's own words (the padded circle's two rims refuse `UpdateObject`). An
+anchor taken from the new field fillets without the ambiguity refusal: measured
+1/1, R2 on the 16 mm edge, 13.7345 mm3, the same section to 4 decimals.
+
+**F-7 a pad now says what its own prism could hold.** 800 mm2 profile, 40 mm
+sweep, the prism 30 mm clear of the body: **+32000.0000 mm3, 100 %, "the WHOLE
+prism is new material"**; the same prism straddling the body: +16000.0000, 50 %,
+"the rest overlapped". A pad cannot add more than profile x sweep - the prism IS
+the material it can reach - so the report's +40613.6 mm3 was a 1015.34 mm2
+profile, not 8613.6 mm3 of material hanging outside the part, and the sentence now
+makes that one glance instead of one re-measure. A reply that DOES exceed the
+prism says UNVERIFIED, because the only thing that can cause it is a profile the
+drawing record does not hold.
+
+**F-9 centre + p1 + p2 fix the radius.** The tool demanded `radius` anyway, then
+refused before drawing anything and left the empty sketch behind. The radius is
+now taken from the two ends when they agree (the reply says so), and the ends are
+refused with BOTH distances (`ARC_RADIUS_UNDERDETERMINED`) when they do not, rather
+than averaged into a circle neither one sits on. Measured: the D-shape draws,
+pads to 785.3982 mm3.
+
+**F-10 the cleanup call is a call.** "delete them with
+`catia_delete_feature(names=[...])`" was prose shaped like code. A failed plan now
+answers `data.orphans` (the names) and `data.orphans_call` (one exact call, newest
+first), and the message repeats it when it is short enough to read. Measured on a
+4-step plan failing at `catia_fillet`: `['P1']`, `catia_delete_feature(names=
+['P1'])`, and running it leaves the tree empty.
+
+**And a delete that answered for a typo.** While writing F-10's acceptance:
+`catia_delete_feature(names=['NoSuchFeature'])` on a part holding one pad answered
+"Deleted 1 element(s) for 1 name(s) given" while the tree still held 凸台.1. The
+rule "a name that is gone is not a failure" (0.3.119) could not tell a sketch this
+call cascaded from a name that never existed. The batch now walks the tree BEFORE
+the deletes and counts only names that were there: measured "Deleted 0 element(s)",
+the refusal kept, and a sentence naming the typo. `data.orphans_call` is meant to
+be run blind, so it had to be true.
+
+2699 tests, B30 acceptance 20/20 on `scripts/b30_v0509_acceptance.py`.
+
 ## [0.3.170] — 2026-12-02 · three P0s on one tool: the loop, the angle, the chain
 
 The grabber report rebuilt 16 parts and 49 instances from a text spec and lost

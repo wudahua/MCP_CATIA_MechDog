@@ -108,11 +108,18 @@ def test_the_sample_schema_says_which_edges_refuse_and_where_it_was_measured():
 
 
 def test_coords_and_samples_are_two_different_questions():
+    """Points that LOCATE an edge, versus points that REBUILD it.
+
+    Since 0.3.171 `coords` answers two points per edge (the one nearest the body
+    and the edge's own middle), because one of them can land on a shared vertex.
+    `samples` is the N-point rebuild and stays a different question.
+    """
     tools, _conn = _edges()
     definition = [tool for tool in tools.get_tool_definitions()
                   if tool["name"] == "catia_list_edges"][0]
     props = definition["inputSchema"]["properties"]
-    assert "ONE point" in props["coords"]["description"]
+    assert "point_at_mid" in props["coords"]["description"]
+    assert "samples" in props["coords"]["description"]
     assert "rebuild" in props["samples"]["description"]
 
 

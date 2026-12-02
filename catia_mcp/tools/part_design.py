@@ -2412,12 +2412,16 @@ class PartDesignTools:
                                 "which is a vertex shared with other edges and is "
                                 "refused as an ambiguous anchor (measured "
                                 "2026-12-02: a 16 mm rib edge answered -11.5, its "
-                                "own end). No API in this build returns an edge's "
-                                "middle - GetCOG, GetPoint and GetPointsOnCurve all "
-                                "refuse on an edge reference - so if an anchor comes "
-                                "back ambiguous, pass edge_name='Edge.N' instead. "
-                                "Costs one measurement per edge. ONE point, though: "
-                                "to rebuild the curve itself ask for 'samples'."
+                                "own end). The same rows carry 'point_at_mid' - the "
+                                "middle of THAT edge, read from the edge itself at "
+                                "50 % of its length (12/12 on a 30x30x20 block, and "
+                                "the 16 mm edge above came back at 8.000 mm past "
+                                "the end it had reported): anchor with that one when "
+                                "point_on_edge comes back ambiguous. A closed rim "
+                                "has no middle and carries 'point_at_mid_unknown' "
+                                "with CATIA's own words. Costs one measurement per "
+                                "edge. Two POINTS, though: to rebuild the curve "
+                                "itself ask for 'samples'."
                             ),
                         },
                         "samples": {
@@ -2900,9 +2904,11 @@ class PartDesignTools:
                       "matched": report},
                 next_actions=[
                     "catia_list_edges(coords=true) lists every edge with a point "
-                    "on it - feed those back as edge_anchors, and where an anchor is "
-                    "ambiguous (it landed on a vertex) pass edge_name='Edge.N' for "
-                    "the edge you can identify by name",
+                    "on it - feed those back as edge_anchors; where an anchor is "
+                    "ambiguous (it landed on a vertex) use that row's "
+                    "'point_at_mid' instead, which is the middle of the edge "
+                    "itself, or edge_name='Edge.N' for the edge you can identify "
+                    "by name",
                     "raise anchor_tol if the coordinates come from a coarser "
                     "source; the 'distance_mm' in data.missed says by how much",
                     "on_anchor_miss='skip' fillets the anchors that DO match and "
@@ -3775,6 +3781,9 @@ class PartDesignTools:
             gain = after - before
             note = (f" Volume {before:.1f} -> {after:.1f} mm3 "
                     f"(delta {gain:+.1f}).")
+            if gain > 0:
+                sweep = (first_side + second_side) if two_sided else height
+                note += self._pad_profile_note(sketch, sweep, gain)
         if update_error is not None:
             note += (" (CATIA raised during the update, but the solid did grow "
                      "and the feature is kept.)")
@@ -3788,6 +3797,96 @@ class PartDesignTools:
             note += self._verify_insertion(part, body, [pad], insert)
         return (f"Pad created: {span} ({direction}). Feature: '{pad.Name}'"
                 f"{note}{append_note}")
+
+    def _pad_profile_note(self, sketch: Any, sweep: float, added: float) -> str:
+        """How much of the pad's OWN prism the body actually gained.
+
+        A pad can add at most ``profile area x sweep``, because the prism IS the
+        material it can reach - a union never invents volume outside the operand.
+        Measured on B30 2026-12-03, two documents, one variable each: an 800 mm2
+        profile padded 40 mm symmetric, the prism 30 mm clear of a 40x20x40 body,
+        grew it by exactly +32000.0000 mm3 (100 % of the prism); the same prism
+        straddling the body's own volume grew it by +16000.0000 (50 %). No
+        configuration of `catia_pad` can exceed the prism, so "extra material
+        outside the profile" is not a failure mode this tool has.
+
+        The 2026-12-02 report (F-7) read its +40613.6 mm3 as +8613.6 mm3 of
+        "material hanging outside the part", against an expected 32000. Its own
+        numbers say otherwise: 40613.6 mm3 over a 40 mm sweep is a 1015.34 mm2
+        profile, i.e. 100 % of a bigger prism - the pad was where the plane's
+        -30 mm offset put it, and the 800 mm2 in the expectation was not the
+        profile the sketch held. This note prints the profile's area, the prism
+        and the share so that arithmetic is one glance instead of a re-measure.
+
+        Silent unless every contour in the sketch is a rectangle or a circle
+        (the only shapes whose area the drawing record holds): with an arc or a
+        spline in the profile a number here would be invention. Several contours
+        are summed, and the note says the sum double-counts an overlap.
+        """
+        try:
+            name = str(sketch.Name)
+            document = str(self.conn.active_document.Name)
+        except Exception:  # noqa: BLE001 - a note, not a measurement
+            return ""
+        record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
+            f"{document}::{name}") or {}
+        elements = record.get("elements") or []
+        if not elements or sweep <= 0 or added <= 0:
+            return ""
+        total = 0.0
+        shapes: list[str] = []
+        for element in elements:
+            kind = str(element.get("kind"))
+            if kind == "rectangle":
+                width = abs(float(element.get("x2", 0.0))
+                            - float(element.get("x1", 0.0)))
+                depth = abs(float(element.get("y2", 0.0))
+                            - float(element.get("y1", 0.0)))
+                if width <= 0 or depth <= 0:
+                    return ""
+                total += width * depth
+                shapes.append(f"{width:g} x {depth:g}")
+            elif kind == "circle":
+                radius = float(element.get("radius", 0.0) or 0.0)
+                if radius <= 0:
+                    return ""
+                total += math.pi * radius * radius
+                shapes.append(f"circle D{2 * radius:g}")
+            else:
+                # An arc or a spline: the record holds its points, not its area.
+                return ""
+        if total <= 0:
+            return ""
+        prism = total * sweep
+        if len(shapes) == 1:
+            profile = f"Profile: {shapes[0]} = {total:.3f} mm2, sweep {sweep:g} mm"
+        else:
+            profile = (f"Profile: {len(shapes)} contours = {total:.3f} mm2 (sum - "
+                       "an overlap between them is counted twice), "
+                       f"sweep {sweep:g} mm")
+        share = added / prism
+        note = f" {profile} -> at most {prism:.1f} mm3."
+        if share > 1.02:
+            return note + (
+                f" The pad added {added:.1f} mm3, MORE than that, which the prism "
+                "cannot hold: the drawing record and the build disagree about the "
+                "profile (a sketch drawn outside this server, or contours the "
+                "record does not hold), so this volume is UNVERIFIED - check it "
+                "with catia_get_inertia before building on it.")
+        if share >= 0.995:
+            return note + (
+                f" The pad added {added:.1f} mm3 = {share * 100:.0f}% of it: the "
+                "WHOLE prism is new material, none of it landed inside the body "
+                "that was already there. That is a boss standing on its own - legal, "
+                "and if you meant it to grow out of the body, the sketch plane's "
+                "offset is what put it there.")
+        if share <= 0.005:
+            return note + (
+                f" The pad added {added:.1f} mm3, under 1% of it: the prism is "
+                "almost entirely inside material that was already there.")
+        return note + (
+            f" The pad added {added:.1f} mm3 = {share * 100:.0f}% of it; the rest "
+            "overlapped material that was already there.")
 
     def _volume_probe(self, part: Any, body: Any) -> tuple[float | None, str | None]:
         """Measure the body's volume in mm3, or explain why it cannot be.
@@ -9080,7 +9179,16 @@ class PartDesignTools:
             # is the arbiter, and it has just been walked for the leftovers: a
             # name that is no longer there did not fail, it was taken by
             # something else this call did.
+            #
+            # BUT ONLY A NAME THAT WAS THERE BEFORE CAN HAVE BEEN TAKEN. Measured
+            # on B30 2026-12-03: names=['NoSuchFeature'] on a part holding one pad
+            # answered "Deleted 1 element(s) for 1 name(s) given" and the tree
+            # still held 凸台.1 - a typo read as a successful cleanup, which is
+            # the worst possible answer for the caller this list exists to serve.
+            # One walk of the tree before anything goes settles it.
+            before_names = set(self._element_names(part))
             quietly_gone = 0
+            never_there: list[str] = []
             if failed:
                 alive = set(self._element_names(part))
                 # AN EMPTY WALK IS NOT AN EMPTY PART. If the tree cannot be read,
@@ -9088,12 +9196,9 @@ class PartDesignTools:
                 # turn a refusal into a success, which is the same rule the frame
                 # cleanup applies to a datum it cannot compare.
                 if alive:
-                    survivors = [(text, name)
-                                 for text, name in zip(failed, failed_names)
-                                 if name in alive]
-                    quietly_gone = len(failed) - len(survivors)
-                    failed = [text for text, _name in survivors]
-                    failed_names = [name for _text, name in survivors]
+                    failed, failed_names, quietly_gone, never_there = (
+                        self._classify_delete_failures(
+                            failed, failed_names, alive, before_names))
             # `deleted` counts OBJECTS, so a name that two elements carried
             # contributes two entries: saying "1 of 1" after removing two of them
             # would be the same kind of half-truth this batch exists to avoid.
@@ -9115,6 +9220,11 @@ class PartDesignTools:
                     f"'{name}' x{len(found[name])}" for name in duplicates) + ".")
             if failed:
                 summary += f" Failed ({len(failed)}): " + "; ".join(failed) + "."
+            if never_there:
+                summary += (f" {len(never_there)} of those name(s) were not in the "
+                            "tree before this call either, so nothing was deleted "
+                            "for them - check the spelling against "
+                            "catia_list_features.")
             if pattern_notes:
                 # The expansion is part of the answer: a caller who wrote
                 # '倒圆角.*' has to see WHICH four features that meant, because
@@ -9123,6 +9233,42 @@ class PartDesignTools:
                            + summary)
             return summary + " " + " ".join(done) + scaffold_note + update_note
         return self._delete_one(args, None)
+
+    @staticmethod
+    def _classify_delete_failures(
+            failed: list[str], failed_names: list[str],
+            alive: set[str], before: set[str],
+    ) -> tuple[list[str], list[str], int, list[str]]:
+        """Which refusals survive, which name a deletion, which never existed.
+
+        Three outcomes, and they cannot be told apart from the tree AFTER the
+        call alone:
+
+        * the name is still there -> the refusal stands;
+        * the name is gone but WAS there before -> this call took it as a side
+          effect (a sketch cascaded by its own feature, a frame datum cleaned up
+          afterwards), so it is a deletion, not a failure;
+        * the name is gone and was NOT there before -> a typo. Nothing was
+          deleted for it, and saying otherwise is a green light on a no-op.
+
+        That last case is measured, not assumed: on B30 2026-12-03,
+        ``names=['NoSuchFeature']`` on a part holding one pad answered "Deleted
+        1 element(s) for 1 name(s) given" while the tree still held 凸台.1.
+        """
+        survivors: list[tuple[str, str]] = []
+        quietly_gone = 0
+        never_there: list[str] = []
+        for text, name in zip(failed, failed_names):
+            if name in alive:
+                survivors.append((text, name))
+            elif name in before:
+                quietly_gone += 1
+            else:
+                survivors.append((text, name))
+                never_there.append(name)
+        return ([text for text, _name in survivors],
+                [name for _text, name in survivors],
+                quietly_gone, never_there)
 
     def _delete_dry_run(self, args: dict[str, Any]) -> str:
         """What a delete WOULD take with it, without deleting anything.
@@ -13993,19 +14139,23 @@ class PartDesignTools:
         """Give each listed edge a coordinate that lies ON it.
 
         One measurement per edge, which is why it is opt-in: a 78-edge part pays
-        78 SPA calls. The point is the one closest to the body's centre of
-        gravity - the midpoint on a long edge (verified on B30 2026-10-25 against
-        a 60x40x40 box: all 12 edges came back exactly at their midpoint), but on
-        a SHORT edge with the body's mass to one side it lands on an END, which is
-        a vertex shared with its neighbours and is refused as an ambiguous anchor
-        (measured 2026-12-02 on a 16 mm rib edge: (0, 47.5, 140) -> -11.5, the
-        edge's own end; the report re-anchored eight ribs by hand). An edge's
-        middle is not reachable through this API - GetCOG, GetPoint and
-        GetPointsOnCurve all refuse on an edge reference - so this field stays
-        what it is and the note says so.
+        78 SPA calls. Two fields come back, because one is not enough:
+
+        * ``point_on_edge`` - the point ON the edge closest to the body's centre
+          of gravity: the midpoint on a long edge (verified on B30 2026-10-25
+          against a 60x40x40 box: all 12 edges came back exactly at their
+          midpoint), but on a SHORT edge with the body's mass to one side it
+          lands on an END, which is a vertex shared with its neighbours and is
+          refused as an ambiguous anchor (measured 2026-12-02 on a 16 mm rib
+          edge: (0, 47.5, 140) -> -11.5, the edge's own end).
+        * ``point_at_mid`` - the middle of that edge, read from the edge object
+          at 50 % of its length. 0.3.170 claimed no API reached the middle,
+          which was wrong: what refuses on an edge REFERENCE is not what refuses
+          on the edge object (see the note this returns). A closed rim has no
+          middle and carries ``point_at_mid_unknown`` instead.
         There is no way to read an edge's own vertices through this API: a
-        vertex reference answers 'GetPoint failed', so this is the only route to
-        a coordinate at all.
+        vertex reference answers 'GetPoint failed', so these are the routes to a
+        coordinate.
         """
         spa = self._topo_measure(part)
         if spa is None:
@@ -14024,6 +14174,7 @@ class PartDesignTools:
 
         probe = self._edge_probe_points(part)
         failures = 0
+        mids: list[tuple[dict[str, Any], Any]] = []
         try:
             point_ref = probe.add(*centre)
             probe.update()
@@ -14036,6 +14187,8 @@ class PartDesignTools:
                 if source is None:
                     failures += 1
                     item["point_on_edge_unknown"] = True
+                    item["point_at_mid_unknown"] = (
+                        "this edge could not be re-read after the rebuild")
                     continue
                 try:
                     on_edge, _ = read_min_distance_points(
@@ -14044,32 +14197,75 @@ class PartDesignTools:
                 except Exception:  # noqa: BLE001 - one edge, not the listing
                     failures += 1
                     item["point_on_edge_unknown"] = True
+                    item["point_at_mid_unknown"] = (
+                        "the edge could not be measured against the probe point")
                     continue
                 item["point_on_edge"] = [round(v, 4) for v in on_edge]
                 item["distance_to_centre_mm"] = round(
                     sum((on_edge[i] - centre[i]) ** 2 for i in range(3)) ** 0.5, 3)
-                # NO MIDDLE IS AVAILABLE, and this is measured rather than
-                # assumed: on an edge reference, `GetCOG`, `GetPoint` and
-                # `GetPointsOnCurve` all refuse ("方法 ... 失败"), there is no
-                # StartVertex/EndVertex, and no Curve to evaluate - so a point at
-                # half the arc length cannot be computed from this API (probed on
-                # B30 2026-12-02 for report F-4). `point_on_edge` stays the
-                # closest point to the body's centre, and the note below says what
-                # that means instead of promising a midpoint it cannot deliver.
+                # THE MIDDLE IS REACHABLE, and 0.3.170 said it was not. What
+                # refuses on an edge REFERENCE (`GetCOG`, `GetPoint`,
+                # `GetPointsOnCurve`) is not what refuses on the edge OBJECT:
+                # `AddNewPointOnCurveFromPercent(edge, 0.5)` is the call
+                # `samples` has used since 0.3.43, and it answers the true middle
+                # of every OPEN edge. Measured on B30 2026-12-03: 12/12 straight
+                # edges of a 30x30x20 block, and the 16 mm boss edge that put
+                # point_on_edge on x=80.000 (its own END) came back at x=88.000,
+                # which is the middle. A CLOSED rim has no 50 % - the padded
+                # circle's two rims refused `UpdateObject` - so those carry
+                # point_at_mid_unknown rather than an invented coordinate.
+                try:
+                    value = getattr(source["cell"], "Value", None) or source["cell"]
+                    mid = probe.add_on_edge(value, 0.5)
+                    # One update PER POINT: a closed rim that refuses would
+                    # otherwise poison the rebuild for every other edge, the
+                    # same reason `_attach_edge_samples` updates point by point.
+                    part.UpdateObject(mid)
+                except Exception as error:  # noqa: BLE001 - one edge
+                    item["point_at_mid_unknown"] = str(error).splitlines()[0][:90]
+                    continue
+                mids.append((item, mid))
+            if mids:
+                from catia_mcp.tools.measurement import (  # noqa: PLC0415 - cycle
+                    _BATCH_POINTS,
+                )
+                refs = [part.CreateReferenceFromObject(point)
+                        for _item, point in mids]
+                raw = self.conn.app.SystemService.Evaluate(
+                    _BATCH_POINTS, 0, "catia_mcp_points", [spa, refs])
+                values = [float(v) for v in raw]
+                cursor = 0
+                for item, _point in mids:
+                    item["point_at_mid"] = [round(values[cursor + axis], 4)
+                                            for axis in range(3)]
+                    cursor += 3
         finally:
             probe.close()
+        return self._edge_coords_note(failures)
+
+    @staticmethod
+    def _edge_coords_note(failures: int) -> str:
+        """What the two coordinate fields mean, in the words the caller reads.
+
+        Kept as a method so a test can pin the RUNTIME sentence, not only the
+        schema: 0.3.170 shipped a note promising `point_at_mid` that the code
+        never wrote, and the schema plus the note disagreed with each other for a
+        release. Both are checked now.
+        """
         note = (
             "point_on_edge is the point ON the edge closest to the BODY's centre "
             "of gravity: the midpoint on a long straight edge, but on a short one "
             "whose body mass sits to one side it can land on an END, which is a "
             "vertex shared with other edges and is refused as an ambiguous anchor "
-            "(reported 2026-12-02, F-4). point_at_mid is that edge's own centre of "
-            "gravity projected back onto it - the middle for a straight edge, the "
-            "middle of the arc for a curved one, and the field to anchor with. A "
-            "closed edge (a full circle) has no middle and carries "
-            "point_at_mid_unknown instead. Pass either back to catia_fillet / "
-            "catia_chamfer as edge_anchors when the source data gives coordinates "
-            "instead of Edge.N."
+            "(measured 2026-12-02 on a 16 mm boss edge: x=80.000, its own end, "
+            "where the middle is x=88.000). point_at_mid is the middle of THAT "
+            "edge, read from the edge itself at 50 % of its length - 12/12 straight "
+            "edges of a 30x30x20 block on B30 2026-12-03, and the 16 mm boss edges "
+            "above came back at x=88.000. It needs an OPEN edge: a closed rim (a "
+            "hole's rim) has no middle, carries point_at_mid_unknown with CATIA's "
+            "own words, and point_on_edge is the field to use there. Pass either "
+            "back to catia_fillet / catia_chamfer as edge_anchors when the source "
+            "data gives coordinates instead of Edge.N."
         )
         if failures:
             note += (f" {failures} edge(s) could not be measured and carry "

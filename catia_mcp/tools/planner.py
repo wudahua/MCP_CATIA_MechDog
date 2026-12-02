@@ -991,11 +991,20 @@ class PlannerTools:
                                     f"already built ({names}) were deleted again "
                                     "(rollback=true).")
                 else:
+                    # The 2026-12-02 report (F-10) burned two hand cleanups on
+                    # "delete them with catia_delete_feature(names=[...])": an
+                    # ellipsis is not a call. When the list is short enough to
+                    # read, the exact call goes in the sentence the caller reads
+                    # first; when it is long, data.orphans_call carries it whole.
+                    call = self._orphans_call(created)
                     message += (f" {len(created)} element(s) this plan had already "
                                 f"built are STILL IN THE MODEL ({names}) - pass "
                                 "rollback=true to have a failed plan take its own "
                                 "work back, or delete them with "
-                                "catia_delete_feature(names=[...]).")
+                                + (call if len(created) <= 6 else
+                                   "the call in data.orphans_call, which lists all "
+                                   f"{len(created)} names newest first")
+                                + ".")
             elif before_tree is not None:
                 message += " Nothing had been created in the document when it failed."
             if assertions_skipped_because:
@@ -1077,11 +1086,18 @@ class PlannerTools:
                 data["rollback"] = rollback_report
             elif created:
                 data["created_features_status"] = "kept"
+                # The elements themselves, and the exact call that removes them,
+                # not a sentence about them (2026-12-02 report, F-10). Newest
+                # first: a feature cannot be deleted while a later one consumes
+                # it, and catia_delete_feature takes the list in one call.
+                data["orphans"] = list(created)
+                data["orphans_call"] = self._orphans_call(created)
                 data["created_features_note"] = (
                     "these are IN THE MODEL NOW: the steps before the failure "
                     "built them and nothing removed them. Add 'rollback': true to "
                     "the same call to have a failed plan take its own work back, or "
-                    "delete them with catia_delete_feature(names=[...])." + switched)
+                    "run data.orphans_call - it is the exact catia_delete_feature "
+                    "call, with the names newest first." + switched)
             elif document_changed and not made_document:
                 data["created_features_status"] = "not_attributable"
                 data["created_features_note"] = (
@@ -1217,6 +1233,18 @@ class PlannerTools:
         # One failure gets the same shape as two, because a script that parses this
         # message should not have to handle two grammars (reported 2026-10-27).
         return f"{len(failed)} of {len(report)} steps failed: {listed}"
+
+    @staticmethod
+    def _orphans_call(names: list[str]) -> str:
+        """The exact ``catia_delete_feature`` call that removes what a plan built.
+
+        The 2026-12-02 report (F-10) cleaned up after two failed plans by hand,
+        because the reply offered ``catia_delete_feature(names=[...])`` - prose
+        shaped like code. Newest first: a feature cannot be deleted while a later
+        one still consumes it, and one call takes the whole list.
+        """
+        quoted = ", ".join(repr(str(name)) for name in reversed(names))
+        return f"catia_delete_feature(names=[{quoted}])"
 
     #: Above this many vertex cells the coordinate listing stops, and says so.
     #: The COUNT is unaffected - this only bounds a diagnostic dump.
