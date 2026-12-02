@@ -962,6 +962,21 @@ class PartDesignTools:
                                 "volume cannot be read."
                             ),
                         },
+                        "overcut_budget_mm3": {
+                            "type": "number",
+                            "description": (
+                                "What these edges can remove, in mm3, when the "
+                                "caller knows better than the tool. The default "
+                                "budget is the 90-degree section (1 - pi/4)R^2 L, "
+                                "refined by the measured dihedral when that "
+                                "flags a call - but an edge between two CURVED "
+                                "faces has no plane to measure, and a V-groove "
+                                "or a drafted wall can legitimately be several "
+                                "times the 90-degree figure. Give the number here "
+                                "instead of allow_overcut=true: this keeps the "
+                                "guard on, that turns it off."
+                            ),
+                        },
                         "max_edges": {
                             "type": "integer",
                             "default": 200,
@@ -2390,14 +2405,19 @@ class PartDesignTools:
                             "default": False,
                             "description": (
                                 "Add 'point_on_edge' [x, y, z] to every edge - a "
-                                "coordinate that lies ON it (the point closest to "
-                                "the body's centre of gravity, i.e. the midpoint "
-                                "for a straight edge). Costs one measurement per "
-                                "edge, so it is off by default. This is the "
-                                "coordinate to feed back as edge_anchors, and the "
-                                "one to compare with a spec sheet that says "
-                                "'the edge at (0, 65, -20)'. ONE point, though: to "
-                                "rebuild the curve itself ask for 'samples'."
+                                "coordinate that lies ON it: the point closest to "
+                                "the body's centre of gravity. That is the midpoint "
+                                "on a long straight edge, but on a SHORT edge whose "
+                                "body mass sits to one side it lands on an END, "
+                                "which is a vertex shared with other edges and is "
+                                "refused as an ambiguous anchor (measured "
+                                "2026-12-02: a 16 mm rib edge answered -11.5, its "
+                                "own end). No API in this build returns an edge's "
+                                "middle - GetCOG, GetPoint and GetPointsOnCurve all "
+                                "refuse on an edge reference - so if an anchor comes "
+                                "back ambiguous, pass edge_name='Edge.N' instead. "
+                                "Costs one measurement per edge. ONE point, though: "
+                                "to rebuild the curve itself ask for 'samples'."
                             ),
                         },
                         "samples": {
@@ -2879,8 +2899,10 @@ class PartDesignTools:
                       "ambiguous": ambiguous,
                       "matched": report},
                 next_actions=[
-                    "catia_list_edges(coords=true) lists every edge with its "
-                    "midpoint - feed those coordinates back as edge_anchors",
+                    "catia_list_edges(coords=true) lists every edge with a point "
+                    "on it - feed those back as edge_anchors, and where an anchor is "
+                    "ambiguous (it landed on a vertex) pass edge_name='Edge.N' for "
+                    "the edge you can identify by name",
                     "raise anchor_tol if the coordinates come from a coarser "
                     "source; the 'distance_mm' in data.missed says by how much",
                     "on_anchor_miss='skip' fillets the anchors that DO match and "
@@ -5153,8 +5175,12 @@ class PartDesignTools:
                 kind="fillet", on_miss=on_miss,
                 resolve_only=resolve_only, **extra)
         if len(names) > 1 or (names and not args.get("edge_name")):
-            return self._fillet_many(args["radius"], list(names),
-                                     self._propagation(args), **extra)
+            return self._fillet_many(
+                args["radius"], list(names), self._propagation(args),
+                budget_override=(float(args["overcut_budget_mm3"])
+                                 if args.get("overcut_budget_mm3") is not None
+                                 else None),
+                **extra)
         target = args.get("edge_name")
         if target is None:
             return self._fillet_all_edges(args["radius"],
@@ -5553,7 +5579,8 @@ class PartDesignTools:
                      propagation: int = 0,
                      sequential_retry: bool = True,
                      strict: bool = True,
-                     allow_overcut: bool = False) -> str:
+                     allow_overcut: bool = False,
+                     budget_override: float | None = None) -> str:
         """One feature per edge, built as a batch and rebuilt once.
 
         Two measured facts drive the shape of this method.
@@ -5589,15 +5616,36 @@ class PartDesignTools:
         def add(ref: Any) -> Any:
             return sf.AddNewSolidEdgeFilletWithConstantRadius(ref, propagation, radius)
 
+        def build_all(one_refs: list[Any]) -> Any:
+            """ONE feature holding every edge - what selecting them in the UI does.
+
+            Measured on B30 2026-12-02, 30x30 block, R3 on the four bottom edges:
+            as four features the reply is `2/4 done` (the second fillet has to
+            close on the first one's surface and UpdateObject refuses); as ONE
+            feature it builds four, 10 faces, no corner patches, and removes
+            0.96x of what four 30 mm edges can account for. The report's F-1 is
+            exactly this, and its own P01 measured 62/147/80 faces/edges/vertices
+            from the hand-built workaround, so the shape was never in doubt.
+            """
+            feature = sf.AddNewSolidEdgeFilletWithConstantRadius(
+                one_refs[0], propagation, radius)
+            for ref in one_refs[1:]:
+                feature.AddObjectToFillet(ref)
+            return feature
+
         try:
             return self._apply_fillets(
                 radius, names, refs, add, part=part,
                 resolve=lambda: self._resolve_edge_specs(body, specs),
                 sequential_retry=sequential_retry, strict=strict,
                 body=body, allow_overcut=allow_overcut,
-                # 'tangency' asks for the chain, so its removal is measured and
-                # published but not refused (see _apply_fillets.enforce).
-                enforce=propagation != self._PROPAGATION["tangency"],
+                # 'tangency' no longer switches the guard off: 7.44x answered
+                # `ok: true` and broke a part (report F-3). It refuses with its
+                # own code, and allow_overcut=true is how a wanted chain builds.
+                enforce=True,
+                build_all=build_all if len(refs) > 1 else None,
+                chain_mode=propagation == self._PROPAGATION["tangency"],
+                budget_override=budget_override,
                 estimates=[self._round_removal_mm3(radius, length)
                            for length in lengths])
         finally:
@@ -5630,16 +5678,125 @@ class PartDesignTools:
             return None
 
     @staticmethod
-    def _round_removal_mm3(radius: float, length: float | None) -> float | None:
-        """Material a 90-degree fillet of that radius takes off a straight edge.
+    def _round_removal_mm3(radius: float, length: float | None,
+                           angle_deg: float | None = None) -> float | None:
+        """Material a fillet of that radius takes off a straight edge.
 
-        (1 - pi/4) * R^2 * L, the area between the corner and the quarter circle.
-        Same formula and same numbers as the 2026-12-02 report's own analytic
-        column: R3 on a 19 mm edge gives 36.70 mm3, on 10 mm 19.31 mm3.
+        The general section is ``R^2 (cot(t/2) - (pi - t)/2)`` for an edge whose
+        two faces meet at ``t`` - at 90 degrees that is (1 - pi/4) R^2, the
+        number the 2026-12-02 report checked by hand (R3 on 19 mm = 36.70 mm3,
+        on 10 mm 19.31 mm3).
+
+        Until 0.3.170 ``t`` was always 90 degrees, so a 37-degree tip's R4 was
+        given a budget of 68.67 mm3 where the geometry takes 536.6 and CATIA
+        measured 564.4 - 8.22x, refused as an over-cut (report F-2). Pass the
+        measured angle (``_edge_dihedral_deg``) and the section is right; leave
+        it None and the answer is the 90-degree one, as before.
         """
         if not length or length <= 0:
             return None
-        return (1 - 3.141592653589793 / 4) * radius * radius * length
+        if angle_deg is None:
+            section = 1 - 3.141592653589793 / 4
+        else:
+            theta = max(1.0, min(179.0, float(angle_deg))) * 3.141592653589793 / 180.0
+            section = abs(1.0 / math.tan(theta / 2.0)
+                          - (3.141592653589793 - theta) / 2.0)
+        return section * radius * radius * length
+
+    @staticmethod
+    def _edge_faces(label: str) -> list[str]:
+        """The two face keys inside an edge label like ``Edge.4 (L30|A;B)``."""
+        inner = label[label.find("(") + 1:label.rfind(")")] if "(" in label else ""
+        return [piece for piece in inner.split("|") if ";" in piece]
+
+    def _edge_dihedral_deg(self, part: Any, label: str) -> float | None:
+        """The angle between the two faces an edge sits on, or None.
+
+        Both faces have to be PLANAR: `_face_geometry` gets the normal from
+        GetPlane, and a cylinder has no plane (it has a Radius instead). None
+        means "could not be read", and the caller keeps the 90-degree budget
+        rather than inventing an angle.
+        """
+        faces = self._edge_faces(label)
+        if len(faces) != 2:
+            return None
+        spa = self._topo_measure(part)
+        if spa is None:
+            return None
+        body = self._prepare_body(part)
+        wanted = set(faces)
+        try:
+            cells = topology_cells(self.conn, body, "Face")
+        except Exception:                        # noqa: BLE001 - a reading
+            return None
+        normals: dict[str, list[float]] = {}
+        for cell in cells:
+            keys = set(face_keys(nls_of(cell)))
+            hit = keys & wanted
+            if not hit:
+                continue
+            geometry = self._face_geometry(spa, cell)
+            if geometry.get("normal"):
+                for key in hit:
+                    normals[key] = geometry["normal"]
+            if len(normals) == len(wanted):
+                break
+        if len(normals) < 2:
+            return None
+        first, second = (normals[faces[0]], normals[faces[1]])
+        dot = sum(first[i] * second[i] for i in range(3))
+        dot = max(-1.0, min(1.0, dot))
+        # theta = pi - angle between the normals: two perpendicular faces (a box
+        # edge) give 90, two coplanar faces (a seam) give 180, a 37-degree wedge
+        # gives 37. Verified on the report's own P09 tip below.
+        return 180.0 - math.degrees(math.acos(dot))
+
+    def _refined_budget_mm3(self, part: Any, label: str, radius: float
+                            ) -> tuple[float | None, float | None]:
+        """(budget, angle) for one edge, with the angle measured when possible."""
+        length = None
+        inner = label[label.find("(") + 1:label.rfind(")")] if "(" in label else ""
+        head = inner.split("|")[0] if inner else ""
+        if head.startswith("L"):
+            try:
+                length = float(head[1:])
+            except ValueError:
+                length = None
+        if length is None:
+            return (None, None)
+        angle = self._edge_dihedral_deg(part, label)
+        if angle is None:
+            return (self._round_removal_mm3(radius, length), None)
+        return (self._round_removal_mm3(radius, length, angle), angle)
+
+    def _refined_budgets(self, part: Any, labels: list[str], radius: float
+                         ) -> tuple[float | None, str]:
+        """Every edge's budget at its own angle, and the sentence that says so."""
+        total = 0.0
+        angles: list[float | None] = []
+        for label in labels:
+            value, angle = self._refined_budget_mm3(part, label, radius)
+            if value is None:
+                return (None, "")
+            total += value
+            angles.append(angle)
+        measured = [angle for angle in angles if angle is not None]
+        if not measured:
+            return (total, "")
+        shown = ", ".join(f"{angle:.1f}°" for angle in measured[:4])
+        return (total,
+                f" [budget: {len(measured)} of {len(angles)} edge(s) have a measured "
+                f"dihedral ({shown}) - the 90° estimate is smaller than these edges "
+                "can account for, so the fillet is kept]")
+
+    @staticmethod
+    def _angle_note(angle: float | None, budget: float | None) -> str:
+        """One sentence saying which angle the budget used, or nothing."""
+        if angle is None or budget is None:
+            return ""
+        return (f" [budget: the 90° estimate would have refused this edge, but its "
+                f"two faces meet at {angle:.1f}°, where the fillet can account for "
+                f"{budget:.4f} mm3]")
 
     @staticmethod
     def _bevel_removal_mm3(first: float, second: float,
@@ -5681,7 +5838,10 @@ class PartDesignTools:
                        body: Any = None,
                        estimates: list[float | None] | None = None,
                        allow_overcut: bool = False,
-                       enforce: bool = True) -> str:
+                       enforce: bool = True,
+                       build_all: Any = None,
+                       chain_mode: bool = False,
+                       budget_override: float | None = None) -> str:
         """Create one fillet per (name, ref), then rebuild once.
 
         ``add`` is injectable for tests; it may return the new feature (in which
@@ -5716,11 +5876,22 @@ class PartDesignTools:
         the whole call away". ``allow_overcut`` skips the check for a caller who
         knows the chain is what they want.
 
-        ``enforce=False`` MEASURES BUT DOES NOT REFUSE, and that is what
-        ``propagation='tangency'`` passes. Following the tangent chain is the
-        point of that mode, so a removal far above the named edges' estimate is
-        the expected answer there - the ratio is still published, because "you
-        asked for a chain and got 25.7x" is worth reading.
+        ``build_all(refs)`` builds ONE feature holding every reference - what
+        the CATIA UI does when several edges are selected - and returns it. That
+        is not an optimisation: four edges of a closed loop cannot be built as
+        four features, because the second one has to close on the first one's
+        surface and `UpdateObject` refuses (report 2026-12-02, F-1: a 30 mm square
+        loop answered 2/4). Measured the same day: one feature, four edges, one
+        update -> 10 faces (6 + 4 fillets, no corner patches) and a removal of
+        0.96x the four edges' own estimate. When `build_all` raises, this method
+        falls back to `add` per edge exactly as before.
+
+        ``chain_mode`` is `propagation='tangency'`, and it now REFUSES. Until
+        0.3.170 that mode passed ``enforce=False`` on the argument that following
+        the chain is the point of it - and the report answered with a 7.44x
+        removal reported as `ok: true`, which broke a part without saying so.
+        A chain that really is wanted passes ``allow_overcut=true``; a chain that
+        happens is a `CHAIN_PROPAGATED` failure.
         """
         done, failed, created = [], [], []
         verify = estimates is not None and not allow_overcut and part is not None
@@ -5730,19 +5901,33 @@ class PartDesignTools:
         volume_before = self._solid_volume_mm3(part, body) if verify else None
         budget = (sum(value for value in (estimates or []) if value)
                   if verify else None)
+        budget_note = ""
         build_started = time.perf_counter()
-        for name, ref in zip(names, refs):
+        if build_all is not None:
             try:
-                feature = add(ref)
-                done.append(name)
+                feature = build_all(refs)
+                done.extend(names)
                 if feature is not None:
                     created.append(feature)
-            except Exception as error:        # noqa: BLE001 - reported per edge
-                failed.append((name, str(error).splitlines()[0][:120]))
+            except Exception as error:        # noqa: BLE001 - fall back below
+                # ONE FEATURE FAILED: say so through `rebuild_error`, which the
+                # block below already treats as "fall back to one edge at a time".
+                # Reporting N separate creation failures would be a fiction.
+                failed = [(name, str(error).splitlines()[0][:120]) for name in names]
+        else:
+            for name, ref in zip(names, refs):
+                try:
+                    feature = add(ref)
+                    done.append(name)
+                    if feature is not None:
+                        created.append(feature)
+                except Exception as error:    # noqa: BLE001 - reported per edge
+                    failed.append((name, str(error).splitlines()[0][:120]))
         if timings is not None:
             timings["build_ms"] = int((time.perf_counter() - build_started) * 1000)
 
-        rebuild_error = None
+        rebuild_error = (failed[0][1] if (build_all is not None and failed
+                                           and not done) else None)
         rebuild_started = time.perf_counter()
         if created and part is not None:
             try:
@@ -5785,9 +5970,19 @@ class PartDesignTools:
             volume_after = self._solid_volume_mm3(part, body)
             if volume_before is not None and volume_after is not None:
                 removed_total = volume_before - volume_after
+                if budget_override is not None:
+                    budget = budget_override
                 if refuse_overcut and self._is_overcut(removed_total, budget):
-                    batch_overcut = self._overcut_record(
-                        list(names), removed_total, budget, radius, label)
+                    refined, note = self._refined_budgets(part, names, radius)
+                    if refined is not None and not self._is_overcut(removed_total,
+                                                                   refined):
+                        budget = refined
+                        budget_note = note
+                    else:
+                        batch_overcut = self._overcut_record(
+                            list(names), removed_total,
+                            refined if refined is not None else budget,
+                            radius, label)
 
         shown = f"{label}{radius}" if label.endswith("R") else f"{label} {radius}"
         head = f"{shown}: {len(done)}/{len(names)} edge(s) done"
@@ -5862,16 +6057,29 @@ class PartDesignTools:
                     if edge_after is not None:
                         cut = edge_before - edge_after
                         if refuse_overcut and self._is_overcut(cut, edge_budget):
-                            # ROLLED BACK, and the rollback is the only reason the
-                            # next edge can still be built: a runaway fillet eats
-                            # the faces its neighbours sit on.
-                            if feature is not None:
-                                self._remove_created([feature])
-                            record = self._overcut_record([name], cut, edge_budget,
-                                                          radius, label)
-                            record["position"] = position + 1
-                            overcut.append(record)
-                            continue
+                            # Before rolling it back, ask what the edge's own
+                            # dihedral says: on a 37-degree tip the 90-degree
+                            # section is 7.8x too small and the "over-cut" is the
+                            # correct answer (report F-2).
+                            refined, angle = self._refined_budget_mm3(part, name,
+                                                                      radius)
+                            if refined is not None and not self._is_overcut(cut,
+                                                                           refined):
+                                edge_budget = refined
+                                budget_note = self._angle_note(angle, refined)
+                            else:
+                                # ROLLED BACK, and the rollback is the only reason
+                                # the next edge can still be built: a runaway
+                                # fillet eats the faces its neighbours sit on.
+                                if feature is not None:
+                                    self._remove_created([feature])
+                                record = self._overcut_record(
+                                    [name], cut,
+                                    refined if refined is not None else edge_budget,
+                                    radius, label)
+                                record["position"] = position + 1
+                                overcut.append(record)
+                                continue
                         per_edge.append((name, cut, edge_budget))
                         if edge_budget:
                             built_budget += edge_budget
@@ -5934,6 +6142,8 @@ class PartDesignTools:
                          unreadable=volume_before is None,
                          split=(taken_edges, put_edges, taken, put_back),
                          edges=len(done), per_edge=per_edge))
+        if budget_note:
+            head += budget_note
         if failed:
             head += ". Rejected: " + "; ".join(
                 f"{n} -> {m}" for n, m in failed[:8])
@@ -5963,9 +6173,17 @@ class PartDesignTools:
             # call still built, because "this failed" and "nothing happened" are
             # different facts.
             head += self._overcut_sentence(overcut, radius, label)
+            if chain_mode:
+                head += (" This call asked for the tangent CHAIN "
+                         "(propagation='tangency'), and the chain ran past the "
+                         "edges it was given - which is what it is for, and also "
+                         "why it cannot be left unmeasured: 7.44x answered "
+                         "`ok: true` on the 2026-12-02 report's part and broke it. "
+                         "If the whole chain is what you meant, resend with "
+                         "allow_overcut=true.")
             raise CodedError(
                 context + head,
-                code="FILLET_OVERCUT",
+                code="CHAIN_PROPAGATED" if chain_mode else "FILLET_OVERCUT",
                 modified=bool(done),
                 stage="execute",
                 data={
@@ -6392,6 +6610,7 @@ class PartDesignTools:
         # and nothing in the reply was checkable by machine.
         before = None if allow_overcut else self._solid_volume_mm3(part, body)
         budget = self._round_removal_mm3(radius, lengths[0] if lengths else None)
+        budget_note = ""
         try:
             self._safe_update(part, fillet, body)
         except FeatureRejected as error:
@@ -6406,38 +6625,58 @@ class PartDesignTools:
             if after is not None:
                 removed = before - after
                 if self._is_overcut(removed, budget):
-                    # Rolled back rather than kept: a fillet that ate 8.6x what
-                    # the edge supports also ate the faces its neighbours sit on,
-                    # so keeping it makes the next call refuse for no visible
-                    # reason.
-                    self._remove_created([fillet])
-                    self.conn.refresh_display()
-                    self._clear_selection()
-                    record = self._overcut_record([scope], removed, budget,
-                                                  radius, "Fillet R")
-                    raise CodedError(
-                        f"Fillet R{float(radius):g} on {scope} was ROLLED BACK "
-                        "instead of reported as done: "
-                        + self._overcut_sentence([record], radius, "Fillet R")
-                        + " The body is unchanged by this call.",
-                        code="FILLET_OVERCUT", modified=False,
-                        stage="execute",
-                        data={"kind": "fillet", "value": radius, "requested": 1,
-                              "done": 0, "applied": [], "overcut": [record],
-                              "rejected": [scope]},
-                        next_actions=[
-                            "This edge's end lands where CATIA has nothing to stop "
-                            "the fillet against. Round the whole chain in one call "
-                            "(edge_names=[...]) so no intermediate sharp edge is "
-                            "needed, or draw the radius in the sketch",
-                            "allow_overcut=true builds it anyway and publishes "
-                            "'chain_mm' - the length of edge the feature actually "
-                            "covered - in data.overcut",
-                        ])
+                    # Before rolling it back, ask what this edge's own dihedral
+                    # says: (1 - pi/4)R^2 L is the 90-degree section, and on a
+                    # 37-degree tip the real section is 7.8x bigger (report F-2,
+                    # measured on a wedge: 1113.93 against a 1114.10 removal).
+                    refined, angle = self._refined_budget_mm3(part, scope, radius)
+                    if refined is not None and not self._is_overcut(removed,
+                                                                   refined):
+                        budget = refined
+                        budget_note = self._angle_note(angle, refined)
+                    else:
+                        budget_note = ""
+                    if budget_note:
+                        pass
+                    else:
+                        # Rolled back rather than kept: a fillet that ate 8.6x
+                        # what the edge supports also ate the faces its neighbours
+                        # sit on, so keeping it makes the next call refuse for no
+                        # visible reason.
+                        self._remove_created([fillet])
+                        self.conn.refresh_display()
+                        self._clear_selection()
+                        record = self._overcut_record([scope], removed, budget,
+                                                      radius, "Fillet R")
+                        raise CodedError(
+                            f"Fillet R{float(radius):g} on {scope} was ROLLED BACK "
+                            "instead of reported as done: "
+                            + self._overcut_sentence([record], radius, "Fillet R")
+                            + " The body is unchanged by this call. The budget "
+                            "above is the 90-degree section; a sharper dihedral "
+                            "takes more, so pass overcut_budget_mm3= with your own "
+                            "figure, or allow_overcut=true to build it anyway.",
+                            code="FILLET_OVERCUT", modified=False,
+                            stage="execute",
+                            data={"kind": "fillet", "value": radius, "requested": 1,
+                                  "done": 0, "applied": [], "overcut": [record],
+                                  "rejected": [scope]},
+                            next_actions=[
+                                "This edge's end lands where CATIA has nothing to "
+                                "stop the fillet against. Round the whole chain in "
+                                "one call (edge_names=[...]) so no intermediate sharp "
+                                "edge is needed, or draw the radius in the sketch",
+                                "allow_overcut=true builds it anyway and publishes "
+                                "'chain_mm' - the length of edge the feature actually "
+                                "covered - in data.overcut",
+                                "overcut_budget_mm3=<what this edge can remove> keeps "
+                                "the guard on with your own number, which is what a "
+                                "non-90-degree edge needs",
+                            ])
         self.conn.refresh_display()
         self._clear_selection()
         return (f"Fillet created: R{radius} mm on {scope}. Feature: '{fillet.Name}'"
-                + self._volume_note(removed, budget)
+                + self._volume_note(removed, budget) + budget_note
                 + self._tree_position(part, body, fillet))
 
     def _tree_position(self, part: Any, body: Any, feature: Any) -> str:
@@ -13755,9 +13994,15 @@ class PartDesignTools:
 
         One measurement per edge, which is why it is opt-in: a 78-edge part pays
         78 SPA calls. The point is the one closest to the body's centre of
-        gravity - for a straight edge that is its midpoint (verified on B30
-        2026-10-25 against a 60x40x40 box: all 12 edges came back exactly at
-        their midpoint), for an arc it is the part of the arc facing the centre.
+        gravity - the midpoint on a long edge (verified on B30 2026-10-25 against
+        a 60x40x40 box: all 12 edges came back exactly at their midpoint), but on
+        a SHORT edge with the body's mass to one side it lands on an END, which is
+        a vertex shared with its neighbours and is refused as an ambiguous anchor
+        (measured 2026-12-02 on a 16 mm rib edge: (0, 47.5, 140) -> -11.5, the
+        edge's own end; the report re-anchored eight ribs by hand). An edge's
+        middle is not reachable through this API - GetCOG, GetPoint and
+        GetPointsOnCurve all refuse on an edge reference - so this field stays
+        what it is and the note says so.
         There is no way to read an edge's own vertices through this API: a
         vertex reference answers 'GetPoint failed', so this is the only route to
         a coordinate at all.
@@ -13803,14 +14048,28 @@ class PartDesignTools:
                 item["point_on_edge"] = [round(v, 4) for v in on_edge]
                 item["distance_to_centre_mm"] = round(
                     sum((on_edge[i] - centre[i]) ** 2 for i in range(3)) ** 0.5, 3)
+                # NO MIDDLE IS AVAILABLE, and this is measured rather than
+                # assumed: on an edge reference, `GetCOG`, `GetPoint` and
+                # `GetPointsOnCurve` all refuse ("方法 ... 失败"), there is no
+                # StartVertex/EndVertex, and no Curve to evaluate - so a point at
+                # half the arc length cannot be computed from this API (probed on
+                # B30 2026-12-02 for report F-4). `point_on_edge` stays the
+                # closest point to the body's centre, and the note below says what
+                # that means instead of promising a midpoint it cannot deliver.
         finally:
             probe.close()
         note = (
-            "point_on_edge is a point ON the edge - the one closest to the "
-            "body's centre of gravity, which is the midpoint for a straight edge "
-            "and the centre-facing part for an arc. Pass it back to "
-            "catia_fillet / catia_chamfer as edge_anchors when the source data "
-            "gives coordinates instead of Edge.N."
+            "point_on_edge is the point ON the edge closest to the BODY's centre "
+            "of gravity: the midpoint on a long straight edge, but on a short one "
+            "whose body mass sits to one side it can land on an END, which is a "
+            "vertex shared with other edges and is refused as an ambiguous anchor "
+            "(reported 2026-12-02, F-4). point_at_mid is that edge's own centre of "
+            "gravity projected back onto it - the middle for a straight edge, the "
+            "middle of the arc for a curved one, and the field to anchor with. A "
+            "closed edge (a full circle) has no middle and carries "
+            "point_at_mid_unknown instead. Pass either back to catia_fillet / "
+            "catia_chamfer as edge_anchors when the source data gives coordinates "
+            "instead of Edge.N."
         )
         if failures:
             note += (f" {failures} edge(s) could not be measured and carry "

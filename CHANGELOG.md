@@ -2,6 +2,52 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.170] — 2026-12-02 · three P0s on one tool: the loop, the angle, the chain
+
+The grabber report rebuilt 16 parts and 49 instances from a text spec and lost
+three of them to `catia_fillet`. All three are the same tool, and all three are
+measured on B30 in scratch documents.
+
+**F-1 a closed loop only half built.** Four bottom edges of a 30x30 block, one
+call: `2/4 done`, the pair on x built and the pair on y refused with
+`UpdateObject`. The cause is in `_fillet_many`, which made N features for N
+edges; the second fillet has to close on the first one's surface, and CATIA
+refuses. One feature holding all four - `AddObjectToFillet`, one update - builds
+**4/4, 10 faces (6 + 4 fillets, no corner patches), one `倒圆角.1`, removal
+221.4160 against the four edges' 231.7700 = 0.96x**. The per-edge route stays as
+the fallback when the single feature refuses. The report's P01 had to be built as
+"2 fillets + 8 corner-remainder sketches and pockets"; that workaround is no
+longer needed.
+
+**F-2 the budget assumed 90 degrees.** A 37 degree tip, R4 on a 40 mm apex edge:
+the 90 degree section (1 - pi/4) R^2 L says 137.3452 mm3, the real section
+`R^2 (cot(t/2) - (pi-t)/2)` says **1114.0957**, and CATIA removed 1114.0957 - so
+the "8.22x over-cut" was the correct answer being refused. The angle is read from
+the two faces the edge sits on, but only AFTER the 90 degree check has flagged a
+call, so an ordinary part pays nothing; the reply says which angle it used
+(`its two faces meet at 37.0°, where the fillet can account for 1113.9271`). Where
+a face is curved there is no plane to measure and the 90 degree budget stands -
+`overcut_budget_mm3=` lets the caller supply the number instead of switching the
+guard off with `allow_overcut`.
+
+**F-3 tangency switched the guard off.** `enforce = propagation != tangency`
+meant a 7.44x removal answered `ok: true` and the caller broke a part without
+being told. It now refuses with `CHAIN_PROPAGATED` (its own code, so a script can
+tell "the chain ran" from "the fillet went wrong"), rolls back, and says the chain
+is what that mode is for and `allow_overcut=true` is how to accept it. An ordinary
+edge under `tangency` still builds (measured: 1/1, 1.00x).
+
+Also F-4: `point_on_edge` was documented as "the midpoint for a straight edge",
+which is false on a short edge whose body mass sits to one side - it lands on an
+END, a vertex shared with its neighbours, and the anchor is then refused as
+ambiguous (a 16 mm rib edge answered -11.5, its own end). No API in this build
+returns an edge's middle (GetCOG, GetPoint, GetPointsOnCurve all refuse on an edge
+reference, and there is no StartVertex/Curve), so the field keeps its meaning and
+the promise is corrected in the tool description, the note and the ambiguity
+refusal, which now points at `edge_name='Edge.N'`.
+
+Tests: 2679 (10 new). B30 acceptance: 12/12 on `scripts/b30_v0508_acceptance.py`.
+
 ## [0.3.169] — 2026-12-02 · the reading, not the geometry
 
 0.3.168 shipped the four things the second-round report asked for. Re-reading it
