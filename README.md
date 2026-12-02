@@ -83,7 +83,7 @@ python -m venv .venv
 
 ## 如果服务器起不来
 
-2026-12-02 的报告里，MCP 客户端**一个工具都没有**（158 个全不见），服务器日志从四天前就没有新行，而没有任何提示指向真正的原因：`.venv\pyvenv.cfg` 的 `home` 指向一个**已经不存在的** Python——WorkBuddy 升级把自带的解释器搬走了，而 `.venv\Scripts\catia-mcp.exe` 只是个重定向器，它按 `home` 去找 `<home>\python.exe`，找不到就退出，**连 stderr 都送不出来**。
+2026-12-02 的报告里，MCP 客户端**一个工具都没有**（158 个全不见），服务器日志从四天前就没有新行，而没有任何提示指向真正的原因：`.venv\pyvenv.cfg` 的 `home` 指向一个**已经不存在的** Python——WorkBuddy 升级把自带的解释器搬走了，而 `.venv\Scripts\catia-mcp.exe` 只是个重定向器，它按 `home` 去找 `<home>\python.exe`，找不到就**在 Python 启动之前**退出：整个进程只留一行 `did not find executable at '<path>'`、退出码 103，任何 Python 代码——包括下面那条自检——都一行不会执行。
 
 先跑这一条，它不需要任何 MCP 客户端：
 
@@ -91,7 +91,10 @@ python -m venv .venv
 .venv\Scripts\python.exe -m catia_mcp --doctor
 ```
 
-它打印版本、python、`executable`、`prefix`、`base_prefix`、venv 状态，并逐个 import `mcp` / `jsonschema` / `win32com.client`；**`venv` 那一行报 `MISMATCH` 就是根因**：`pyvenv.cfg` 的 `home` 与真正在跑的 `sys.base_prefix` 不是同一个目录。修法是把它改成当前的基础解释器（`home` 与 `executable` 两行都要）：
+**它有两种失败，指向两个不同的根因：**
+
+- **只有一行、Python 根本没跑起来**：`did not find executable at '<path>'`，退出码 103。那个 `<path>` 就是 `pyvenv.cfg` 里失效的 `home`——这也解释了为什么日志里一行都没有（自检代码压根没机会执行）。直接跳到下面改 `pyvenv.cfg`。
+- **跑起来了**：它打印版本、python、`executable`、`prefix`、`base_prefix`、venv 状态，并逐个 import `mcp` / `jsonschema` / `win32com.client`；**`venv` 那一行报 `MISMATCH` 就是根因**：`pyvenv.cfg` 的 `home` 与真正在跑的 `sys.base_prefix` 不是同一个目录。修法是把它改成当前的基础解释器（`home` 与 `executable` 两行都要）：
 
 ```ini
 home = <当前基础解释器的目录，里面有 python.exe>
