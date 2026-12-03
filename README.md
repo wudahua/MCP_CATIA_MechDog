@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.171
+# MCP_CATIA_MechDog 0.3.172
 
-![version](https://img.shields.io/badge/version-0.3.171-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.172-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.171**——接上一版没做的四条，外加 0.3.170 自己写错的一句。**棱的中点其实拿得到**：0.3.170 的回执说「这个 build 没有 API 能返回棱的中点」，还承诺了一个代码从没写过的 `point_at_mid`——而 `samples` 从 0.3.43 起就在用同一个 API 读同一条棱。实测 `AddNewPointOnCurveFromPercent(edge, 0.5)`：30×30×20 方块 **12/12** 条直棱都是中点，报告里那条 16 mm 凸台棱 `point_on_edge` 落在自己的端点 x=80.000，中点 **x=88.000**。现在 `coords=true` 每行都带 `point_at_mid`（闭合环没有中点，带 `point_at_mid_unknown`），拿它当 `edge_anchors` 实测 1/1 建成、13.7345 mm³。**pad 现在报自己的棱柱能装多少**：800 mm² × 40 mm 的棱柱离本体 30 mm 时正好 **+32000.0000、100%、「整块棱柱都是新料」**，骑在本体上时 +16000.0000、50%——pad 不可能加出比棱柱更多的料，所以报告里多出来的 8613.6 mm³ 是 1015.34 mm² 的轮廓，不是挂在零件外的材料。**弧不再强制要半径**（中心+p1+p2 就定了，回执说明从哪来）。**失败的计划直接给可粘贴的清理调用**（`data.orphans_call`），不是 `names=[...]` 这种散文。顺手抓到一条自己的假绿灯：`catia_delete_feature` 对不存在的名字回「Deleted 1 element(s)」，现在回 0 并点名。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.172**——报告里剩下两条 P1，都不需要新能力：一条是回执没说出它已经知道的事，一条是描述没点名一直存在的路线。**切空时逐轮廓点名**：三个圆在一个基准面上切空，原来只有一句「removed no material」，分不清「3 个里 0 个命中」还是「都命中了但范围没到」；现在草图记录里的坐标直接印出来——实测 `3 closed contour(s), 983.319 mm2 in total: circle D24 at (100.000, 100.000), 452.389 mm2; …`，两种读法都写明，让你拿坐标去比包围盒，而不是拿体积去猜。**二十个 M10 不需要二十个特征**：`catia_hole` 一草图一点（实测两个点只钻一个孔，567.4502 mm³，第二个点被忽略），但阵列是对一个孔做阵列——一个 D8.5 螺纹孔 + `catia_rect_pattern` 4×2 实测 **8 个孔、4539.6014 mm³ = 8.00 个孔、8 个 r=4.25 圆柱面、特征树 3 个元素**，孔.1 阵列后仍在螺纹模式 0，八个孔都带装饰螺纹。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 

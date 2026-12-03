@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.172] — 2026-12-03 · the contours that missed, and the array that was always there
+
+Two of the 2026-12-02 report's P1s, and neither needed a new capability - one
+needed the reply to say what it already knew, the other needed the description to
+name a route that has existed all along.
+
+**F-5 a cut that removes nothing now names every contour.** Three circles on one
+datum plane answered only "the pocket removed no material", so the reporter could
+not tell "0 of 3 landed" from "all three did and the extent missed" and re-measured
+volumes by hand. The drawing record holds each contour's own coordinates, so the
+refusal now lists them: "3 closed contour(s), 983.319 mm2 in total: circle D24 at
+(100.000, 100.000), 452.389 mm2; ...". Measured on B30: three circles off the
+material answer all three with their centres, and the note states both readings
+instead of guessing - the coordinates are what to compare with the body's box.
+Elements the record cannot place (arcs, splines) are COUNTED, never dropped; a
+single contour keeps the reply quiet, because it has nothing to compare with.
+
+**F-8 twenty M10s never needed twenty features.** `catia_hole` takes one point per
+sketch - measured: two points remove 567.4502 mm3, exactly ONE D8.5 x 10 bore, the
+second point ignored - but the array is a PATTERN of one bore, not many bores: one
+D8.5 threaded hole + `catia_rect_pattern` 4x2 at 10/20 mm gave **eight bores,
+4539.6014 mm3 = 8.00 bores, eight cylindrical r=4.25 faces, three tree elements**
+(`凸台.1`, `孔.1`, `矩形阵列.1`), and the seed is still in threading mode 0
+afterwards - so the eight bores carry the decorative thread. Both tool descriptions
+now say so, with the numbers.
+
+2708 tests, B30 acceptance 11/11 on `scripts/b30_v0510_acceptance.py`.
+Still open from that report: F-6 (measured as not expressible: `AddNewMirror`
+mirrors the whole body, `AddObjectToMirror` only appends to a list that already
+holds it), F-11, F-12 and F-13.
+
 ## [0.3.171] — 2026-12-03 · what 0.3.170 left: the middle, the prism, the radius, the call
 
 The 2026-12-02 report had thirteen items. 0.3.170 took the three P0s on

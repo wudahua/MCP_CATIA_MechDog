@@ -1147,6 +1147,14 @@ class PartDesignTools:
                     "position is then CHECKED against the material actually removed: "
                     "a bore that did not land on the profile is rolled back and "
                     "reported as an error, never left in the tree. "
+                    "AN ARRAY OF BOLT HOLES IS ONE HOLE PLUS A PATTERN, not one "
+                    "sketch per bore: a sketch holding SEVERAL points drills ONE "
+                    "bore (measured 2026-12-03 on B30: two points at (10,10) and "
+                    "(30,30) removed 567.4502 mm3, exactly one D8.5 x 10 bore - the "
+                    "second point is ignored), while this hole followed by "
+                    "catia_rect_pattern(4x2) produced EIGHT bores in three tree "
+                    "elements, 4539.6014 mm3 = 8.00 bores, and kept the seed's "
+                    "threading mode. Build one threaded hole, then pattern it."
                     "`depth` is measured FROM THE SKETCH PLANE, not from the face "
                     "the bore breaks out of, and the reply converts the removed "
                     "volume into the bore length it actually drilled."),
@@ -1251,7 +1259,12 @@ class PartDesignTools:
                     "and dir2 along -X on this build (measured 2026-11-08 by "
                     "reading the body's box ENDPOINTS - a length delta cannot see "
                     "a sign). The explicit dir1_axis/dir2_axis form builds exactly "
-                    "what it says: 'axis x+' moves the copies to +X."
+                    "what it says: 'axis x+' moves the copies to +X. "
+                    "A HOLE CAN BE THE SEED: one D8.5 threaded hole patterned 4x2 "
+                    "at 10/20 mm on B30 2026-12-03 gave eight bores in three tree "
+                    "elements (pad, hole, pattern), 4539.6014 mm3 = 8.00 bores, "
+                    "eight cylindrical r=4.25 faces - so a bolt pattern is one "
+                    "hole and one pattern, not one sketch per bore."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -4119,6 +4132,7 @@ class PartDesignTools:
                    "close the document without saving)")
                 + f" (volume stayed {before:.1f} mm3)."
                 + recovery
+                + self._contour_census(sketch)
                 + " Two usual causes: the "
                 "profile does not intersect the solid (a face sketch whose "
                 "local coordinates do not land on the material - put the sketch "
@@ -4368,7 +4382,9 @@ class PartDesignTools:
                       f"The volume could not be measured ({volume_note}).")
             raise FeatureRejected(
                 f"The two-sided pocket removed no material ({stayed}) and was "
-                f"rolled back{'' if gone else ' (it could not be removed)'}. Check "
+                f"rolled back{'' if gone else ' (it could not be removed)'}."
+                + self._contour_census(sketch)
+                + " Check "
                 "that the profile is closed and that the cut passes through "
                 "material on at least one of the two sides.",
                 rolled_back=gone)
@@ -4381,6 +4397,82 @@ class PartDesignTools:
                 f"{second_side:.3f} mm the other (total "
                 f"{first_side + second_side:.3f} mm), removed {removed}. Feature: "
                 f"'{pocket.Name}'{placed}{append_note}")
+
+    def _contour_census(self, sketch: Any) -> str:
+        """Name every closed contour the sketch's record holds, and where it is.
+
+        The 2026-12-02 report (F-5) lost two Ø24 holes to a `NO_MATERIAL` that
+        said only "the pocket removed no material": with three circles on one
+        datum plane it could not tell "0 of 3 reached the material" from "all
+        three did and the extent missed", so it re-measured volumes by hand to
+        find out. The record this server keeps for every sketch it draws already
+        holds each contour's own coordinates - so the reply can list them.
+
+        Only rectangles and circles get a position: the record holds an arc's
+        points rather than its area, and inventing a centre for a chain of them
+        would be a number the caller cannot check. What cannot be placed is
+        COUNTED, not dropped, so "3 contours" never secretly means "3 of 5".
+        """
+        try:
+            name = str(sketch.Name)
+            document = str(self.conn.active_document.Name)
+        except Exception:  # noqa: BLE001 - a note, not a measurement
+            return ""
+        record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
+            f"{document}::{name}") or {}
+        elements = record.get("elements") or []
+        if not elements:
+            return ""
+        listed: list[str] = []
+        total = 0.0
+        unplaced = 0
+        for element in elements:
+            kind = str(element.get("kind"))
+            if kind == "rectangle":
+                width = abs(float(element.get("x2", 0.0))
+                            - float(element.get("x1", 0.0)))
+                depth = abs(float(element.get("y2", 0.0))
+                            - float(element.get("y1", 0.0)))
+                area = width * depth
+                if area <= 0:
+                    unplaced += 1
+                    continue
+                centre = ((float(element.get("x1", 0.0))
+                           + float(element.get("x2", 0.0))) / 2.0,
+                          (float(element.get("y1", 0.0))
+                           + float(element.get("y2", 0.0))) / 2.0)
+                listed.append(f"{width:g} x {depth:g} at "
+                              f"({centre[0]:.3f}, {centre[1]:.3f}), "
+                              f"{area:.3f} mm2")
+                total += area
+            elif kind == "circle":
+                radius = float(element.get("radius", 0.0) or 0.0)
+                if radius <= 0:
+                    unplaced += 1
+                    continue
+                listed.append(f"circle D{2 * radius:g} at "
+                              f"({float(element.get('cx', 0.0)):.3f}, "
+                              f"{float(element.get('cy', 0.0)):.3f}), "
+                              f"{math.pi * radius * radius:.3f} mm2")
+                total += math.pi * radius * radius
+            else:
+                unplaced += 1
+        if len(listed) < 2:
+            # One contour has nothing to compare itself with, and the message
+            # around this note already names the profile's single cause.
+            return ""
+        note = (f" The sketch holds {len(listed)} closed contour(s), "
+                f"{total:.3f} mm2 in total: " + "; ".join(listed)
+                + " (sketch coordinates, in the sketch's own frame). A cut that "
+                "removed 0 mm3 means either none of these positions reached the "
+                "material, or they did and the cut's extent missed - so compare "
+                "them with catia_get_bounding_box of the body, and with the face "
+                "the cut was aimed at.")
+        if unplaced:
+            note += (f" {unplaced} further element(s) are not a rectangle or a "
+                     "circle; the record holds their points but not a contour this "
+                     "note can place.")
+        return note
 
     def _pocket_area_note(self, sketch: Any, depth: float | None,
                           through_all: bool, symmetric: bool,
