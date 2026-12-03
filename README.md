@@ -1,12 +1,12 @@
-# MCP_CATIA_MechDog 0.3.172
+# MCP_CATIA_MechDog 0.3.173
 
-![version](https://img.shields.io/badge/version-0.3.172-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.173-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.172**——报告里剩下两条 P1，都不需要新能力：一条是回执没说出它已经知道的事，一条是描述没点名一直存在的路线。**切空时逐轮廓点名**：三个圆在一个基准面上切空，原来只有一句「removed no material」，分不清「3 个里 0 个命中」还是「都命中了但范围没到」；现在草图记录里的坐标直接印出来——实测 `3 closed contour(s), 983.319 mm2 in total: circle D24 at (100.000, 100.000), 452.389 mm2; …`，两种读法都写明，让你拿坐标去比包围盒，而不是拿体积去猜。**二十个 M10 不需要二十个特征**：`catia_hole` 一草图一点（实测两个点只钻一个孔，567.4502 mm³，第二个点被忽略），但阵列是对一个孔做阵列——一个 D8.5 螺纹孔 + `catia_rect_pattern` 4×2 实测 **8 个孔、4539.6014 mm³ = 8.00 个孔、8 个 r=4.25 圆柱面、特征树 3 个元素**，孔.1 阵列后仍在螺纹模式 0，八个孔都带装饰螺纹。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.173**——F-6 用阵列收口，F-12 用位姿表作答，外加修掉一个把平移分量清零的坑。**平移式的「镜像」用阵列就够**：一个 10×15×20 肋板 + `catia_rect_pattern` 2×2 间距 20/20 实测 **4.00 块肋**（6000.0000 mm³ 对单块 1500.0000）、特征树 3 个元素；阵列只平移，L 形/带斜面的肋仍需建两次。**Fix 约束仍然没有**：`force: true` 复测（第四轮，2026-12-03）`AddMonoEltCst` 依旧 E_FAIL，所以 `catia_fix_root` / `catia_freeze_all` 作为约束在这台机器上做不出来；改为 `catia_freeze_assembly`：一次调用把每个实例的 12 个位姿数写成一个 JSON（`placements` 就是 `catia_set_component_transform` 收的形式），再一次调用经同一条带校验的批量路径放回去——实测两实例、一个移 59 mm 后回填到 x=40.0，`placed 2 / failed 0 / worst_max_deviation 0.0`。它挡不住人在 CATIA 里拖，但交付的位姿在盘上、可一键恢复。**顺带修掉**：`position_components` 的平移分量原来总被默认的 `translation=[0,0,0]` 覆盖，回填把实例放到原点、读回还报 0.0 偏差。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
-MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 的 **COM Automation** 封装成 **158 个工具**（14 组），供 WorkBuddy、Claude Desktop、Cursor 等支持 MCP 的客户端调用：从一句需求出发，生成带草图、拉伸、切除、圆角、曲面与装配关系的 `.CATPart` / `.CATProduct`，保存到磁盘，再把体积、面积、面/边/顶点数读回来核对。
+MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 的 **COM Automation** 封装成 **159 个工具**（14 组），供 WorkBuddy、Claude Desktop、Cursor 等支持 MCP 的客户端调用：从一句需求出发，生成带草图、拉伸、切除、圆角、曲面与装配关系的 `.CATPart` / `.CATProduct`，保存到磁盘，再把体积、面积、面/边/顶点数读回来核对。
 
 本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层。上游注释里那些实机验证过的坑，是本项目最大的资产。
 
@@ -146,7 +146,7 @@ executable = <同一个目录>\python.exe
 | Sketcher | 19 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；重开已关闭的草图、删单个元素；`catia_sketch_copy` 把轮廓复述到另一个平面；`catia_sketch_strokes` 一次画完整个字形轮廓 |
 | Part Design | 29 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；圆角/倒角漏掉具名边时返回 `PARTIAL_EDGES_FAILED` 并列出成功与拒绝两组 |
 | Generative Shape Design | 41 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向平面、角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`（半径表扫掠，站点可为椭圆）、`catia_measure_deviation`、`catia_surface_probe`（沿给定方向求曲面高度，先自校准再出数） |
-| Assembly | 14 | 新建、加件、列举、约束、组件位姿读写（两种矩阵约定互报偏差与正交性）、重命名、复制、替换 |
+| Assembly | 15 | 新建、加件、列举、约束（本机不可用，见下）、组件位姿读写（两种矩阵约定互报偏差与正交性）、**位姿快照/回填**（`catia_freeze_assembly`，Fix 约束做不到时的「冻结」）、重命名、复制、替换 |
 | Appearance | 3 | 装配按实例、零件按节点上色；写颜色会 flush 零件（不 `Update()` 不上屏） |
 | Measurement | 8 | 惯性、距离、包围盒（顶点盒装不下实体时改走网格并说明）、参数、曲面检查、形状审计 |
 | Export | 4 | STEP / STL / IGES 交付 |

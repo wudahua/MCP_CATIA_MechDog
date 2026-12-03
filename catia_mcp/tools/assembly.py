@@ -255,7 +255,12 @@ class AssemblyTools:
                     "Build the assembly from a table of "
                     "(catia_set_component_transform) and read the reply's "
                     "`parameterised: false` as the honest description of what you "
-                    "get."
+                    "get. Re-tested 2026-12-03 with force: true: still E_FAIL, so "
+                    "this is the fourth round. FOR A DELIVERABLE THAT SHOULD NOT "
+                    "DRIFT: catia_freeze_assembly writes every instance's pose to "
+                    "one JSON file and puts it back in one call - not a constraint, "
+                    "and it does not stop a human from dragging an instance, but the "
+                    "delivered pose is on disk and recoverable."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -871,6 +876,61 @@ class AssemblyTools:
                     ],
                 },
             },
+            {
+                "name": "catia_freeze_assembly",
+                "description": (
+                    "Write every instance's pose to a JSON file (mode='capture'), or "
+                    "put the assembly back from one (mode='restore'). This is what "
+                    "'freeze the assembly' can mean on this build: a Fix constraint "
+                    "is NOT available - re-measured 2026-12-03 with force=true, "
+                    "AddMonoEltCst answers E_FAIL for all 14 type codes, the fourth "
+                    "round to do so - so nothing in the CATProduct is marked fixed. "
+                    "What the file gives you is the exact pose of every instance, "
+                    "captured in ONE call and restorable in ONE call through the same "
+                    "verified batch path catia_set_component_transform uses (each "
+                    "instance reports its read-back deviation). A human can still drag "
+                    "an instance in CATIA; the point is that the delivered pose is "
+                    "recoverable, and that the file is the spec table you can diff. "
+                    "The capture is also the input a re-publish needs after any edit "
+                    "that moves something by accident."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "file_path": {
+                            "type": "string",
+                            "description": "Where the pose table is written (capture) "
+                                           "or read (restore). JSON, UTF-8.",
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": ["capture", "restore"],
+                            "default": "capture",
+                            "description": (
+                                "capture: read every instance's 12 position numbers "
+                                "and write them out. restore: apply that file back "
+                                "with catia_set_component_transform's batch path, "
+                                "verifying each instance."
+                            ),
+                        },
+                        "verify": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "restore only: read every placement back "
+                                           "and report its deviation.",
+                        },
+                        "tolerance": {
+                            "type": "number",
+                            "default": 0.001,
+                            "exclusiveMinimum": 0,
+                            "description": "restore only: the read-back tolerance in "
+                                           "mm, the same meaning as on "
+                                           "catia_set_component_transform.",
+                        },
+                    },
+                    "required": ["file_path"],
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
@@ -912,6 +972,8 @@ class AssemblyTools:
                 return self._get_component_transform(arguments["component_name"])
             case "catia_set_component_transform":
                 return self._set_component_transform(arguments)
+            case "catia_freeze_assembly":
+                return self._freeze_assembly(arguments)
             case _:
                 raise ArgumentRejected(f"Unknown assembly tool: {tool_name}")
 
@@ -1742,7 +1804,17 @@ class AssemblyTools:
 
         rows = args.get("rotation_rows")
         components = args.get("position_components")
-        translation = [float(v) for v in (args.get("translation") or [0.0, 0.0, 0.0])]
+        # THE 12 RAW NUMBERS INCLUDE THE TRANSLATION, so a missing 'translation'
+        # must not zero it. Until 0.3.173 this read `args.get("translation") or
+        # [0,0,0]` and then ALWAYS wrote it over values[9:12]: a caller who passed
+        # CATIA's own twelve numbers - what this tool's own replies publish, and
+        # what catia_freeze_assembly writes - placed every instance at the ORIGIN,
+        # and the read-back agreed with the request because both had been zeroed
+        # (measured on B30 2026-12-03 while accepting the pose table: an instance
+        # restored from its own capture came back at x=0 instead of x=40, with
+        # worst_max_deviation 0.0 - a green light on a moved part).
+        given = args.get("translation")
+        translation = [float(v) for v in (given or [0.0, 0.0, 0.0])]
         if len(translation) != 3:
             raise ArgumentRejected("translation must hold exactly three numbers")
 
@@ -1750,7 +1822,10 @@ class AssemblyTools:
             values = [float(v) for v in components]
             if len(values) != 12:
                 raise ArgumentRejected("position_components must hold exactly twelve numbers")
-            values[9:12] = translation
+            if given is not None:
+                values[9:12] = translation
+            else:
+                translation = [float(v) for v in values[9:12]]
             source = "position_components"
         elif args.get("transform_13") is not None:
             rotation, trans13 = self._from_transform_13(
@@ -1930,6 +2005,206 @@ class AssemblyTools:
                 "was not used; put per-component arguments inside the entry."
             )
         return json.dumps(reply, indent=2, ensure_ascii=False)
+
+    #: What a pose file says it is. Read back before anything is applied, because
+    #: a JSON that is not this format is not a pose table however plausible it looks.
+    POSE_FORMAT = "catia_mcp_poses/1"
+
+    def _pose_table(self, document: str, rows: list[dict[str, Any]],
+                    captured: str) -> dict[str, Any]:
+        """The JSON a capture writes - pure, so the shape has a test.
+
+        ``placements`` is deliberately the argument list of
+        ``catia_set_component_transform``: a restore is that call, not a second
+        format that has to be kept in step with it.
+        """
+        return {
+            "format": self.POSE_FORMAT,
+            "document": document,
+            "captured": captured,
+            "count": len(rows),
+            "placements": [
+                {"component_name": row["name"],
+                 "position_components": [round(float(v), 9)
+                                         for v in row["position_components"]],
+                 # The twelve numbers already carry it; stated separately too,
+                 # because that is the key a reader looks for.
+                 "translation": [round(float(v), 6)
+                                 for v in row["position_components"][9:12]]}
+                for row in rows
+            ],
+            "instances": rows,
+            "note": (
+                "placements is exactly what catia_set_component_transform takes; "
+                "pass this file to catia_freeze_assembly(mode='restore'). No Fix "
+                "constraint is involved: CATIA cannot create one here (measured "
+                "four times, latest 2026-12-03), so the file IS the freeze."
+            ),
+        }
+
+    def _read_pose_file(self, text: str,
+                        source: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Validate a pose table and return it with its placements.
+
+        Refuses rather than guesses: applying the wrong file moves every instance,
+        which is worse than not restoring at all.
+        """
+        try:
+            table = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise ArgumentRejected(
+                f"'{source}' is not JSON ({error.msg} at line {error.lineno}). "
+                "Nothing was moved. A capture writes this file; do not hand-write "
+                "one unless you keep the 'format' key."
+            ) from None
+        if not isinstance(table, dict):
+            raise ArgumentRejected(
+                f"'{source}' holds a {type(table).__name__}, not a pose table "
+                "object. Nothing was moved.")
+        if table.get("format") != self.POSE_FORMAT:
+            raise ArgumentRejected(
+                f"'{source}' says format {table.get('format')!r}; this tool reads "
+                f"{self.POSE_FORMAT!r}. Nothing was moved - a file from another "
+                "tool would move every instance to numbers nobody checked.")
+        placements = table.get("placements")
+        if not isinstance(placements, list) or not placements:
+            raise ArgumentRejected(
+                f"'{source}' holds no 'placements' list, so there is nothing to "
+                "apply. Nothing was moved.")
+        for index, entry in enumerate(placements):
+            if not isinstance(entry, dict) or not entry.get("component_name"):
+                raise ArgumentRejected(
+                    f"'{source}' placements[{index}] has no component_name. "
+                    "Nothing was moved.")
+            values = entry.get("position_components")
+            if not isinstance(values, list) or len(values) != 12:
+                raise ArgumentRejected(
+                    f"'{source}' placements[{index}] needs twelve "
+                    "position_components. Nothing was moved.")
+        return table, placements
+
+    def _freeze_assembly(self, args: dict[str, Any]) -> str:
+        """Capture every instance's pose to a file, or put them back from one.
+
+        The 2026-12-02 report (F-12) asked for ``catia_fix_root`` /
+        ``catia_freeze_all`` so a delivered assembly could not be dragged apart.
+        A Fix constraint is not available on this build, and that is measured
+        rather than assumed - four rounds (2026-10-23, twice 2026-11-19,
+        2026-11-20, and today 2026-12-03 with ``force: true``): AddMonoEltCst
+        answers E_FAIL for all 14 type codes, while the same call on a sketch
+        works, so the assembly constraint collection is what refuses.
+
+        What is available is the POSE, and a pose table is what a "freeze" can be
+        in data: every instance's twelve numbers in one file, restorable in one
+        call through the verified batch path. It does not stop a human from
+        dragging an instance in CATIA - nothing on this surface does - but it
+        makes the delivered pose recoverable and diffable, which is the part a
+        downstream consumer can act on.
+        """
+        mode = str(args.get("mode") or "capture").lower()
+        if mode not in ("capture", "restore"):
+            raise ArgumentRejected(
+                f"mode must be 'capture' or 'restore'; got {args.get('mode')!r}. "
+                "Nothing was done.")
+        path = args.get("file_path")
+        if not isinstance(path, str) or not path.strip():
+            raise ArgumentRejected(
+                "file_path is required: the JSON pose table to write or read.")
+
+        if mode == "capture":
+            return self._capture_poses(path)
+        return self._restore_poses(path, args)
+
+    def _capture_poses(self, path: str) -> str:
+        import datetime
+
+        product = self.conn.get_active_product()
+        products = product.Products
+        count = int(products.Count)
+        if count == 0:
+            raise ArgumentRejected(
+                f"'{product.Name}' holds no instances, so there is no pose to "
+                "freeze. Nothing was written.")
+        rows: list[dict[str, Any]] = []
+        for index in range(1, count + 1):
+            component = products.Item(index)
+            values = self._position_components(component.Position)
+            rows.append({
+                "name": str(component.Name),
+                "part_number": str(getattr(component, "PartNumber", "") or ""),
+                "position_components": [round(float(v), 9) for v in values],
+                "translation": [round(float(v), 6) for v in values[9:12]],
+            })
+        document = str(getattr(product, "Name", "") or "")
+        captured = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        table = self._pose_table(document, rows, captured)
+        directory = os.path.dirname(os.path.abspath(path))
+        if directory and not os.path.isdir(directory):
+            os.makedirs(directory, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(table, handle, indent=2, ensure_ascii=False)
+        worst = max((abs(v) for row in rows for v in row["position_components"]),
+                    default=0.0)
+        return (
+            f"Captured {count} instance pose(s) of '{document}' to '{path}' "
+            f"(format {self.POSE_FORMAT}). Restore with "
+            "catia_freeze_assembly(file_path=..., mode='restore'). "
+            "NOTHING IN THE CATIA MODEL WAS MARKED FIXED: a Fix constraint is not "
+            "available on this build (AddMonoEltCst answers E_FAIL, re-measured "
+            "2026-12-03), so this file is the freeze. Largest absolute position "
+            f"component written: {worst:.6f}.")
+
+    def _restore_poses(self, path: str, args: dict[str, Any]) -> str:
+        """Put every instance back from a pose table, through the batch path."""
+        if not os.path.isfile(path):
+            raise ArgumentRejected(
+                f"'{path}' does not exist, so there is no pose table to restore. "
+                "Nothing was moved.")
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        table, placements = self._read_pose_file(text, path)
+
+        product = self.conn.get_active_product()
+        document = str(getattr(product, "Name", "") or "")
+        captured_document = str(table.get("document") or "")
+        note = ""
+        if captured_document and captured_document != document:
+            # NOT A REFUSAL: the same names in another document is a legitimate
+            # replay (a re-published assembly). But a caller who opened the wrong
+            # document must be able to see that is what happened.
+            note += (f" The file was captured from '{captured_document}', not "
+                     f"'{document}' - the poses were applied to the names in "
+                     "THIS document.")
+
+        wanted = {entry["component_name"] for entry in placements}
+        present = set()
+        products = product.Products
+        for index in range(1, int(products.Count) + 1):
+            present.add(str(products.Item(index).Name))
+        missing = sorted(wanted - present)
+        extra = sorted(present - wanted)
+
+        reply = self._apply_placements(
+            placements, verify=bool(args.get("verify", True)),
+            convention="matrix", top_level=args,
+            tolerance=self._placement_tolerance(args.get("tolerance")))
+        data = reply if isinstance(reply, dict) else json.loads(reply)
+        data["source_file"] = path
+        data["captured"] = table.get("captured")
+        data["captured_from"] = captured_document
+        if missing:
+            data["missing_instances"] = missing
+        if extra:
+            data["instances_not_in_file"] = extra
+        data["freeze_note"] = (
+            "A restore writes Poses, not constraints: this build cannot create a "
+            "Fix constraint (AddMonoEltCst E_FAIL, re-measured 2026-12-03), so the "
+            "assembly is 'frozen' only in that its pose is on disk and can be put "
+            "back in one call." + note
+            + (f" {len(missing)} instance(s) in the file are not in this document "
+               "and were reported as failed by the batch." if missing else "")
+        )
+        return json.dumps(data, indent=2, ensure_ascii=False)
 
     def _move_component(self, args: dict[str, Any]) -> str:
         import math

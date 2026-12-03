@@ -28,7 +28,13 @@ import pytest
 #: Tokens that look like tool names but are not tools: the package name, the
 #: VBScript entry points the measurement sweep injects, and the "catia_gsd_" /
 #: "catia_bbox_" prefixes that appear in f-strings before the suffix is known.
-_NOT_A_TOOL = {"catia_mcp", "catia_type"}
+_NOT_A_TOOL = {
+    "catia_mcp", "catia_type",
+    # Asked for by the 2026-12-02 report (F-12) and measured NOT available: the
+    # refusal texts name them so a reader who was told to call them learns why
+    # they do not exist. They are requests, not tools - do not add them.
+    "catia_fix_root", "catia_freeze_all",
+}
 _NOT_A_TOOL_PREFIXES = ("catia_mcp_", "catia_guard_", "catia_bbox_")
 
 

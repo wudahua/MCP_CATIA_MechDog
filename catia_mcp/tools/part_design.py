@@ -1264,7 +1264,11 @@ class PartDesignTools:
                     "at 10/20 mm on B30 2026-12-03 gave eight bores in three tree "
                     "elements (pad, hole, pattern), 4539.6014 mm3 = 8.00 bores, "
                     "eight cylindrical r=4.25 faces - so a bolt pattern is one "
-                    "hole and one pattern, not one sketch per bore."
+                    "hole and one pattern, not one sketch per bore. A PAD patterns "
+                    "the same way: one 10x15x20 rib 2x2 at 20/20 mm on B30 "
+                    "2026-12-03 gave 4.00 ribs (6000.0000 mm3 against 1500.0000 "
+                    "per rib) - so a row of identical ribs is a pattern, and only a "
+                    "CHIRAL one (an L-shaped rib) needs building again."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -1475,6 +1479,13 @@ class PartDesignTools:
                     "mirrored frame, then the same pocket/groove. The report that "
                     "found this reached -0.00027% of its source volume that way "
                     "(frame u negated, two catia_groove(360) calls). "
+                    "AND WHEN THE MIRROR IS PURELY TRANSLATIONAL, A PATTERN IS "
+                    "CHEAPER THAN EITHER: one 10x15x20 rib pad patterned 2x2 at "
+                    "20/20 mm on B30 2026-12-03 gave 4.00 ribs (6000.0000 mm3 "
+                    "against 1500.0000 per rib), three tree elements. A pattern only "
+                    "translates, so a CHIRAL feature - an L-shaped rib, a drafted "
+                    "wall - still has to be built twice; a row of identical bars "
+                    "does not."
                     "allow_body_mirror=true performs the body operation anyway, for "
                     "the case it IS right for: completing a symmetric part whose "
                     "half was built from pads. Every reply carries the volume before "

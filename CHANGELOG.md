@@ -2,6 +2,42 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.173] — 2026-12-03 · F-6 by pattern, F-12 by pose table, and a translation that was being zeroed
+
+F-6 needed no new capability, and F-12 has none to give - so this release closes
+one with a measurement and answers the other with the one thing this API still
+allows. It also fixes a trap its own acceptance walked into.
+
+**F-6 a translational repeat is a pattern.** The mirror is genuinely not
+expressible (four measurements), but the report's P01 wanted four identical ribs,
+not four chirally-mirrored ones: one 10x15x20 rib pad + `catia_rect_pattern` 2x2
+at 20/20 mm gave **4.00 ribs** (6000.0000 mm3 against 1500.0000 for one) in three
+tree elements `(凸台.1, 凸台.2, 矩形阵列.1)`. Both `catia_mirror` and
+`catia_rect_pattern` now say so, and say what a pattern cannot do: it only
+translates, so an L-shaped or drafted rib still has to be built twice.
+
+**F-12 a Fix constraint is still refused - so the freeze is a pose table.**
+Re-measured with `force: true` on 2026-12-03: `AddMonoEltCst` answers E_FAIL, the
+fourth round (2026-10-23, twice 2026-11-19, 2026-11-20). `catia_fix_root` /
+`catia_freeze_all` as constraints are therefore not buildable on this machine, and
+the refusal now points at `catia_freeze_assembly`: one call writes every
+instance's twelve pose numbers to one JSON (`catia_mcp_poses/1`, with the
+`placements` list `catia_set_component_transform` already takes), and one call
+puts them back through the verified batch path. Measured: two instances captured,
+one moved 59 mm, restore returned it to x=40.0 with `placed 2 / failed 0 /
+worst_max_deviation 0.0`. It does NOT stop a human from dragging an instance -
+nothing on this surface does - but the delivered pose is on disk and recoverable.
+
+**And the trap: `position_components` was having its translation zeroed.** The
+restore's first run put the instance at x=0 instead of x=40 and reported
+`worst_max_deviation 0.0`, because `translation` defaulted to `[0,0,0]` and was
+always written over `values[9:12]` - so the request and the read-back were both
+zeroed and the reply was green. `translation` now only overrides when it was
+actually passed. That is the second false-green this report has produced from a
+verification comparing two copies of the same wrong number.
+
+2724 tests, B30 acceptance 14/14 on `scripts/b30_v0511_acceptance.py`.
+
 ## [0.3.172] — 2026-12-03 · the contours that missed, and the array that was always there
 
 Two of the 2026-12-02 report's P1s, and neither needed a new capability - one
