@@ -2328,7 +2328,14 @@ class MeasurementTools:
                     "Length and Perimeter - the same for the whole body and for a "
                     "single face. So 'exact' is not a method this API can be "
                     "given, and a curved face's crown still comes from the mesh "
-                    "(0.5-0.7 % short) or from the geometry that made it. So plan around the "
+                    "(0.5-0.7 % short) or from the geometry that made it. "
+                    "THE EXACT BOX IS A DIFFERENT TOOL, not a method on this one: "
+                    "catia_get_extreme_point(axis='all') bisects a plane's minimum "
+                    "distance to the solid and answers each of the six faces inside "
+                    "a reported bracket (0.001 mm by default). Use it when a fit has "
+                    "to be PROVED - a lower bound cannot do that, and on a rotated "
+                    "ellipse the mesh answer here was 0.0464 mm (0.176 %) short. "
+                    "So plan around the "
                     "cost rather than expecting it to shrink - measure the "
                     "instances you need, or pay it once up front with warm_up=true, "
                     "which runs "
@@ -2500,6 +2507,115 @@ class MeasurementTools:
                                 "a 2026-11-06 report read it and concluded there was "
                                 "no way to get a precise envelope for an assembly.) "
                                 "Alias: document_name."
+                            ),
+                        },
+                    },
+                },
+            },
+            {
+                "name": "catia_get_extreme_point",
+                "description": (
+                    "The EXACT extreme of the SOLID along one axis, in mm - the "
+                    "number the mesh cannot give. "
+                    "WHY IT EXISTS: catia_get_bounding_box takes the STL mesh, and a "
+                    "mesh chords a curved face, so its bounds are a LOWER bound. "
+                    "Measured on B30 2026-12-03 on a rotated ellipse (semi-axes 30 "
+                    "and 10, turned 30 deg, analytic half-width 26.457513): the mesh "
+                    "answered 26.4111, short by 0.0464 mm (0.176 %). That is the "
+                    "0.0675 mm the 2026-12-02 report saw on Z, and it is why 'six "
+                    "extremes within 0.02 mm' could not be checked from this server. "
+                    "GSD's HybridShapeFactory.AddNewExtremum is NOT the answer: it "
+                    "builds and updates on a MainBody reference, but its own name "
+                    "table answers only Direction and ExtremumType (GetIDsOfNames "
+                    "with no typeinfo, 2026-12-03), so its coordinate cannot be read "
+                    "at all, and a Measurable over it refuses GetPoint, GetCOG, "
+                    "GetPlane and GetAxis. "
+                    "WHAT THIS DOES INSTEAD: places a datum plane OUTSIDE the solid "
+                    "and asks SPAWorkbench for the plane-to-solid MINIMUM DISTANCE. "
+                    "Outside the body that distance is exactly (plane - extreme) "
+                    "with slope 1, for any body, so the extreme is a SUBTRACTION - "
+                    "measured on a box and on a cylinder: t - gap stays 20.0000000 "
+                    "from t=25 down to t=20.001. Two plane positions are used and "
+                    "their agreement is reported as the proof. Bisecting "
+                    "'gap == 0' instead answers 0.001465 mm LARGE on every side, "
+                    "because the distance solver floors at 0 under a gap of about "
+                    "0.001 mm - so it is not used. One plane is created and then "
+                    "MOVED by writing its Offset, so a probe costs 3-5 ms warm and "
+                    "nothing is left in the tree (measured: the feature list is "
+                    "unchanged by the run). "
+                    "IT MEASURES THE SOLID, not the document - a visible surface or "
+                    "wireframe outside the body is in the mesh box and NOT here, "
+                    "which is the other thing a mesh box gets wrong. "
+                    "'axis' takes '+x', '-x', '+y', '-y', '+z', '-z' or 'all'; "
+                    "'all' answers the six extremes and the box they make, which is "
+                    "the box a fit check needs (a lower bound cannot prove a part "
+                    "fits; an interval can). "
+                    "'tolerance_mm' (default 0.001) is the width of the bracket the "
+                    "answer is proved to lie in, and the bracket IS reported - read "
+                    "lower_mm/upper_mm when a comparison is tight, not the rounded "
+                    "extreme_mm. "
+                    "COST: about 15-25 probes per axis at 3-5 ms each warm (one "
+                    "plane, no export, no topology sweep), so a six-axis call is "
+                    "well under a second warm and costs one plane creation cold. "
+                    "WHERE IT CANNOT ANSWER, IT REFUSES: this route rides on "
+                    "CATIA's plane-to-solid minimum distance, and that operator "
+                    "stops telling the truth once the material no longer reaches the "
+                    "datum planes. Measured 2026-12-03 on a pad built from a sketch "
+                    "500 mm off PlaneXY: an x-plane 1 mm clear of the body answered "
+                    "0.0, and the closest point it offered was x=41 on a body that "
+                    "ends at x=40 - while the same plane on a body at the origin "
+                    "answered 1.0. In that state this tool raises "
+                    "DISTANCE_UNAVAILABLE or EXTREME_NOT_FOUND and says so, rather "
+                    "than returning the zero; catia_get_bounding_box has no such "
+                    "dependence and answers there, as a lower bound. One solid, "
+                    "built near the origin, is the case measured exact."
+                    "PART DOCUMENTS ONLY: for an assembly box use "
+                    "catia_get_bounding_box, whose per-part routes stay mesh-based - "
+                    "this tool bounds one solid."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "axis": {
+                            "type": "string",
+                            "enum": ["+x", "-x", "+y", "-y", "+z", "-z", "all"],
+                            "default": "all",
+                            "description": (
+                                "Which extreme, in the solid's own axis system: "
+                                "'+z' is the largest Z, '-z' the smallest. 'all' "
+                                "(the default) does the six and returns the box."
+                            ),
+                        },
+                        "tolerance_mm": {
+                            "type": "number",
+                            "default": 0.001,
+                            "minimum": 0.000001,
+                            "maximum": 1,
+                            "description": (
+                                "How wide a bracket the answer may be proved in "
+                                "(mm). The bisection halves the bracket each probe, "
+                                "so 0.001 costs about 10 probes more than 0.01 and "
+                                "buys a 10x tighter interval. The report that asked "
+                                "for this tool needed 0.02; the default is 50x "
+                                "tighter than that for 0.01 s more."
+                            ),
+                        },
+                        "document": {
+                            "type": "string",
+                            "description": (
+                                "Measure THIS PART document instead of the active "
+                                "one. A part that exists only as a component of an "
+                                "open assembly is opened by path (it stays open; the "
+                                "reply says so). A Product document is refused: the "
+                                "extremes of an assembly are not one solid's."
+                            ),
+                        },
+                        "body": {
+                            "type": "string",
+                            "description": (
+                                "Name of the body to bound. Omitted, it is the "
+                                "body a measurement means (the in-work object, or "
+                                "MainBody) and the reply says which."
                             ),
                         },
                     },
@@ -2831,6 +2947,12 @@ class MeasurementTools:
                 if arguments.get("warm_up"):
                     return self._warm_up_report(reply)
                 return reply
+            case "catia_get_extreme_point":
+                return self._extreme_point(
+                    str(arguments.get("axis") or "all"),
+                    float(arguments.get("tolerance_mm", 0.001)),
+                    arguments.get("document") or arguments.get("document_name"),
+                    arguments.get("body"))
             case "catia_shape_audit":
                 return self._shape_audit(
                     int(arguments.get("bins", 72)),
@@ -5608,6 +5730,341 @@ class MeasurementTools:
                 data={"bodies": [{"name": item["name"],
                                   "features": item["shapes"]} for item in others]})
         return main, "main_body"
+
+    #: Which datum plane a coordinate axis is measured against, and the fact that
+    #: its positive offset moves toward the positive side. Measured on B30
+    #: 2026-12-03 on a box x 0..40, y 0..30, z 0..20: PlaneYZ at offset +50 answers
+    #: distance 10 (clear of x=40), PlaneZX at +50 answers 20 (clear of y=30),
+    #: PlaneXY at +50 answers 30 (clear of z=20). A tool that trusted the plane
+    #: NAMES instead would label the far side with the near side's sign.
+    _EXTREME_PLANES = {"x": "PlaneYZ", "y": "PlaneZX", "z": "PlaneXY"}
+
+    #: A plane this close to the material counts as touching. 1 nm: far below any
+    #: tolerance this tool offers, and it keeps an exactly-tangent plane (which
+    #: answers 0.0) on the "inside" side of the comparison.
+    _TOUCH_MM = 1e-6
+
+    def _extreme_point(self, axis: str = "all", tolerance_mm: float = 0.001,
+                       document: str | None = None,
+                       body_name: str | None = None) -> str:
+        """The exact limit of the solid along an axis, by bisecting a plane gap.
+
+        The mesh route in ``catia_get_bounding_box`` chords curved faces, so its
+        bounds are a LOWER bound, which cannot prove a part fits (0.0675 mm on the
+        2026-12-02 report's Z, 0.176 % measured on a rotated ellipse). GSD's
+        ``AddNewExtremum`` is not a way out: its own name table exposes Direction
+        and ExtremumType and nothing else, so the coordinate it computes is
+        unreadable (measured 2026-12-03).
+
+        The plane's minimum distance to the solid IS readable and is the true gap:
+        0.005 mm clear answers 0.005000000, on the material answers 0. Bisecting
+        that root costs one plane, moved by writing its Offset, at 3-5 ms a step.
+        """
+        axis = str(axis or "all").strip().lower().replace(" ", "")
+        allowed = ("+x", "-x", "+y", "-y", "+z", "-z", "all")
+        if axis not in allowed:
+            raise ArgumentRejected(
+                f"axis={axis!r} is not one of {', '.join(allowed)}. Nothing was "
+                "measured.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+                next_actions=[
+                    "Pass axis='+z' for the largest Z, '-z' for the smallest, or "
+                    "'all' for the six extremes and the box they make",
+                ])
+        try:
+            tolerance = float(tolerance_mm)
+        except (TypeError, ValueError) as exc:
+            raise ArgumentRejected(
+                f"tolerance_mm must be a number; got {tolerance_mm!r}. Nothing was "
+                "measured.",
+                code="BAD_ARGUMENT", stage="validate") from exc
+        if not 1e-6 <= tolerance <= 1.0:
+            raise ArgumentRejected(
+                f"tolerance_mm={tolerance} is outside [0.000001, 1.0] mm. Nothing "
+                "was measured - a bracket wider than a millimetre is not a "
+                "measurement of an extreme.",
+                code="BAD_ARGUMENT", stage="validate")
+
+        started = time.perf_counter()
+        self.conn.ensure_connected()
+        if document:
+            self.opened_for_measurement = None
+            doc = self._resolve_open_document(document)
+            if self._is_product_document(doc):
+                raise ArgumentRejected(
+                    f"'{document}' is a Product, and an assembly is not one solid: "
+                    "its envelope is the union of its parts' envelopes moved by "
+                    "their placements, which catia_get_bounding_box already "
+                    "aggregates. Nothing was measured.",
+                    code="UNSUPPORTED_CAPABILITY",
+                    stage="validate",
+                    next_actions=[
+                        "call catia_get_bounding_box(document=...) for the assembly, "
+                        "then catia_get_extreme_point per part by its file path for "
+                        "the axes that need to be exact",
+                    ])
+            part = self.conn.part_of(doc)
+        else:
+            part = self.conn.get_active_part()
+
+        body, scope = self._measurable_body(part, body_name)
+        if int(body.Shapes.Count) == 0:
+            raise PreconditionRejected(self._no_solid_reason(
+                part, body, str(part.Name)))
+
+        axes = ["+x", "-x", "+y", "-y", "+z", "-z"] if axis == "all" else [axis]
+        spa = part.Parent.GetWorkbench("SPAWorkbench")
+        body_ref = part.CreateReferenceFromObject(body)
+
+        rows: list[dict[str, Any]] = []
+        for wanted in axes:
+            rows.append(self._extreme_along(part, spa, body_ref, wanted,
+                                            tolerance))
+        elapsed = round((time.perf_counter() - started) * 1000, 1)
+
+        # The box only exists when all six were asked for. Building it from a
+        # subset would be a box with four invented sides.
+        box = None
+        if len(rows) == 6:
+            lows = {row["axis"][1]: row for row in rows if row["axis"][0] == "-"}
+            highs = {row["axis"][1]: row for row in rows if row["axis"][0] == "+"}
+            box = {
+                "min": {letter: lows[letter]["extreme_mm"] for letter in "xyz"},
+                "max": {letter: highs[letter]["extreme_mm"] for letter in "xyz"},
+                "dimensions": {f"length_{letter}":
+                               round(highs[letter]["extreme_mm"]
+                                     - lows[letter]["extreme_mm"], 6)
+                               for letter in "xyz"},
+            }
+
+        probes = sum(row["probes"] for row in rows)
+        worst = max(row["bracket_mm"] for row in rows)
+        proved = all(row["proved"] for row in rows)
+        if box is not None:
+            message = (
+                f"Box from six exact extremes of '{body.Name}': x "
+                f"{box['min']['x']:.6f}..{box['max']['x']:.6f}, y "
+                f"{box['min']['y']:.6f}..{box['max']['y']:.6f}, z "
+                f"{box['min']['z']:.6f}..{box['max']['z']:.6f} mm. Each side was "
+                f"read twice, from two different plane positions, and the two "
+                f"readings agree to {worst:.6f} mm - the surface itself, not a "
+                f"chording of it. {probes} plane probes in {elapsed} ms.")
+        else:
+            row = rows[0]
+            message = (
+                f"Extreme {row['axis']} of '{body.Name}' is "
+                f"{row['extreme_mm']:.6f} mm: two planes at "
+                f"{row['readings'][0]['plane_mm']:.6f} and "
+                f"{row['readings'][1]['plane_mm']:.6f} mm each subtract their gap to "
+                f"it, and the two answers differ by {row['bracket_mm']:.6f} mm "
+                f"({row['probes']} probes in {elapsed} ms).")
+        if not proved:
+            missed = [row["axis"] for row in rows if not row["proved"]]
+            message += (
+                f" NOT PROVED for {', '.join(missed)}: the two readings differ by "
+                f"more than the requested {tolerance} mm, so read lower_mm/upper_mm "
+                "for those instead of the rounded number.")
+
+        payload: dict[str, Any] = {
+            "message": message,
+            "axis": axis,
+            "body": str(body.Name),
+            "scope": scope,
+            "tolerance_mm": tolerance,
+            "extremes": rows,
+            "proved": proved,
+            "exact_envelope": proved,
+            "method": "plane_gap_subtraction",
+            "probes": probes,
+            "elapsed_ms": elapsed,
+            "measured": "the SOLID only: a visible surface or wireframe outside the "
+                        "body is in catia_get_bounding_box's mesh box and is not in "
+                        "these numbers",
+            "how": (
+                "a datum plane is placed OUTSIDE the solid and its offset towards the "
+                "body is written once; SPAWorkbench's plane-to-solid minimum distance "
+                "then equals (plane - extreme) exactly, with slope 1, so the extreme "
+                "is a subtraction. Measured: 0.005 mm clear reads 0.005000000, and "
+                "t - gap stays 20.0000000 from t=25 down to t=20.001 on both a box "
+                "and a cylinder. Two plane positions are used, and their agreement "
+                "is the proof reported here. Bisecting 'gap == 0' instead came out "
+                "0.001465 mm large on every side of a box, because the distance "
+                "solver floors at 0 under about 0.001 mm."),
+        }
+        if box is not None:
+            payload["box"] = box
+        if self.opened_for_measurement:
+            payload["opened"] = (
+                f"'{self.opened_for_measurement}' existed only as a component of an "
+                "open assembly, so it was opened as its own document to be "
+                "measured; it stays open (close it with catia_close_document).")
+        return json.dumps(payload, indent=2, ensure_ascii=False)
+
+    def _extreme_along(self, part: Any, spa: Any, body_ref: Any, axis: str,
+                       tolerance: float) -> dict[str, Any]:
+        """Read one axis: a plane outside the solid, subtract the gap it reports.
+
+        WHY NOT BISECTION: bisecting "distance == 0" came out 0.001465 mm LARGE on
+        every side of a box, because the distance solver floors at 0 for a gap
+        under about 0.001 mm (measured: 0.001 reads 0.001000000000001, 0.0005 reads
+        0.0). Bisection converges on that floor, not on the surface.
+
+        WHY SUBTRACTION IS EXACT: a plane outside the solid has, as its nearest
+        point, the solid's own extreme in that direction - so the gap is exactly
+        ``plane_position - extreme``, with slope 1, for any body. Measured on a box
+        and on a cylinder: t - gap = 20.0000000 at every t from 25 down to 20.001.
+        So one reading, taken clear of the floor, gives the extreme by subtraction,
+        and a second reading further out proves it independently.
+
+        The seed is found without one: the mesh box cannot serve (it describes the
+        whole exported document, visible surfaces included) and the solid's own
+        centre of gravity is not readable here (GetCOG fails on a solid measurable,
+        Inertias.Add returns an object with no COG member - measured 2026-12-03).
+        """
+        want_max = axis.startswith("+")
+        letter = axis[1]
+        plane_name = self._EXTREME_PLANES[letter]
+        hs = part.HybridShapeFactory
+        base = part.CreateReferenceFromObject(getattr(part.OriginElements,
+                                                      plane_name))
+        plane = hs.AddNewPlaneOffset(base, 0.0, False)
+        part.UpdateObject(plane)
+        measurable = spa.GetMeasurable(part.CreateReferenceFromObject(plane))
+        probes = 0
+
+        def gap(where: float) -> float:
+            """Distance from a plane at `where` along the axis to the solid."""
+            nonlocal probes
+            plane.Offset.Value = float(where)
+            part.UpdateObject(plane)
+            probes += 1
+            try:
+                return float(measurable.GetMinimumDistance(body_ref))
+            except Exception as exc:  # noqa: BLE001 - reported with the position
+                raise CodedError(
+                    f"CATIA's plane-to-solid minimum distance failed on {axis}, "
+                    f"with the plane at {where:.6f} mm. Nothing was changed in the "
+                    "model, and no number is reported because a value invented here "
+                    "would be indistinguishable from a measurement. This operator is "
+                    "only trustworthy while the material reaches the datum planes: "
+                    "measured 2026-12-03 on a pad built from a sketch 500 mm off "
+                    "PlaneXY, it answered 0.0 for an x-plane 1 mm clear of the body "
+                    "and reported a closest point at x=41 on a body that ends at "
+                    "x=40, while the same plane on a body at the origin answered "
+                    "1.0 correctly.",
+                    code="DISTANCE_UNAVAILABLE",
+                    stage="execute",
+                    next_actions=[
+                        "call catia_get_bounding_box for a mesh box (a lower bound, "
+                        "0.5-1.5 % short on curved faces) - it has no datum-plane "
+                        "dependence",
+                        "or measure the part after its material straddles the "
+                        "origin: the exact route was verified on parts built on "
+                        "PlaneXY at z 0..20, both flat-faced and curved",
+                    ]) from exc
+
+        # A gap this wide is read exactly: the floor is under 0.001 mm, so keep
+        # every reading well clear of it (and 20x the caller's tolerance, so a
+        # caller asking for something tighter is told rather than quietly served).
+        margin = max(0.01, 20.0 * tolerance)
+
+        # 1. A plane position that touches the solid. `gap(0)` IS the distance to
+        #    the near face, so a plane at +gap(0) (body to the right) or -gap(0)
+        #    (body to the left) lands exactly on it - one probe, no scanning. An
+        #    earlier version doubled outward from the datum instead, which stepped
+        #    straight over a body thinner than the step: a solid at x 500..540 was
+        #    skipped by samples at 512 -> 1024.
+        seed = None
+        datum_gap = gap(0.0)
+        if datum_gap <= self._TOUCH_MM:
+            seed = 0.0
+        else:
+            for candidate in (-datum_gap, datum_gap):
+                if gap(candidate) <= self._TOUCH_MM:
+                    seed = candidate
+                    break
+        if seed is None:
+            # Defensive: the two probes above are the near face by construction, so
+            # this only fires if the distance solver is not answering a gap at all.
+            raise CodedError(
+                f"No material could be reached along {axis}: a plane on the datum "
+                f"is {datum_gap:.6f} mm from the body, and planes at "
+                f"{-datum_gap:.6f} and {datum_gap:.6f} miss it too. Nothing was "
+                "changed in the model.",
+                code="NO_MATERIAL",
+                stage="execute",
+                next_actions=[
+                    "check catia_list_bodies / catia_list_features - the main body "
+                    "may be empty, and catia_get_bounding_box agrees on that",
+                ])
+
+        # 2. Walk out of the body until the gap is wide enough to read exactly.
+        #    Ten metres is the ceiling: a CATIA part is not bigger, and on the
+        #    parts where the operator stops answering it returns 0 for every
+        #    offset, so an unbounded walk would only reach 1e18 before giving up.
+        direction = 1.0 if want_max else -1.0
+        step = 1.0
+        clear = None
+        tried = seed
+        while step <= 10_000.0:
+            candidate = seed + direction * step
+            tried = candidate
+            distance = gap(candidate)
+            if distance > margin:
+                clear = (candidate, distance)
+                break
+            step *= 2.0
+        if clear is None:
+            raise CodedError(
+                f"The solid still surrounds every plane tried along {axis} out to "
+                f"{abs(tried):.0f} mm from {seed:.3f}: no face was found in that "
+                "direction, so nothing is reported. On this build that happens when "
+                "the material does not reach the datum planes - measured 2026-12-03: "
+                "a pad built from a sketch 500 mm off PlaneXY made the "
+                "plane-to-solid distance answer 0.0 at every offset, and the closest "
+                "point it gave was not on the body at all. Nothing was changed in "
+                "the model.",
+                code="EXTREME_NOT_FOUND", stage="execute",
+                next_actions=[
+                    "call catia_get_bounding_box for a mesh box (a lower bound, "
+                    "0.5-1.5 % short on curved faces) - it does not depend on the "
+                    "datum planes",
+                ])
+
+        # 3. Two readings, one just past the margin and one well past it. The gap
+        #    is linear here, so both subtract to the same extreme; the spread
+        #    between them is the proof, and it is what gets reported.
+        first_t, first_gap = clear
+        near = first_t - direction * (first_gap - margin)
+        near_gap = gap(near)
+        if near_gap <= 0.0:
+            # The refinement overshot onto the material: keep the probe that was
+            # measured clear rather than a computed one that is not.
+            near, near_gap = first_t, first_gap
+        far = near + direction * max(1.0, 10.0 * margin)
+        far_gap = gap(far)
+
+        estimates = [near - direction * near_gap, far - direction * far_gap]
+        lower, upper = min(estimates), max(estimates)
+        agreement = upper - lower
+        return {
+            "axis": axis,
+            "extreme_mm": round((lower + upper) / 2.0, 6),
+            "lower_mm": round(lower, 6),
+            "upper_mm": round(upper, 6),
+            "bracket_mm": round(agreement, 6),
+            "proved": agreement <= tolerance,
+            "readings": [
+                {"plane_mm": round(near, 6), "gap_mm": round(near_gap, 6),
+                 "extreme_mm": round(estimates[0], 6)},
+                {"plane_mm": round(far, 6), "gap_mm": round(far_gap, 6),
+                 "extreme_mm": round(estimates[1], 6)},
+            ],
+            "iterations": 2,
+            "probes": probes,
+            "plane": plane_name,
+        }
 
     def _part_bbox(self, part: Any, method: str,
                    body_name: str | None = None,

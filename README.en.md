@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.3.173** · [what changed](CHANGELOG.md) ·
+**0.3.174** · [what changed](CHANGELOG.md) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
 
@@ -14,7 +14,7 @@ defects that make that loop lie to you. Most of the work since 0.3.0 came from
 people rebuilding real assemblies with it: the changelog is a list of things that
 produced a plausible number, a wrong number, or no explanation at all.
 
-**159 tools** (upstream 98 + 61 added, and nothing dropped any more: knowledge
+**160 tools** (upstream 98 + 62 added, and nothing dropped any more: knowledge
 came back in 0.3.63 and drafting in 0.3.64, each after its tools were measured on
 B30 rather than trusted). Nothing in the COM layer was rewritten — the value of upstream is
 the field-verified knowledge in its comments, so this fork is strictly add /
@@ -63,7 +63,7 @@ but the claim that it worked.
 same reason they always did: domain-neutral and cheap. See `FORK.md` §8 if you
 want to cut further.
 
-### Added (39 tools over upstream)
+### Added (40 tools over upstream)
 
 Five of them came with the fork, twenty-one were added while building parts
 from a spec (0.3.1: three, 0.3.2: four, 0.3.4: one, 0.3.5: one, 0.3.8: two, 0.3.17:
@@ -94,6 +94,7 @@ several documents.
 | `catia_run_plan` | Runs an ordered `{tool, args}` recipe in **one** call, then asserts volume / area / face / edge / vertex counts / centre of gravity. `dry_run` runs the **tools' own semantic checks**, not just the argument schemas (0.3.126) - a 2026-11-14 plan passed dry_run and then died at step 10 of 21 on `major (5.2) is shorter than minor (5.8)` after nine steps had already built geometry. `rollback: true` deletes what a failed plan had built, newest first, and reads the tree back to say which names are gone - `data.created_features` is reported whether or not you ask for it |
 | `catia_measure_topology` | Face, edge and vertex counts — the cheapest guard against a part with the right volume and the wrong shape |
 | `catia_set_component_transform` | Absolute placement from a 3×3 in either convention (`matrix` = `P = A·p + T`, `basis` = row i is where local axis i points) or CATIA's native 12 numbers; reads back and reports deviation, det, orthogonality **and where each local axis ended up** |
+| `catia_get_extreme_point` | Exact extreme of the solid along one axis (1 um by default) by subtracting a plane's gap to it - the mesh box is a lower bound and GSD's extremum is unreadable on this build |
 | `catia_freeze_assembly` | Writes every instance's pose to one JSON and restores it in one call through the verified batch path - the freeze a Fix constraint cannot be on this build (AddMonoEltCst E_FAIL, four rounds, latest 2026-12-03) |
 | `catia_get_component_transform` | The same placement in both conventions, plus where local X/Y/Z point in the assembly |
 | `catia_rename_component` | A readable assembly tree. `Part.Name` is read-only on V5-6R2020, so every part arrives as `Part1.1 / Part2.1 / …`; the instance name is writable |
@@ -2195,7 +2196,7 @@ asks, on that same file (297.011 x 210.016 mm per page, as a PDF reader reports)
 | Generative Shape Design | 41 | wireframe and surfaces, extract, `boundary`, `heal`, `fillet_surface`, `spine`, `rotate`, `translate`, `circ_pattern` (rotate+join), `plane_normal_to_curve`, `plane_angle`, revolve + close surface, and `catia_surface_engrave` (a constant-depth groove along a curve on a curved face, with `curves=[...]` for a whole word in one boolean); `catia_solid_tube` sweeps one circle along a curve into a closed solid (the six-step bend in one call); `catia_gsd_splines` builds a whole section chain in one call (17 calls become 1, a mid-chain refusal reports what exists instead of rolling back, and `source_file=` reads those sections from a JSON or CSV file); `catia_solid_sweep_variable` sweeps a RADIUS TABLE along a spine - one profile per station, one loft through them, judged against the ruled-cone sum (8 168.2 mm³ against 8 168.1 on a 50 mm cone); since 0.3.126 a station may be an ELLIPSE (`[[t, rx, ry], ...]`, semi-axes), built as a closed spline through 64 points that lie on it because GSD has no ellipse primitive - measured at -0.001 % of the exact perimeter, and 1 099.56 mm³ against the analytic 1 099.56 for a 10x6 -> 5x3 loft; `catia_measure_deviation` samples a curve along its length and reports how far each sample sits from a body or a face; `catia_surface_probe` answers the other direction - given points, it returns the CLOSEST POINT ON THE SURFACE, the distance and the normal there, and with `direction` the surface HEIGHT along that axis (verified against a cone whose radius is analytic, 0.0000 mm; the normal is the foot-to-probe vector, and every call re-reads one foot stepped 0.5 mm off before quoting anything); a GSD element or set is removed with `catia_delete_feature` |
 | Assembly | **15** | upstream 9 + get/set component transform, rename, list constraints, copy component, replace component |
 | Appearance | **3** | `catia_colorize_assembly`, `catia_set_color`, `catia_get_color` - per-instance colour in an assembly, per-node in a part; since 0.3.138 the write flushes the part (a colour is not on screen until `part.Update()`) and `Face.N` is refused with the measurement, because on this build it colours the whole solid |
-| Measurement | 8 | inertia, distance, bounding box\*, parameters, `catia_check_surface`, `catia_shape_audit` |
+| Measurement | 9 | inertia, distance, bounding box\*, **`catia_get_extreme_point`** (exact extremes, no mesh), parameters, `catia_check_surface`, `catia_shape_audit` |
 | Export | 4 | STEP / STL / IGES hand-off |
 | Knowledge | 6 | parameters, formulas, relations, design tables - upstream's five, measured and corrected, plus `catia_apply_design_table` |
 | Drawing | 13 | upstream's drafting module, measured, plus `catia_drawing_set_sheet` and `catia_drawing_add_frame`: new drawing, generative view (plane / face / body), projection, section, detail, text, table, generated and manual dimensions, paper size, border and title block |

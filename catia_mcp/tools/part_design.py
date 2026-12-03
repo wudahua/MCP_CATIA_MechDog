@@ -1154,7 +1154,12 @@ class PartDesignTools:
                     "second point is ignored), while this hole followed by "
                     "catia_rect_pattern(4x2) produced EIGHT bores in three tree "
                     "elements, 4539.6014 mm3 = 8.00 bores, and kept the seed's "
-                    "threading mode. Build one threaded hole, then pattern it."
+                    "threading mode. Build one threaded hole, then pattern it - "
+                    "catia_rect_pattern for a grid, catia_user_pattern plus a "
+                    "points sketch for a layout that is not one (the seed is KEPT, "
+                    "so N points give N+1 bores; measured on a 60x40x10 plate: one "
+                    "bore + three non-grid points = four bores, 1702.3505 mm3 of "
+                    "them added, four r=4.25 faces, three tree elements)."
                     "`depth` is measured FROM THE SKETCH PLANE, not from the face "
                     "the bore breaks out of, and the reply converts the removed "
                     "volume into the bore length it actually drilled."),
@@ -1268,7 +1273,12 @@ class PartDesignTools:
                     "the same way: one 10x15x20 rib 2x2 at 20/20 mm on B30 "
                     "2026-12-03 gave 4.00 ribs (6000.0000 mm3 against 1500.0000 "
                     "per rib) - so a row of identical ribs is a pattern, and only a "
-                    "CHIRAL one (an L-shaped rib) needs building again."
+                    "CHIRAL one (an L-shaped rib) needs building again. "
+                    "A LAYOUT THAT IS NOT A GRID IS catia_user_pattern: same seed, "
+                    "plus a sketch holding one point per extra instance (the seed is "
+                    "kept, so N points give N+1). Measured: three non-grid points "
+                    "around one D8.5 bore gave four bores, 1702.3505 mm3 of them "
+                    "added, four r=4.25 faces, three tree elements."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -1423,7 +1433,19 @@ class PartDesignTools:
                     "arbitrary bolt layouts). Draw the points with "
                     "catia_sketch_point in a dedicated sketch and close it; "
                     "pass its name from catia_close_sketch. Points must not "
-                    "coincide with the seed feature's position."
+                    "coincide with the seed feature's position. "
+                    "THIS IS HOW AN IRREGULAR LAYOUT OF HOLES IS DONE - the seed is "
+                    "KEPT and one copy lands on each point, so N points give N+1 "
+                    "holes, not N. Measured on B30 2026-12-03 on a 60x40x10 plate "
+                    "with one D8.5 threaded bore: a point at (30,10) added "
+                    "567.4501 mm3 (exactly one more bore), points at (30,10) and "
+                    "(10,30) added 1134.9003 (two), and three non-grid points at "
+                    "(30,10), (10,30), (40,25) added 1702.3505 - three more, four "
+                    "bores in all, four 'cylindrical r=4.25' faces, and three tree "
+                    "elements (the pad, the hole, the pattern). A single point 300 mm "
+                    "OFF the plate cut nothing and left the seed bore in place, "
+                    "which is what proves the seed survives. 'count' is not used by "
+                    "CATIA here: the number of copies is the number of points."
                 ),
                 "inputSchema": {
                     "type": "object",

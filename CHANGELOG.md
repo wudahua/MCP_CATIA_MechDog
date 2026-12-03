@@ -2,6 +2,56 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.174] — 2026-12-03 · the exact extreme, and the layout that was never a grid
+
+Two items from the 2026-12-02 report that looked like missing capabilities and were
+not: one is a **new** capability that the API does support but not where the notes
+said to look, the other has been available since `catia_user_pattern` was written.
+
+**F-11 the exact envelope exists, just not as a bounding box.** The report's Z was
+0.0675 mm short because the mesh chords a curved face; measured here on a rotated
+ellipse (semi-axes 30 and 10, turned 30 deg, analytic half-width 26.457513) the mesh
+says **26.4111**, short by 0.0464 mm (0.176 %). A lower bound cannot prove a fit, so
+the report asked for `catia_get_extreme_point`. GSD's
+`HybridShapeFactory.AddNewExtremum` is a dead end and this was measured, not
+assumed: it builds, it updates, it leaves the tree and the volume alone, but its own
+name table answers only `Direction` and `ExtremumType` (`GetIDsOfNames`, no
+typeinfo), so the coordinate it computes cannot be read - and a `Measurable` over it
+refuses `GetPoint`, `GetCOG`, `GetPlane` and `GetAxis`.
+
+What does work is the gap. Outside the solid, a plane's minimum distance to it is
+exactly `plane - extreme`, slope 1, for any body: measured on a box **and on a
+cylinder**, `t - gap` stayed 20.0000000 from t=25 down to t=20.001. So the new tool
+places one datum plane, subtracts, and proves itself with a second plane position -
+`tolerance_mm` (default 0.001) is the agreement required. Bisecting `gap == 0`
+instead answers **0.001465 mm large on every side** of a box, because the distance
+solver floors at 0 under a gap of about 0.001 mm; that version was measured, caught,
+and replaced before release. Measured on B30: box 40x30x20 exact to 0.000000 on all
+six faces, cylinder D40x20 exact, rotated ellipse **26.457513 / 17.320508** exact
+where the mesh is 0.0464 short, 40-49 plane probes in 0.5 s warm (a curved solid's
+first touch costs 7.3 s, once, and a single axis warm is 120-205 ms).
+
+**And it refuses where it cannot answer.** That operator stops telling the truth
+once the material no longer reaches the datum planes: on a pad built from a sketch
+500 mm off PlaneXY, an x-plane 1 mm clear of the body answered **0.0**, and the
+closest point it offered was **x=41 on a body that ends at x=40**, while the same
+plane against a body at the origin answered 1.0. The tool raises
+`DISTANCE_UNAVAILABLE` / `EXTREME_NOT_FOUND` with those numbers and points at
+`catia_get_bounding_box`, rather than returning the zero.
+
+**F-8 an irregular layout is `catia_user_pattern`, and it keeps the seed.** One
+D8.5 threaded bore + three NON-GRID points (30,10), (10,30), (40,25) on a 60x40x10
+plate gave **four bores** - 1702.3505 mm3 added, 2269.8007 removed in all, four
+`cylindrical r=4.25` faces, three tree elements. The first reading of this evidence
+was wrong: the delta was compared against the already-drilled volume and called
+"1.0000 bores", which looks exactly like "the pattern replaced the seed". The
+control that settled it put the single point **300 mm off the plate** - nothing was
+cut and the seed bore was still there, so N points give **N+1** bores. `catia_hole`,
+`catia_rect_pattern` and `catia_user_pattern` all say this now, with these numbers.
+
+Tests: 2746 (22 new). B30 acceptance: 16/16 on `scripts/b30_v0512_acceptance.py`.
+Tools: 160.
+
 ## [0.3.173] — 2026-12-03 · F-6 by pattern, F-12 by pose table, and a translation that was being zeroed
 
 F-6 needed no new capability, and F-12 has none to give - so this release closes
