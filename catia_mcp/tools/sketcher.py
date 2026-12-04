@@ -92,10 +92,15 @@ def _point_gap(first: Sequence[float], second: Sequence[float]) -> float:
 
 
 def _seam_report(plan: Sequence[dict[str, Any]],
-                 tolerance: float) -> tuple[str, int, float]:
+                 tolerance: float,
+                 prior_ends: Sequence[tuple[str, Sequence[float]]] = (),
+                 pending_curves: int = 0
+                 ) -> tuple[str, int, float, bool]:
     """Whether the planned segments form a closed loop, and where they do not.
 
-    Returns ``(text, loose_end_count, widest_gap)``.
+    Returns ``(text, loose_end_count, widest_gap, accounted_for)``. The last
+    value is True when the loose ends are explained by ``pending_curves`` and the
+    reply must NOT read as a closure verdict.
 
     ORDER IS NOT PART OF THE QUESTION. Until 0.3.114 this compared segment *i*'s
     end with segment *i+1*'s start, so a caller who passed the segments in the
@@ -111,6 +116,17 @@ def _seam_report(plan: Sequence[dict[str, Any]],
     each end has a partner; what the partner's index is does not matter, which is
     also how CATIA's own profile analysis treats it.
 
+    ONLY THE CALL'S OWN SEGMENTS WERE IN THE TABLE (2026-12-04 report, P1-1).
+    ``prior_ends`` is what the sketch ALREADY held - lines and splines drawn by
+    their own tools before this call. Without it, a profile assembled as "lines
+    and arcs here, eight splines next" reported every end that meets a spline as
+    loose, which is exactly the report's 8 of 168, 8 of 88 and 8 of 24, and the
+    close and the pad both succeeded. ``pending_curves=n`` covers the other
+    order, where the curves are drawn AFTER this call: n curves can supply up to
+    2n ends, so if the loose count fits inside that budget the reply says what is
+    still missing instead of calling the profile open. A gap that survives both
+    is a real one and is reported as before.
+
     The text names, for each loose end, where it is and where the nearest end was
     - that is the number a caller can act on, and it is what the old message
     buried under a wrong pairing.
@@ -119,22 +135,29 @@ def _seam_report(plan: Sequence[dict[str, Any]],
     for index, segment in enumerate(plan, start=1):
         ends.append((index, "ends at", segment["end"]))
         ends.append((index, "starts at", segment["start"]))
-    if len(ends) < 2:
-        return "", 0, 0.0
+    if not ends:
+        return "", 0, 0.0, False
 
-    loose: list[tuple[float, int, str, Sequence[float], int, str, Sequence[float]]] = []
+    prior: list[tuple[str, Sequence[float]]] = [(str(label), point)
+                                                for label, point in prior_ends]
+    loose: list[tuple[float, int, str, Sequence[float], str, Sequence[float]]] = []
     widest = 0.0
     for position, (index, word, point) in enumerate(ends):
-        best = (float("inf"), 0, "", None)
+        best: tuple[float, str, Sequence[float] | None] = (float("inf"), "", None)
         for other, (other_index, other_word, other_point) in enumerate(ends):
             if other == position:
                 continue
             gap = _point_gap(point, other_point)
             if gap < best[0]:
-                best = (gap, other_index, other_word, other_point)
+                best = (gap, f"segment {other_index}'s {other_word}",
+                        other_point)
+        for label, other_point in prior:
+            gap = _point_gap(point, other_point)
+            if gap < best[0]:
+                best = (gap, label, other_point)
         gap = best[0]
         if gap > tolerance:
-            loose.append((gap, index, word, point, best[1], best[2], best[3]))
+            loose.append((gap, index, word, point, best[1], best[2] or point))
         else:
             widest = max(widest, gap)
 
@@ -154,18 +177,39 @@ def _seam_report(plan: Sequence[dict[str, Any]],
                         f"the list; {len(disorder)} of {len(plan)} adjacent "
                         "pairs differ) - CATIA builds the loop from the "
                         "elements, not from the order they were drawn in.")
-        return note, 0, widest
+        if prior:
+            note += (f" The {len(prior)} end(s) already in this sketch were part "
+                     "of the pairing, so a segment that meets an earlier line or "
+                     "spline counts as joined.")
+        return note, 0, widest, False
 
     loose.sort(key=lambda item: item[0], reverse=True)
     widest = loose[0][0]
     said = [
         f"segment {index} {word} {_fmt_point(point)} has nothing within "
-        f"{tolerance:g} mm - its nearest end is segment {near_index}'s "
-        f"{near_word} {_fmt_point(near_point)}, {gap:.4f} mm away"
-        for gap, index, word, point, near_index, near_word, near_point
+        f"{tolerance:g} mm - its nearest end is {near_label} {_fmt_point(near_point)}, "
+        f"{gap:.4f} mm away"
+        for gap, index, word, point, near_label, near_point
         in loose[:4]]
     more = (f"; and {len(loose) - 4} more end(s)" if len(loose) > 4 else "")
-    return "; ".join(said) + more, len(loose), widest
+    text = "; ".join(said) + more
+
+    if pending_curves > 0 and len(loose) <= 2 * pending_curves:
+        # The curves are still to be drawn. Saying NOT CLOSED here is a verdict
+        # about an unfinished sketch, and the reporter's three parts all closed
+        # and padded at their analytic volume right after this warning.
+        return (f" {len(loose)} of {2 * len(ends)} segment end(s) have no partner "
+                f"yet ({text}). pending_curves={pending_curves} says "
+                f"{pending_curves} more curve(s) are still to be drawn, and they "
+                f"can supply up to {2 * pending_curves} ends, so this is NOT a "
+                "closure verdict - draw them, then catia_close_sketch reports "
+                "what the sketch actually holds.", len(loose), widest, True)
+    if pending_curves > 0:
+        text += (f" Even the {pending_curves} curve(s) still to be drawn supply "
+                 f"only {2 * pending_curves} end(s), so at least "
+                 f"{len(loose) - 2 * pending_curves} of these stay loose after "
+                 "they are in.")
+    return text, len(loose), widest, False
 
 
 #: How close to a half circle a sweep counts as one, in radians. Inside this
@@ -226,6 +270,18 @@ def _sweep_choice(a1: float, a2: float, direction: str,
 #: endpoints describe two different arcs and the call is refused; below it they
 #: are one arc with rounding in the ends.
 ARC_CENTRE_DRIFT_LIMIT = 0.05
+
+#: How far the two ends of a radius-less arc may disagree about the radius and
+#: still be one arc: ``ARC_RADIUS_SPLIT_REL`` of the radius, never less than
+#: ``ARC_RADIUS_SPLIT_ABS`` mm. Measured on the 2026-12-04 report (P1-2): 6 of 30
+#: arcs from a reversed-engineered segment table split by 0.000107 to 0.001612 mm
+#: (0.0007 % to 0.0023 % of the radius) and every one of them was refused by the
+#: old 1e-6 relative guard - a threshold 50x tighter than the 0.001 mm seam the
+#: same tool checks. 0.5 % is the point where the ends stop describing one arc:
+#: at that split the chord/radius relation no longer agrees with the given centre,
+#: which is what the refusal now says with its numbers.
+ARC_RADIUS_SPLIT_REL = 0.005
+ARC_RADIUS_SPLIT_ABS = 0.002
 
 #: How much longer than the diameter a chord may be and still count as the caller's
 #: rounding rather than as a contradiction, in mm.
@@ -1468,9 +1524,28 @@ class SketcherTools:
                                     "direction": {"type": "string",
                                                   "enum": ["ccw", "cw"]},
                                     "major": {"type": "boolean"},
+                                    "radius_tolerance_mm": {"type": "number"},
                                 },
                                 "required": ["type"],
                             },
+                        },
+                        "pending_curves": {
+                            "type": "integer",
+                            "default": 0,
+                            "description": (
+                                "How many curves you still intend to draw in this "
+                                "sketch, when this call is not the whole outline "
+                                "(splines usually come after the straight runs and "
+                                "arcs). n curves can supply 2n ends, so when every "
+                                "loose end fits inside that budget the reply says "
+                                "what is still missing instead of calling the "
+                                "profile open - the 2026-12-04 report got '8 of 168 "
+                                "segment end(s) ... widest 14.0724 mm' on a profile "
+                                "whose splines were drawn next, and the close and "
+                                "the pad then succeeded. Whatever the count, the "
+                                "reply also pairs against the lines, arcs and "
+                                "splines the sketch already holds."
+                            ),
                         },
                         "tolerance": {
                             "type": "number",
@@ -1773,7 +1848,8 @@ class SketcherTools:
                 return self._draw_profile(
                     arguments["segments"],
                     float(arguments.get("tolerance", 0.05)),
-                    bool(arguments.get("strict_arc", False)))
+                    bool(arguments.get("strict_arc", False)),
+                    int(arguments.get("pending_curves", 0) or 0))
             case "catia_text_strokes":
                 return self._draw_text(arguments)
             case _:
@@ -3065,7 +3141,20 @@ class SketcherTools:
         outlines = getattr(self.conn, "sketch_outlines", None)
         if outlines is None:
             return None
-        return outlines.setdefault(key, {"placement": None, "elements": []})
+        record = outlines.setdefault(key, {"placement": None, "elements": []})
+        # WHICH FILE THIS RECORD WAS MADE IN (2026-12-04 report, P3-1). The key
+        # is document Name + sketch name, and two open documents can share both -
+        # the reporter's `build\P03.CATPart` and `build\v174\P03.CATPart` were
+        # drawn in the same session, so the record described whichever was drawn
+        # last and the reply could not say which. The path cannot fix the lookup
+        # (that would move every key in the server), but it lets the reply say
+        # which file the coordinates came from.
+        if isinstance(record, dict) and "document_path" not in record:
+            try:
+                record["document_path"] = str(self.conn.active_document.FullName)
+            except Exception:  # noqa: BLE001 - unsaved or no session
+                pass
+        return record
 
     def _sketch_key(self, name: str) -> str:
         """Document-scoped key for a sketch name.
@@ -3279,6 +3368,52 @@ class SketcherTools:
                      "outside it, and the bbox is the control polygon's, not the "
                      "curve's.")
         return text
+
+    def _recorded_ends(self, key: str) -> list[tuple[str, tuple[float, float]]]:
+        """The free ends of the elements this sketch ALREADY holds.
+
+        Added for the 2026-12-04 report (P1-1). The seam check paired only the
+        segments of the one call it was given, so a profile drawn as "lines and
+        arcs here, eight splines next" named every end that meets a spline as
+        loose - the report's three parts all answered "8 of 168 / 8 of 88 / 8 of
+        24 segment end(s)" and then closed and padded at their analytic volume.
+        A closed element has no free end (circle, rectangle, closed spline), a
+        point is not one either, and the labels are printed verbatim in the
+        warning, so a caller reads "an earlier spline" instead of a segment
+        number that belongs to a different call.
+        """
+        outlines = getattr(self.conn, "sketch_outlines", None)
+        record = (outlines or {}).get(key) or {}
+        ends: list[tuple[str, tuple[float, float]]] = []
+        for item in record.get("elements") or []:
+            try:
+                kind = str(item.get("kind"))
+                if kind == "line":
+                    ends.append(("an earlier line",
+                                 (float(item["x1"]), float(item["y1"]))))
+                    ends.append(("an earlier line",
+                                 (float(item["x2"]), float(item["y2"]))))
+                elif kind == "spline":
+                    points = item.get("pts") or []
+                    if len(points) >= 2 and not item.get("closed"):
+                        ends.append(("an earlier spline",
+                                     (float(points[0][0]), float(points[0][1]))))
+                        ends.append(("an earlier spline",
+                                     (float(points[-1][0]), float(points[-1][1]))))
+                elif kind == "arc" and "start_rad" in item:
+                    cx, cy = float(item["cx"]), float(item["cy"])
+                    radius = float(item["radius"])
+                    start = float(item["start_rad"])
+                    sweep = float(item.get("sweep_rad") or 0.0)
+                    ends.append(("an earlier arc",
+                                 (cx + radius * math.cos(start),
+                                  cy + radius * math.sin(start))))
+                    ends.append(("an earlier arc",
+                                 (cx + radius * math.cos(start + sweep),
+                                  cy + radius * math.sin(start + sweep))))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return ends
 
     def _loop_warning(self, sketch_name: str | None = None) -> str:
         """Warn when one sketch holds several closed loops that overlap.
@@ -3892,7 +4027,8 @@ class SketcherTools:
         )
 
     def _draw_profile(self, segments: list[dict], tolerance: float = 0.05,
-                      strict_arc: bool = False) -> str:
+                      strict_arc: bool = False,
+                      pending_curves: int = 0) -> str:
         """Draw a MIXED profile - straight runs and arcs - in one call.
 
         The gap this fills, from the 2026-11-11 eighth report §2.1: "a profile
@@ -3928,6 +4064,25 @@ class SketcherTools:
                 f"{tolerance:g}. It decides what counts as 'joined', not what is "
                 "drawn.",
                 code="TOLERANCE_OUT_OF_RANGE", stage="validate")
+        if pending_curves < 0:
+            raise ArgumentOutOfRange(
+                "pending_curves is how many curves you still intend to draw in "
+                f"this sketch; got {pending_curves}. It has to be zero or more. "
+                "Nothing was drawn.",
+                code="OUT_OF_RANGE", stage="validate")
+
+        # WHAT THE SKETCH ALREADY HOLDS, before this call adds to it (2026-12-04
+        # report, P1-1). The pairing below used to know only about the segments in
+        # this one call, so a profile drawn as "lines and arcs here, splines next"
+        # called every end that meets a spline loose. Read from the drawing record
+        # - a Point2D exposes no coordinates on this build, so the record is the
+        # only source - and read BEFORE drawing, or this call's own segments would
+        # be counted twice.
+        try:
+            prior_ends = self._recorded_ends(
+                self._sketch_key(str(self._active_sketch.Name)))
+        except Exception:  # noqa: BLE001 - a missing record never blocks a draw
+            prior_ends = []
 
         # Plan before drawing: a bad third segment must not leave the first two
         # in the sketch. Every endpoint this needs is arithmetic, so nothing has
@@ -3958,7 +4113,8 @@ class SketcherTools:
                     major=segment["major"],
                 )
 
-        seam_text, loose, widest = _seam_report(plan, tolerance)
+        seam_text, loose, widest, accounted = _seam_report(
+            plan, tolerance, prior_ends, pending_curves)
 
         # What the arcs did to their circles, if anything. Silent when every
         # endpoint already sat on the circle it was drawn on, which is the
@@ -3978,16 +4134,19 @@ class SketcherTools:
             f"{lines} line(s)" if lines else "",
             f"{arcs} arc(s)" if arcs else "") if part)
         head = f"Profile drawn in one call: {len(plan)} segment(s) - {kinds}."
-        if loose:
+        if accounted:
+            head += seam_text
+        elif loose:
             head += (f" WARNING: NOT CLOSED - {loose} of {2 * len(plan)} "
                      f"segment end(s) have no partner within {tolerance:g} mm "
                      f"(widest {widest:.4f} mm): " + seam_text
                      + ". The order the segments were passed in does NOT matter "
-                     "- this compares every end against every other end. CATIA "
-                     "closes gaps of a few hundredths of a millimetre at update "
-                     "more often than not, so try the pad before rebuilding "
-                     "anything - catia_close_sketch reports what the sketch "
-                     "actually holds.")
+                     "- this compares every end against every other end, and "
+                     "against the lines and splines this sketch already held. "
+                     "CATIA closes gaps of a few hundredths of a millimetre at "
+                     "update more often than not, so try the pad before "
+                     "rebuilding anything - catia_close_sketch reports what the "
+                     "sketch actually holds.")
         else:
             head += (f" Every segment end meets another one within {widest:.4f} "
                      "mm, so the elements form a closed loop." + seam_text)
@@ -4049,22 +4208,91 @@ class SketcherTools:
                     data={"segment": number, "centre": list(center),
                           "radius_from_each_end_mm": list(radii)})
             gap = abs(radii[1] - radii[0])
-            if gap > max(1e-6, 1e-6 * max(radii)):
+            # THE LIMIT IS NOT A ROUNDING LIMIT ANY MORE (2026-12-04 report, P1-2).
+            # It used to be 1e-6 RELATIVE - one part per million, i.e. 1.6e-5 mm
+            # on R16.36 - and the reporter's reversed-engineered segment table
+            # lost 6 of 30 arcs to it, the largest split being 0.001612 mm on R70
+            # (2.3e-5 relative). This tool calls 0.05 mm a junction gap and
+            # 0.001 mm a seam, so a threshold fifty times tighter than the seam it
+            # protects was measuring the source data's last digit, not the arc.
+            # A split below ARC_RADIUS_SPLIT_REL of the radius (or the segment's
+            # own radius_tolerance_mm) is now DRAWN: the radius is the mean of the
+            # two, and the centre moves by the split (see _circle_at_radius) so
+            # both endpoints stay exactly where the caller put them.
+            raw_limit = raw.get("radius_tolerance_mm")
+            if raw_limit is None:
+                split_limit = max(ARC_RADIUS_SPLIT_ABS,
+                                  ARC_RADIUS_SPLIT_REL * max(radii))
+            else:
+                try:
+                    split_limit = float(raw_limit)
+                except (TypeError, ValueError) as exc:
+                    raise ArgumentRejected(
+                        f"Segment {number} (arc) has radius_tolerance_mm "
+                        f"{raw_limit!r}, which is not a number. Nothing was "
+                        "drawn.",
+                        code="BAD_ARGUMENT", stage="validate") from exc
+                if split_limit <= 0:
+                    raise ArgumentRejected(
+                        f"Segment {number} (arc) has radius_tolerance_mm "
+                        f"{split_limit:g}; it has to be positive. Nothing was "
+                        "drawn.",
+                        code="BAD_ARGUMENT", stage="validate")
+            centre_given = list(center)
+            if gap > split_limit:
                 raise ArgumentRejected(
-                    f"Segment {number} (arc) has no 'radius', and its two ends are "
-                    f"not on one circle around {_fmt_point(center)}: p1 is "
-                    f"{radii[0]:.6f} mm from the centre and p2 is {radii[1]:.6f} mm "
-                    f"({_fmt_gap(gap)} mm apart). Three points fix a circle only "
-                    "when they lie on one. Pass 'radius', or move the end that is "
-                    "off the circle. Nothing was drawn.",
+                    f"Segment {number} (arc) has no 'radius', and its two ends do "
+                    f"not agree on one around {_fmt_point(centre_given)}: p1 is "
+                    f"{radii[0]:.6f} mm from the centre, p2 is {radii[1]:.6f} mm "
+                    f"({_fmt_gap(gap)} mm apart, {100.0 * gap / max(radii):.3f} % "
+                    f"of the radius - this path allows {_fmt_gap(split_limit)} mm). "
+                    "A split that size is a different arc, not the last digit of "
+                    "the coordinates, so drawing it would be a guess. Nothing was "
+                    "drawn. Two fixes, and they are different arcs:\n"
+                    f"  · keep the centre {_fmt_point(centre_given)}: pass "
+                    f"radius={radii[0]:.6f} or {radii[1]:.6f} - one end lands "
+                    "exactly where you put it and the other moves by the split;\n"
+                    f"  · keep the split's mean R{(radii[0] + radii[1]) / 2.0:.6f} "
+                    "and move the ends onto it, or pass radius= yourself if the "
+                    "source table gives one.\n"
+                    "If you know this gap is legitimate for your data, pass "
+                    "radius_tolerance_mm= on the segment and it will be drawn "
+                    "with the split reported.",
                     code="ARC_RADIUS_UNDERDETERMINED", stage="validate",
-                    data={"segment": number, "centre": list(center),
+                    data={"segment": number, "centre": centre_given,
                           "radius_from_each_end_mm": list(radii),
-                          "end_gap_mm": gap})
+                          "end_gap_mm": gap,
+                          "radius_split_limit_mm": split_limit,
+                          "radius_split_limit_relative": ARC_RADIUS_SPLIT_REL})
             radius = (radii[0] + radii[1]) / 2.0
-            derived_note = (f"arc {number}: no radius was given, so it was taken "
-                            f"from the two ends - R{radius:.6f}, the value they "
-                            "agree on")
+            fitted = _circle_at_radius(end_a, end_b, centre_given, radius)
+            if fitted is not None and fitted[1] <= max(1e-4,
+                                                       ARC_CENTRE_DRIFT_LIMIT * radius):
+                moved_center, drift = fitted
+                center = moved_center
+                derived_note = (
+                    f"arc {number}: no radius was given, so it was taken from the "
+                    f"two ends - R{radius:.6f}, their mean (they differ by "
+                    f"{_fmt_gap(gap)} mm, {100.0 * gap / max(radii):.4f} % of the "
+                    f"radius, inside this path's {_fmt_gap(split_limit)} mm "
+                    "limit). The centre moved "
+                    f"{_fmt_gap(drift)} mm to {_fmt_point(moved_center)} so that "
+                    "both endpoints stay exactly where they were given")
+            else:
+                raise ArgumentRejected(
+                    f"Segment {number} (arc) has no 'radius', and no circle of the "
+                    f"mean R{radius:.6f} passes through both ends near "
+                    f"{_fmt_point(centre_given)}: p1 is {radii[0]:.6f} mm and p2 is "
+                    f"{radii[1]:.6f} mm from it, so keeping the endpoints means "
+                    "moving the centre by more than "
+                    f"{ARC_CENTRE_DRIFT_LIMIT * radius:.4f} mm. Pass 'radius' "
+                    "explicitly, or move the end that is off the circle. Nothing "
+                    "was drawn.",
+                    code="ARC_RADIUS_UNDERDETERMINED", stage="validate",
+                    data={"segment": number, "centre": centre_given,
+                          "radius_from_each_end_mm": list(radii),
+                          "end_gap_mm": gap,
+                          "radius_used_mm": radius})
         else:
             try:
                 radius = float(given_radius)
@@ -5971,6 +6199,31 @@ class SketcherTools:
         drawn = self._drawn.get(self._sketch_key(str(sketch.Name)))
         if drawn:
             payload["drawn_this_session"] = drawn
+            # WHICH FILE, not just which key (2026-12-04 report, P3-1). Two open
+            # documents can have the same Name, and then the key cannot tell them
+            # apart - the reporter opened build\P03.CATPart and
+            # build\v174\P03.CATPart, both with a sketch called Profile, and the
+            # reply named the document but not the file, so "whose coordinates are
+            # these" was unanswerable. The record now carries the path it was made
+            # in; say it, and say when it is not this sketch's document.
+            recorded_path = (self._outline_record(
+                self._sketch_key(str(sketch.Name))) or {}).get("document_path")
+            here: str | None = None
+            try:
+                here = str(self.conn.active_document.FullName)
+            except Exception:  # noqa: BLE001 - unsaved document
+                here = None
+            if recorded_path:
+                payload["drawn_from_path"] = recorded_path
+                if here and here.casefold() != str(recorded_path).casefold():
+                    payload["drawn_from_another_document"] = True
+                    payload["drawn_this_session_note"] = (
+                        "These coordinates were recorded in "
+                        f"'{recorded_path}', but the sketch this reply read is in "
+                        f"'{here}'. The record is keyed by document NAME + sketch "
+                        "name, so two open documents with the same name share one "
+                        "record - treat 'drawn_this_session' as describing the "
+                        "other file, not this one.")
             # Say WHICH sketch this record belongs to. The record is keyed by
             # document::name, so when two sketches share a name it describes
             # whichever was drawn last - and the reply then presented one
@@ -5983,13 +6236,15 @@ class SketcherTools:
                 1 for name in self._all_sketch_names(self.conn.get_active_part())
                 if name == str(sketch.Name))
             if duplicates > 1:
-                payload["drawn_this_session_note"] = (
-                    f"{duplicates} sketches in this part are called "
+                same_name_note = (
+                    f" {duplicates} sketches in this part are called "
                     f"'{sketch.Name}', and this session's drawing record is keyed "
                     "by that name - so 'drawn_this_session' may describe a "
                     "different sketch with the same name. The geometry above was "
                     "read from THIS sketch; the record was not. Rename one of them "
                     "(catia_list_features now reports the conflict).")
+                payload["drawn_this_session_note"] = (
+                    payload.get("drawn_this_session_note", "") + same_name_note)
         return json.dumps(payload, indent=2)
 
     def _edit_sketch(self, sketch_name: str | None = None) -> str:

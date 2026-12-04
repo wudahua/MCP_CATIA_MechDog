@@ -1133,6 +1133,13 @@ class PlannerTools:
         elif failed_assertions:
             code = "ASSERTION_FAILED"
             message = "; ".join(self._assertion_line(a) for a in failed_assertions)
+            # The open-document list belongs here ONCE. It used to be inside the
+            # "X is not open" error, so twelve assertions against a document that
+            # was never built copied all nineteen open paths twelve times - about
+            # 8000 tokens of the same sentence (2026-12-04 report, P3-4).
+            if any("is not open" in str(a.get("unavailable") or "")
+                   for a in failed_assertions):
+                message += self._open_documents_sentence()
         else:
             code = "PLAN_OK"
             message = (
@@ -1987,6 +1994,16 @@ class PlannerTools:
     def _measure_part(self, document: str | None = None) -> dict[str, Any]:
         if self._router is None:
             return {}
+        if document and not self._document_open(document):
+            # A document that is not open cannot be measured, and the ANSWER is
+            # the same for every assertion that names it. It used to come from
+            # catia_get_inertia, whose "not open" error carries the whole open
+            # list - twelve assertions copied nineteen paths twelve times (2026-
+            # 12-04 report, P3-4). One short reason per document; the list of
+            # open documents is appended ONCE to the plan's reply.
+            return {"document": document,
+                    "document_missing": True,
+                    "inertia_error": f"'{document}' is not open"}
         if document:
             # A Product cannot be measured "by document": get_inertia needs a Part,
             # and the assembly's volume only comes from the aggregation route that
@@ -2108,6 +2125,41 @@ class PlannerTools:
         except Exception:  # noqa: BLE001 - unsaved and untyped: assume no
             return False
 
+    def _document_open(self, document: str) -> bool:
+        """Whether ``document`` names an open document, by Name or stem."""
+        try:
+            docs = self.conn.documents
+        except Exception:  # noqa: BLE001 - no session: let the router speak
+            return True
+        wanted = str(document).strip().casefold()
+        for i in range(1, docs.Count + 1):
+            try:
+                name = str(docs.Item(i).Name).casefold()
+            except Exception:  # noqa: BLE001
+                continue
+            if wanted in {name, name[:-8]}:
+                return True
+        return False
+
+    def _open_documents_sentence(self) -> str:
+        """One line naming what IS open, for a reply that already failed.
+
+        The list is capped: a session with 19 documents (15 of them CATIA's own
+        CATfct samples) does not need all 19 inside an assertion message, and the
+        caller can always ask catia_list_documents (2026-12-04 report, P3-4).
+        """
+        try:
+            docs = self.conn.documents
+            names = [str(docs.Item(i).Name) for i in range(1, docs.Count + 1)]
+        except Exception:  # noqa: BLE001 - a hint must never fail a plan
+            return ""
+        if not names:
+            return " No document is open."
+        shown = ", ".join(names[:8])
+        more = f", and {len(names) - 8} more (catia_list_documents)" if len(names) > 8 else ""
+        return (f" Open right now: {shown}{more}. The list is printed once here; "
+                "every 'is not open' above refers to it.")
+
     def _named_document(self, document: str | None) -> Any:
         """The open document called ``document``, or the active one when None."""
         if not document:
@@ -2123,8 +2175,8 @@ class PlannerTools:
             if key in names:
                 return doc
         raise ArgumentRejected(
-            f"'{document}' is not open. Documents: "
-            + ", ".join(str(docs.Item(i).Name) for i in range(1, docs.Count + 1))
+            f"'{document}' is not open. catia_list_documents names the "
+            f"{docs.Count} document(s) that are."
         )
 
     # ---- assertions ---------------------------------------------------------

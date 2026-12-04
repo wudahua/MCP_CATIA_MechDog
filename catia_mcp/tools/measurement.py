@@ -4494,8 +4494,14 @@ class MeasurementTools:
                            "catia_get_bounding_box(document='<part>.CATPart', "
                            "method='mesh')"),
             }, indent=2)
-        note = ("world coordinates: each component's local box transformed by its "
-                "placement, then aggregated. A vertex sweep is exact only when "
+        note = ("world coordinates: the TRUE world AABB of each component's "
+                "transformed points (its mesh or vertex sample, transformed one "
+                "point at a time and then minimised/maximised), unioned over the "
+                "instances. This is aggregation='point_cloud', not "
+                "'corner_transform': transforming the eight corners of a local box "
+                "would bound a larger box, by 0.117/0.130/0.033 mm on the "
+                "2026-12-04 report's P11.1 and about 0.5 % overall, so the two "
+                "answers are not interchangeable. A vertex sweep is exact only when "
                 "every face is planar: any part whose extremum lies on a curved "
                 "face is under-reported by it, and that is not limited to revolved parts"
                 " - an arched or cylindrical face loses the same way "

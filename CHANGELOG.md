@@ -2,6 +2,85 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.176] — 2026-12-04 · the seam that only knew its own call, and a limit tighter than the seam
+
+The second 2026-12-04 report (B32) replayed the same 11-part model and measured
+no geometric regression, then named two things that made the new arc capability
+unusable on real data. Both are fixed here, and both were measured on B30 before
+and after the change.
+
+**P1-2 a radius-less arc is no longer judged at one part per million.** Centre +
+p1 + p2 fix the radius, and the two ends were required to agree to `1e-6` relative
+- 1.6e-5 mm on R16.36 - while this same tool calls 0.001 mm a seam and 0.05 mm a
+junction gap. The reporter's reversed-engineered table lost **6 of 30 arcs** to
+it, the widest split being 0.001612 mm on R70 (0.0023 % of the radius). The limit
+is now `ARC_RADIUS_SPLIT_REL` (0.5 % of the radius, never under 0.002 mm) or the
+segment's own `radius_tolerance_mm`, and below it the arc is **drawn**: the radius
+is the mean of the two ends and the centre moves by the split through
+`_circle_at_radius`, so both endpoints stay exactly where they were given. Above
+it the refusal keeps both fixes and their numbers. Measured on B30: a half disc
+whose arc ends are 0.0006 mm apart on R10 (6e-5 relative - the old guard refused
+it) closed and padded to **1570.8906 mm3 against the analytic 1570.8906, 0.0000 %**;
+the reporter's own first arc (16.362212 / 16.362105 about (9.8930, 39.6460)) drew
+and reported the **0.000107 mm** split; a 5 % split is still refused, naming
+`radius_tolerance_mm`.
+
+**P1-1 the seam check now knows the rest of the sketch.** It paired only the
+segments of the call it was given, so a profile drawn as "lines and arcs here,
+eight splines next" called every end that meets a spline loose - the report's
+"8 of 168 / 8 of 88 / 8 of 24 segment end(s)", on three parts that then closed and
+padded at their analytic volume. Two changes: the pairing now includes the lines,
+arcs and splines the sketch ALREADY holds (read from the drawing record, before
+this call adds to it), and `catia_sketch_profile` takes `pending_curves=n` for the
+other order - n curves can supply 2n ends, so when the loose ones fit inside that
+budget the reply says what is still missing instead of calling the profile open.
+Measured on B30: a three-line U alone answers "WARNING: NOT CLOSED - 2 of 6
+segment end(s) ... widest 30.0000 mm"; the same call with `pending_curves=1`
+answers "NOT a closure verdict", the spline drawn next closes it, and the 10 mm pad
+comes out at **12000.0000 mm3 (40x30x10)**; with the spline drawn FIRST and no
+`pending_curves` at all the profile reports a closed loop and pads to **12000.0000**
+as well.
+
+**P3-4 a failed assertion no longer copies the open-document list.** Twelve
+assertions naming a document that was never built printed all 19 open paths twelve
+times - about 8000 tokens of the same sentence. A document that is not open is now
+answered without touching CATIA (`"'X' is not open"), and the reply appends the
+open list ONCE, capped at 8 names. Measured on B30: four such assertions, the list
+appears **once**, and the whole plan reply is 4068 characters.
+
+**P2-1 a batch insert names each instance with its index.** `count=3` answered
+"3 instance(s) ... the assembly now holds 3" and then listed the names; it now
+prints `Instances (index: name): 1: P21.1, 2: P21.2, 3: P21.3`, because the
+`{part_number, occurrence}` a caller places by is decided by insertion order.
+
+**P3-1 the sketch record says which FILE it came from.** The record is keyed by
+document Name + sketch name, and two open documents can share both - the reporter
+had `build\P03.CATPart` and `build\v174\P03.CATPart` open, both with a sketch
+called Profile. `catia_sketch_get_geometry` now reports `drawn_from_path`, and
+`drawn_from_another_document: true` when that path is not the sketch's own
+document. The record is still session-only; it is not written into the document.
+
+**P3-2 the assembly box says how it was aggregated.** Its `method` said "each
+component's local box is transformed by its placement, then aggregated", which is
+box-of-boxes; the code computes the true world AABB of the transformed points. The
+text now says so and names the two routes (`point_cloud` vs `corner_transform`),
+with the 0.117/0.130/0.033 mm the report measured between them on P11.1.
+
+**Measured, and NOT in this release.** P2-2 (a planar face's loop count) needs
+geometry this build does not expose: `GetIDsOfNames` on a Face and on an Edge
+answers Name / Type / Value / Reference / GetCoordinates only - there is no
+`Edges`, `Loops`, `Wires` or `Boundary` member, and no face-adjacency either
+(scripts/b30_v0515_face_loops_probe.py). Counting loops therefore means
+reconstructing them from edge samples, which is a new tool, not a fix. The
+assembly-level exact envelope (P3-2's other half) is refused for a reason that
+still holds: a world extreme of a ROTATED instance needs the support point in a
+rotated direction, and six axis-aligned part extremes cannot supply it. P3-3
+(volume reproducible to the 7th digit) is the arc centre move that 0.3.174
+introduced on purpose and already reports when it happens.
+
+Tests: 2772 (6 new). B30 acceptance: 20/20 on
+`scripts/b30_v0514_report_2026_12_04b_probe.py`.
+
 ## [0.3.175] — 2026-12-04 · the plan that proved the model and left an empty file
 
 The 2026-12-04 report built 16 parts, passed every volume assertion, and found 11

@@ -1165,7 +1165,13 @@ class AssemblyTools:
         except Exception:  # noqa: BLE001
             total = None
         holds = f"; the assembly now holds {total} component(s)" if total is not None else ""
-        listed = (f" Instances: {', '.join(instances)}." if instances else "")
+        # INDEX, not just the name (2026-12-04 report, P2-1): a caller that places
+        # instances by {part_number, occurrence} had to count them itself, and a
+        # batch that silently landed 5 of 6 would shift every later pose by one.
+        listed = (f" Instances (index: name): "
+                  + ", ".join(f"{i}: {name}"
+                              for i, name in enumerate(instances, start=1))
+                  + "." if instances else "")
         return (f"{done} instance(s) of '{os.path.basename(file_path)}' inserted"
                 f"{holds}.{listed} Each insert ran in its own isolated process, so a "
                 "CATIA dialog could not block the session. Last: " + last)
