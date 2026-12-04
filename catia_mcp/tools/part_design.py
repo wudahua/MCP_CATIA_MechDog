@@ -2571,6 +2571,100 @@ class PartDesignTools:
                     },
                 },
             },
+            {
+                "name": "catia_face_loops",
+                "description": (
+                    "Count the LOOPS of a planar face - the number the 2026-12-04 "
+                    "report (P2-2) called the one shape criterion it could not "
+                    "read: its TXT said 'top face 29 loops = 1 outer + 16 "
+                    "openings + 12 holes' and it had to infer that from a face "
+                    "count. "
+                    "WHAT THIS BUILD CANNOT DO, measured 2026-12-04: a Face and an "
+                    "Edge answer only Name / Type / Value / Reference / "
+                    "GetCoordinates through GetIDsOfNames - there is no Edges, "
+                    "Loops, Wires or Boundary member and no face adjacency. So the "
+                    "loops are RECONSTRUCTED: every edge of the solid is sampled, "
+                    "the ones lying in the plane within tolerance_mm are kept, "
+                    "their endpoints are joined within a tolerance, and each "
+                    "closed component is walked into a cycle. "
+                    "The answer says which loops are OUTER (contain no other) and "
+                    "which are INNER (holes), with depth, so an island inside a "
+                    "hole is visible instead of being flattened into 'hole'. "
+                    "AREAS ARE SAMPLED POLYGONS: straight edges are exact (two "
+                    "points), a curved one is densified to about one point every "
+                    "0.5 mm (at most 96), so a circle's area is short by about "
+                    "0.2 % at R5 and less as it grows - the reply carries "
+                    "method='sampled_polygon' and the sample count, and "
+                    "catia_list_faces gives the face's own exact area to compare "
+                    "against. "
+                    "COST: three probes per edge to find which are in the plane, "
+                    "so on a 300-edge part expect seconds, not milliseconds; pass "
+                    "at_mm when the plane is known and the reply still has to "
+                    "sample every edge, because which edges are in it IS the "
+                    "question. "
+                    "NOT FOR CURVED FACES: a cylindrical or toroidal face has no "
+                    "planar loop set, and this tool refuses rather than reporting "
+                    "a meaningless count."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "axis": {
+                            "type": "string",
+                            "enum": ["x", "y", "z"],
+                            "default": "z",
+                            "description": (
+                                "Which axis the face's normal runs along. With "
+                                "side, this picks the plane: axis='z', side='max' "
+                                "is the top face of a part built upwards."
+                            ),
+                        },
+                        "side": {
+                            "type": "string",
+                            "enum": ["max", "min"],
+                            "default": "max",
+                            "description": (
+                                "Which extreme of the body along 'axis' to use "
+                                "when at_mm is not given: the highest (max) or the "
+                                "lowest (min) edge endpoint."
+                            ),
+                        },
+                        "at_mm": {
+                            "type": "number",
+                            "description": (
+                                "The plane's position along 'axis', in mm. Use it "
+                                "when the face is not at the body's extreme (a "
+                                "pocket floor, a step). Overrides side."
+                            ),
+                        },
+                        "tolerance_mm": {
+                            "type": "number",
+                            "default": 0.01,
+                            "description": (
+                                "How far off the plane an edge may sit and still "
+                                "belong to it, in mm. The default matches the "
+                                "seam tolerance this server uses elsewhere; a "
+                                "coordinate table straight from a drawing usually "
+                                "needs 0.01-0.05."
+                            ),
+                        },
+                        "samples": {
+                            "type": "integer",
+                            "default": 0,
+                            "description": (
+                                "Points per CURVED edge when measuring its area. "
+                                "0 (the default) picks about one point per 0.5 mm, "
+                                "capped at 96. Straight edges always use two, "
+                                "which is exact."
+                            ),
+                        },
+                        "body_name": {
+                            "type": "string",
+                            "description": "Body to read (default: the part's main body)",
+                        },
+                    },
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
@@ -2649,6 +2743,14 @@ class PartDesignTools:
                 return self._list_faces(arguments.get("body_name"),
                                         bool(arguments.get("geometry", True)),
                                         arguments.get("group_by"))
+            case "catia_face_loops":
+                return self._face_loops(
+                    str(arguments.get("axis", "z")),
+                    str(arguments.get("side", "max")),
+                    arguments.get("at_mm"),
+                    float(arguments.get("tolerance_mm", 0.01)),
+                    int(arguments.get("samples", 0) or 0),
+                    arguments.get("body_name"))
             case "catia_list_edges":
                 return self._list_edges(
                     arguments.get("min_length"), arguments.get("max_length"),
@@ -14175,6 +14277,436 @@ class PartDesignTools:
                 "and treat a bucket's AREA as the check that the merge kept the "
                 "surface."),
         }
+
+    @staticmethod
+    def _collinear(trio: list[list[float]]) -> bool:
+        """Whether an edge sampled at 0 / 50 / 100 % is a straight line."""
+        if len(trio) < 3:
+            return False
+        import math as _math
+
+        a, m, b = trio
+        span = _math.dist(a, b)
+        if span <= 1e-9:
+            # A CLOSED RIM: its two ends are the same point, so "is the middle on
+            # the chord" has no chord to be on. Measured on B30 2026-12-05: a
+            # D10 through hole's rim came back with start == end, this test said
+            # "straight", the edge was given two points instead of being
+            # densified, the loop had fewer than 3 points and vanished - the
+            # plate with two holes answered "1 outer + 1 inner" instead of 3
+            # inner. A closed edge is curved by definition of being closed.
+            return False
+        if span == 0:
+            return True
+        ax = [b[i] - a[i] for i in range(3)]
+        am = [m[i] - a[i] for i in range(3)]
+        cross = [ax[1] * am[2] - ax[2] * am[1],
+                 ax[2] * am[0] - ax[0] * am[2],
+                 ax[0] * am[1] - ax[1] * am[0]]
+        return _math.sqrt(sum(c * c for c in cross)) / span <= 1e-6
+
+    def _circular_edge(self, spa: Any, cell: Any) -> dict[str, Any] | None:
+        """A full circular edge, from its own measurable: centre, radius, axis.
+
+        Closed rims cannot be sampled on this build - ``AddNewPointOnCurveFrom
+        Percent`` answers "type mismatch" for every percentage from 0 to 1
+        (measured B30 2026-12-05), which is why they had no coordinates in
+        catia_list_edges either. Their measurable DOES answer ``Radius``, and
+        ``GetCenter`` / ``GetDirection`` give the circle's centre and normal
+        (a D5 padded rim: Radius 5.0, centre (5, 0, 10), direction (0, 0, 1)).
+        ``None`` when the edge is not a full circle: Length must agree with
+        2*pi*R, so an arc that merely has a Radius member is not mistaken for a
+        closed rim.
+        """
+        import math as _math
+
+        from catia_mcp.tools.measurement import read_measurable_array
+
+        try:
+            measurable = spa.GetMeasurable(cell.Reference)
+            radius = float(measurable.Radius)
+            if radius <= 0:
+                return None
+            length = float(measurable.Length)
+            if abs(length - 2.0 * _math.pi * radius) > max(1e-3, 1e-4 * length):
+                return None
+            centre = [float(v) for v in read_measurable_array(
+                self.conn.app, measurable, "GetCenter", 3)]
+            axis = [float(v) for v in read_measurable_array(
+                self.conn.app, measurable, "GetDirection", 3)]
+            norm = _math.sqrt(sum(v * v for v in axis)) or 1.0
+            return {"center": centre, "radius": radius,
+                    "axis": [v / norm for v in axis], "length": length}
+        except Exception:  # noqa: BLE001 - not a circle is the answer, not an error
+            return None
+
+    def _face_loops(self, axis: str = "z", side: str = "max",
+                    at_mm: Any = None, tolerance_mm: float = 0.01,
+                    samples: int = 0, body_name: str | None = None) -> str:
+        """Loops of a planar face, reconstructed from the edges in that plane.
+
+        The 2026-12-04 report (P2-2) asked for ``{outer_loops, inner_loops,
+        loop_areas}`` and this build has no member that answers it directly:
+        measured 2026-12-04, ``GetIDsOfNames`` on a Face and an Edge answers Name
+        / Type / Value / Reference / GetCoordinates only - no ``Edges``,
+        ``Loops``, ``Wires`` or ``Boundary``, and no face adjacency. So the loops
+        are rebuilt the only way left: sample every edge, keep the ones that lie
+        in the plane, join their endpoints, walk the cycles.
+
+        What each number is worth, and the reply says so:
+
+        ``edges_in_plane`` / loop counts are TOPOLOGY - exact, within the plane
+        tolerance the caller gave and the join tolerance printed in the reply.
+        ``area_mm2`` is a SAMPLED POLYGON: straight edges contribute their two
+        endpoints (exact), a curved one is densified to about one point per
+        0.5 mm (at most 96 by default), so a full circle's area is short by about
+        0.2 % at R5 and less as the radius grows.
+
+        A component whose nodes do not all have degree 2 is reported under
+        ``open_chains`` instead of being closed by rounding: on a real part that
+        means the plane tolerance cut an edge, and the caller needs the positions
+        to see which.
+        """
+        from catia_mcp import loops as loop_math
+        from catia_mcp.tools.measurement import (
+            read_measurable_array,
+            read_measurable_points,
+        )
+
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        body = self._prepare_body(part)
+        if body_name:
+            try:
+                body = part.Bodies.Item(str(body_name))
+            except Exception:
+                names = ", ".join(str(part.Bodies.Item(i).Name)
+                                  for i in range(1, part.Bodies.Count + 1))
+                raise ArgumentRejected(
+                    f"No body named '{body_name}'. Top-level bodies: {names or 'none'}."
+                )
+        key = str(axis).strip().lower()
+        if key not in ("x", "y", "z"):
+            raise ArgumentRejected(
+                f"axis='{axis}' is not an axis this tool knows; it is 'x', 'y' or "
+                f"'z'. Nothing was read.",
+                code="BAD_ARGUMENT", stage="validate")
+        which = str(side).strip().lower()
+        if which not in ("max", "min"):
+            raise ArgumentRejected(
+                f"side='{side}' is not a side this tool knows; it is 'max' or "
+                f"'min' (which extreme of the body along axis='{key}'). Nothing "
+                "was read.",
+                code="BAD_ARGUMENT", stage="validate")
+        if tolerance_mm <= 0:
+            raise ArgumentOutOfRange(
+                f"tolerance_mm={tolerance_mm:g} has to be positive: it is how far "
+                "off the plane an edge may sit and still belong to the face.",
+                code="TOLERANCE_OUT_OF_RANGE", stage="validate")
+        samples = int(samples or 0)
+        if samples < 0:
+            raise ArgumentOutOfRange(
+                f"samples={samples} has to be zero (automatic) or positive.",
+                code="OUT_OF_RANGE", stage="validate")
+
+        column = {"x": 0, "y": 1, "z": 2}[key]
+        plane_axes = {"x": (1, 2), "y": (0, 2), "z": (0, 1)}[key]
+        spa = self._topo_measure(part)
+        if spa is None:
+            raise PreconditionRejected(
+                "The SPA workbench is not available, so no edge can be sampled "
+                "and no loop can be reconstructed. Nothing was changed.")
+        cells, _count = self._topology_cells("Edge", body)
+        if not cells:
+            raise PreconditionRejected(
+                f"Body '{body.Name}' has no edges: build a solid before asking "
+                "for its faces' loops.")
+
+        probe = self._edge_probe_points(part, body)
+        failures: list[str] = []
+        try:
+            # 1. Three probes per edge - enough to find the plane and to tell a
+            #    straight edge from a curved one. A CLOSED rim refuses them all
+            #    (measured B30 2026-12-05: every ratio from 0 to 1 answers
+            #    "type mismatch"), and a closed rim is exactly what bounds a
+            #    hole - so it is read analytically instead: its measurable
+            #    answers Radius, GetCenter and GetDirection.
+            records: list[dict[str, Any]] = []
+            for index, cell in enumerate(cells, start=1):
+                entry: dict[str, Any] = {"cell": cell, "trio": None, "circle": None}
+                value = getattr(cell, "Value", None) or cell
+                try:
+                    trio: list[Any] = []
+                    for ratio in (0.0, 0.5, 1.0):
+                        point = probe.add_on_edge(value, ratio)
+                        part.UpdateObject(point)
+                        trio.append(point)
+                    entry["trio"] = trio
+                except Exception as error:  # noqa: BLE001 - one edge, not the run
+                    circle = self._circular_edge(spa, cell)
+                    if circle is None:
+                        failures.append(
+                            f"edge {index}: {str(error).splitlines()[0][:80]}")
+                        continue
+                    entry["circle"] = circle
+                records.append(entry)
+
+            sampled = [entry for entry in records if entry["trio"]]
+            refs = [part.CreateReferenceFromObject(point)
+                    for entry in sampled for point in entry["trio"]]
+            coords = read_measurable_points(
+                self.conn.app, spa, refs,
+                fallback=lambda ref: read_measurable_array(
+                    self.conn.app, spa.GetMeasurable(ref), "GetPoint", 3))
+            if len(coords) != 3 * len(sampled):
+                raise CodedError(
+                    f"CATIA returned {len(coords)} point(s) for "
+                    f"{3 * len(sampled)} sampled position(s); a loop count built "
+                    "on that would be a guess. Nothing was changed.",
+                    code="LOOP_SAMPLES_UNREADABLE", stage="execute")
+            probes_by_edge: dict[int, list[list[float]]] = {}
+            for cursor, entry in enumerate(sampled):
+                probes_by_edge[id(entry["cell"])] = list(
+                    coords[3 * cursor:3 * cursor + 3])
+            circles_by_edge = {id(entry["cell"]): entry["circle"]
+                               for entry in records if entry["circle"]}
+
+            axis_values = [
+                point[column]
+                for trio in probes_by_edge.values() for point in trio
+            ] + [circle["center"][column] for circle in circles_by_edge.values()]
+            if at_mm is None:
+                position = max(axis_values) if which == "max" else min(axis_values)
+                how = (f"{which} extreme of the {len(axis_values)} sampled "
+                       "coordinate(s)")
+            else:
+                try:
+                    position = float(at_mm)
+                except (TypeError, ValueError) as exc:
+                    raise ArgumentRejected(
+                        f"at_mm={at_mm!r} is not a number. Nothing was read.",
+                        code="BAD_ARGUMENT", stage="validate") from exc
+                how = "at_mm"
+
+            def in_plane(cell: Any) -> bool:
+                trio = probes_by_edge.get(id(cell))
+                if trio is not None:
+                    return max(abs(point[column] - position) for point in trio) \
+                        <= tolerance_mm
+                circle = circles_by_edge.get(id(cell))
+                if circle is None:
+                    return False
+                return (abs(circle["center"][column] - position) <= tolerance_mm
+                        and abs(circle["axis"][column]) >= 0.999)
+
+            plane_cells = [cell for cell in cells if in_plane(cell)]
+            plane_probes = [cell for cell in plane_cells
+                            if id(cell) in probes_by_edge]
+            plane_circles = [cell for cell in plane_cells
+                             if id(cell) in circles_by_edge]
+            if not plane_cells:
+                nearest = min(abs(value - position) for value in axis_values)
+                raise CodedError(
+                    f"No edge of '{body.Name}' lies within {tolerance_mm:g} mm of "
+                    f"{key}={position:.4f} (chosen by {how}): the nearest sampled "
+                    f"coordinate is {nearest:.4f} mm away. Either the plane is not "
+                    "on this solid, or tolerance_mm is too tight for the "
+                    "coordinates - a CURVED face has no planar loop set at all, "
+                    "and this tool refuses rather than reporting a meaningless "
+                    "count. Nothing was changed.",
+                    code="NO_PLANAR_FACE", stage="execute", modified=False,
+                    data={"axis": key, "position_mm": position,
+                          "nearest_edge_mm": round(nearest, 4),
+                          "tolerance_mm": tolerance_mm})
+
+            # 2. Densify the CURVED open edges, so an area is not one chord per
+            #    arc. Straight ones use their two endpoints, which is exact.
+            lengths: dict[int, float | None] = {}
+            polygons_by_edge: dict[int, list[list[float]]] = {}
+            plan: dict[int, int] = {}
+            for cell in plane_probes:
+                trio = probes_by_edge[id(cell)]
+                length = self._cell_measure(spa, cell, "Length")
+                lengths[id(cell)] = length
+                if self._collinear(trio) or not length:
+                    polygons_by_edge[id(cell)] = [trio[0], trio[2]]
+                else:
+                    steps = samples or max(8, min(96,
+                                                  int(math.ceil(length / 0.5))))
+                    plan[id(cell)] = steps
+                    polygons_by_edge[id(cell)] = []
+            dens: list[tuple[Any, Any]] = []
+            for cell, steps in plan.items():
+                value = getattr(cell, "Value", None) or cell
+                for step in range(steps + 1):
+                    point = probe.add_on_edge(value, step / steps)
+                    part.UpdateObject(point)
+                    dens.append((cell, point))
+            if dens:
+                dense_coords = read_measurable_points(
+                    self.conn.app, spa,
+                    [part.CreateReferenceFromObject(point) for _cell, point in dens],
+                    fallback=lambda ref: read_measurable_array(
+                        self.conn.app, spa.GetMeasurable(ref), "GetPoint", 3))
+                if len(dense_coords) != len(dens):
+                    raise CodedError(
+                        f"CATIA returned {len(dense_coords)} point(s) for "
+                        f"{len(dens)} area sample(s); the loops would be right and "
+                        "the areas would not. Nothing was changed.",
+                        code="LOOP_SAMPLES_UNREADABLE", stage="execute")
+                for (cell, _point), point in zip(dens, dense_coords):
+                    polygons_by_edge[id(cell)].append(point)
+
+            segments = [(polygons_by_edge[id(cell)][0],
+                         polygons_by_edge[id(cell)][-1], local)
+                        for local, cell in enumerate(plane_probes)]
+            join_tol = max(1e-3, tolerance_mm * 0.1)
+            cycles, chains = loop_math.assemble(segments, join_tol)
+
+            def polygon_of(cycle: list[int]) -> list[list[float]]:
+                points: list[list[float]] = []
+                for local in cycle:
+                    cell = plane_probes[local]
+                    piece = list(polygons_by_edge[id(cell)])
+                    if points:
+                        if math.dist(points[-1], piece[-1]) < math.dist(
+                                points[-1], piece[0]):
+                            piece.reverse()
+                        points.extend(piece[1:])
+                    else:
+                        points.extend(piece)
+                if len(points) > 1 and math.dist(points[0], points[-1]) <= join_tol:
+                    points.pop()
+                return points
+
+            flat: list[list[float]] = []
+            meta: list[dict[str, Any]] = []
+            for cycle in cycles:
+                points = polygon_of(cycle)
+                if len(points) < 3:
+                    continue
+                shape = [[p[plane_axes[0]], p[plane_axes[1]]] for p in points]
+                flat.append(shape)
+                area = abs(loop_math.polygon_area(shape))
+                meta.append({
+                    "edges": len(cycle),
+                    "perimeter_mm": round(sum(lengths.get(id(plane_probes[local]))
+                                              or 0.0 for local in cycle), 3),
+                    "area_mm2": round(area, 3),
+                    "_area": area,
+                    "points": len(points),
+                })
+            # 3. Closed rims: one loop each, analytically where it is a full
+            #    circle - the measurable gives its radius and centre, so the
+            #    area is pi*R^2, not a chord estimate.
+            for cell in plane_circles:
+                circle = circles_by_edge[id(cell)]
+                centre = circle["center"]
+                normal = circle["axis"]
+                radius = circle["radius"]
+                seed = [0.0, 0.0, 1.0]
+                if abs(normal[2]) > 0.9:
+                    seed = [1.0, 0.0, 0.0]
+                u = [normal[1] * seed[2] - normal[2] * seed[1],
+                     normal[2] * seed[0] - normal[0] * seed[2],
+                     normal[0] * seed[1] - normal[1] * seed[0]]
+                norm = math.sqrt(sum(value * value for value in u)) or 1.0
+                u = [value / norm for value in u]
+                v = [normal[1] * u[2] - normal[2] * u[1],
+                     normal[2] * u[0] - normal[0] * u[2],
+                     normal[0] * u[1] - normal[1] * u[0]]
+                ring = []
+                for step in range(64):
+                    angle = 2.0 * math.pi * step / 64.0
+                    ring.append([centre[axis_index]
+                                 + radius * (math.cos(angle) * u[axis_index]
+                                             + math.sin(angle) * v[axis_index])
+                                 for axis_index in range(3)])
+                flat.append([[p[plane_axes[0]], p[plane_axes[1]]] for p in ring])
+                exact = math.pi * radius * radius
+                meta.append({
+                    "edges": 1,
+                    "perimeter_mm": round(2.0 * math.pi * radius, 3),
+                    "area_mm2": round(exact, 3),
+                    "_area": exact,
+                    "points": 64,
+                    "closed_rim": True,
+                    "radius_mm": round(radius, 6),
+                })
+            kinds = loop_math.classify(flat) if flat else []
+            loops: list[dict[str, Any]] = []
+            for index, (entry, kind) in enumerate(zip(meta, kinds), start=1):
+                loops.append({"loop": index, **kind, **entry})
+            loops.sort(key=lambda item: (-item["area_mm2"], item["loop"]))
+            for position_index, entry in enumerate(loops, start=1):
+                entry["loop"] = position_index
+            outer = [item for item in loops if item["kind"] == "outer"]
+            inner = [item for item in loops if item["kind"] == "inner"]
+            # Material area is the nesting parity: outer adds, a hole subtracts,
+            # an island inside a hole adds again. Summed from the UNROUNDED
+            # areas: adding the printed 78.54 twice and subtracting from 2400
+            # put the net 0.0004 mm2 off the analytic 2114.9204.
+            net = sum((1 if item["depth"] % 2 == 0 else -1) * item["_area"]
+                      for item in loops)
+            outer_total = sum(item["_area"] for item in outer)
+            inner_total = sum(item["_area"] for item in inner)
+            for item in loops:
+                item.pop("_area", None)
+
+            open_chains = []
+            for chain in chains:
+                ends = []
+                for local in chain[:6]:
+                    cell = plane_probes[local]
+                    ends.extend([
+                        [round(v, 4) for v in polygons_by_edge[id(cell)][0]],
+                        [round(v, 4) for v in polygons_by_edge[id(cell)][-1]]])
+                open_chains.append({"edges": len(chain), "endpoints": ends[:12]})
+
+            payload: dict[str, Any] = {
+                "summary": (
+                    f"{len(loops)} loop(s) on {key}={position:.4f}: "
+                    f"{len(outer)} outer + {len(inner)} inner"
+                    + (f", {len(open_chains)} open chain(s)" if open_chains else "")
+                    + f"; net material area {net:.3f} mm2"),
+                "body": str(body.Name),
+                "plane": {"axis": key, "position_mm": round(position, 4),
+                          "chosen_by": how, "tolerance_mm": tolerance_mm},
+                "outer_loops": len(outer),
+                "inner_loops": len(inner),
+                "loops": loops,
+                "outer_area_mm2": round(outer_total, 3),
+                "inner_area_mm2": round(inner_total, 3),
+                "net_area_mm2": round(net, 3),
+                "edges_total": len(cells),
+                "edges_in_plane": len(plane_cells),
+                "method": "sampled_polygon",
+                "sampling": {
+                    "curved_edge_step_mm": 0.5,
+                    "samples_override": samples or None,
+                    "join_tolerance_mm": round(join_tol, 6),
+                    "closed_rims_read_analytically": len(plane_circles),
+                    "note": (
+                        "loop COUNTS come from the edge topology in the plane. "
+                        "Areas of open-edged loops are sampled polygons - straight "
+                        "edges use their two endpoints (exact), a curved edge "
+                        "about one point per 0.5 mm, so an arc is short by roughly "
+                        "0.2 % at R5 and less as R grows. A CLOSED circular rim "
+                        "cannot be sampled on this build at all (every percentage "
+                        "answers type mismatch), so it is read from its own "
+                        "measurable: radius and centre, area = pi*R^2 exactly. "
+                        "catia_list_faces gives the face's own area as a third "
+                        "check"),
+                },
+                "open_chains": open_chains,
+                "complete": not open_chains and not failures,
+            }
+            if failures:
+                payload["unreadable_edges"] = failures[:10]
+                payload["unreadable_edge_count"] = len(failures)
+            return json.dumps(payload, indent=2, ensure_ascii=False)
+        finally:
+            probe.close()
 
     def _list_faces(self, body_name: str | None = None,
                     with_geometry: bool = True,

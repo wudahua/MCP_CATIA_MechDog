@@ -2,6 +2,47 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.177] — 2026-12-05 · the loops a face could not be asked for
+
+The 2026-12-04 report (P2-2) could only infer its "top face 29 loops = 1 outer +
+16 openings + 12 holes" from a face count, because nothing here answered a loop
+count. `catia_face_loops` answers it, and this build gives no member to answer it
+with, so it is reconstructed and the reconstruction was measured first.
+
+**Why not just read it.** Measured on B30 2026-12-04: `GetIDsOfNames` on a Face
+and on an Edge answers Name / Type / Value / Reference / GetCoordinates only -
+`Edges`, `Loops`, `Wires`, `Boundary` and `Faces` all raise, and there is no face
+adjacency. So the tool samples every edge, keeps the ones within `tolerance_mm` of
+the plane, joins their endpoints within a printed join tolerance, and walks each
+closed component into a cycle. Nesting is decided by ray casting, so an island
+inside a hole is reported at depth 2 instead of being flattened into "hole".
+
+**A closed rim cannot be sampled at all, and it was measured, not assumed.** Every
+percentage from 0 to 1 answers "type mismatch" on a padded circle's rim (B30
+2026-12-05) - which is also why such rims never had coordinates in
+`catia_list_edges`. Its measurable does answer: `Radius` 5.0, `GetCenter`
+(5, 0, 10), `GetDirection` (0, 0, 1) for a D10 rim. So a full circle (Length
+agreeing with 2*pi*R) is taken analytically: area = pi*R^2 exactly, and it is its
+own loop. Open curves are densified to about one point per 0.5 mm (cap 96), so an
+arc's area is short by roughly 0.2 % at R5 and less as R grows; straight edges use
+two points, which is exact.
+
+Measured on B30 2026-12-05, plate 60x40x10 with two D10 through holes and one
+16x8 through slot: **4 loops = 1 outer + 3 inner**, outer 2400.000, slot 128.000,
+two holes 78.54 each, **net 2114.920 against the analytic 2114.9204**. A plain
+plate answers 1 outer, 2400.000, `complete: true`. A plane through the material
+(z=5) is refused with `NO_PLANAR_FACE`, naming the nearest coordinate - it does
+not answer 0 loops. Cost: 2.4 s on the plain plate, 4.2 s on the cut one.
+
+**One defect found by the measurement and fixed before release:** a closed edge's
+start and end are the same point, so the "is the middle on the chord" test called
+it STRAIGHT, gave it two points, and the loop vanished - the plate with two holes
+answered "1 outer + 1 inner" instead of 3 inner. A closed edge is now curved by
+definition.
+
+Tests: 2779 (7 new, all pure arithmetic - assemble / nesting / area). Tool count
+160 -> 161. B30 acceptance: 10/10 on `scripts/b30_v0517_face_loops_probe.py`.
+
 ## [0.3.176] — 2026-12-04 · the seam that only knew its own call, and a limit tighter than the seam
 
 The second 2026-12-04 report (B32) replayed the same 11-part model and measured
