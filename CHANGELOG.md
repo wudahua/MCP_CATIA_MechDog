@@ -2,6 +2,74 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.175] — 2026-12-04 · the plan that proved the model and left an empty file
+
+The 2026-12-04 report built 16 parts, passed every volume assertion, and found 11
+of them empty on disk - one assembly then held six instances of an empty part. Every
+item below is from that report, and each was measured on B30 before it was changed.
+
+**A1 a plan now saves what it touched, and can assert it did.** `catia_new_part`
+saves the EMPTY part on purpose (since 0.3.88) so the document has a path from its
+first feature on; that never meant the file followed the model. Measured: right after
+`catia_new_part` `Document.Saved` is True, one pad later it is **False**, close
+without saving and the part reopens as "holds no solid". So `catia_run_plan` gained
+`auto_save` (default **true**): after a plan that SUCCEEDED, every document its steps
+touched is saved, `data.saved` lists each with `saved` / `already_saved` / `no_path`
+/ `left_unsaved` / `failed`, and the first sentence says how many are not on disk. A
+plan that FAILED is never saved - that would commit a half-built model - and says
+so. `expect: {"saved": true}` asserts the document has no unsaved changes, and
+`catia_save_document` gained `document=` so a plan can save a document that is not
+active without activating it.
+
+**A2 the guard now covers assemblies that are CLOSED.** Rebuilding a part with
+`overwrite=true` while its assembly is closed was silent: measured on B30
+2026-12-04, the reopened product's instances answered **"part not loaded: 方法
+ReferenceProduct 失败"**, volume None, `complete: false` - the file has a new internal
+document id and this build resolves an instance by that id, not by the path. The
+reply now scans the part's folder (one level down) for `.CATProduct` files that name
+it - measured: an 18 KB product carries the part stem **once as ASCII** - and names
+them, with the repair: `catia_replace_component(component_name=[...],
+file_path=..., keep_name=true)`, measured at 2 instances, `max_pose_difference_mm
+0.0`, volume back to the new part's 4021.2386.
+
+**A3 is not a limitation - it was our wording.** A3 said `sketch_profile` refuses
+several closed loops. Measured: one sketch with TWO closed circles cut **785.3982
+mm3 in ONE pocket** (two D10 x 5 holes, two `cylindrical r=5` faces, one `凹槽.1`), so
+multi-region cuts always worked; what refuses is an OPEN curve, and the
+`next_actions` sentence that said "give each closed region its own sketch" read like
+policy. `catia_pocket` and that refusal now say which is which, with the number.
+
+**A4 `catia_new_product(overwrite=...)`** - rebuilding an assembly no longer needs a
+new name (the reporter shipped `Gripper_v2.CATProduct` for that reason), and the
+overwrite prints the same saved-assembly warning.
+
+**A5 the batch failure hands over the retry.** The labels already carried each edge's
+fingerprint (`Edge.30 (L17.6112|Pad.6;2|…)`); the "NOT FINAL" sentence now includes
+the paste-ready `edge_fingerprints=[...]` list, which is the route the reporter used
+to build all six hexagon corners.
+
+**A6 the bounding box reply names the exact route.** The reporter only found
+`catia_get_extreme_point` by reading this file. Both the part and the assembly reply
+now carry `exact_route` with the call and the reason.
+
+**A7 `catia_run_plan(plan_file=...)`** reads the plan from JSON, so a 5-6 KB plan no
+longer depends on a client's tool-call payload; `data.plan_source` says which was
+read.
+
+**A8 NO_MATERIAL now says where the material is.** On a datum-plane sketch the reply
+adds the solid's exact extent along that normal (plane-gap route) and the offset that
+reaches the near face.
+
+**A9 a hole sketch with more than one point or circle is refused** (`HOLE_ONE_PER_SKETCH`)
+instead of silently drilling one bore - measured: two points removed 567.4502 mm3,
+exactly one D8.5 x 10. `catia_rect_pattern` / `catia_user_pattern` replies now name
+`Seed '<feature>' x N = N instance(s)` and the signed volume delta.
+
+**A10 the three namings stop being three traps**: `catia_open_document` accepts
+`path`, `catia_close_document` and `catia_save_document` accept `name`.
+
+Tests: 2766 (20 new). B30 acceptance: 19/19 on `scripts/b30_v0513_acceptance.py`.
+
 ## [0.3.174] — 2026-12-03 · the exact extreme, and the layout that was never a grid
 
 Two items from the 2026-12-02 report that looked like missing capabilities and were

@@ -18,6 +18,7 @@ counts and the centre of gravity catch those.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from typing import Any
@@ -148,7 +149,61 @@ class PlannerTools:
                                     "description": "Expected centre of gravity (local, mm)",
                                 },
                                 "cog_tolerance_mm": {"type": "number", "default": 0.5},
+                                "saved": {
+                                    "type": "boolean",
+                                    "description": (
+                                        "Assert that the document has NO UNSAVED "
+                                        "CHANGES (Document.Saved) when the plan "
+                                        "finishes. This is the assertion that "
+                                        "catches the 2026-12-04 report's failure: "
+                                        "'expect.volume_mm3' is measured on the "
+                                        "MODEL, which lives in memory, so a plan "
+                                        "that built the part and never saved it "
+                                        "passes every volume assertion while the "
+                                        ".CATPart on disk still holds only the empty "
+                                        "part catia_new_part wrote. Measured on B30 "
+                                        "2026-12-04: after a pad, Document.Saved is "
+                                        "false; close without saving and reopen and "
+                                        "the part is empty ('holds no solid')."
+                                    ),
+                                },
                             },
+                        },
+                        "auto_save": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": (
+                                "Save every document the plan touched, after the "
+                                "LAST step, when the plan succeeded. On by default "
+                                "because a plan's assertions measure the MODEL, and "
+                                "an unsaved model is a file that looks finished and "
+                                "is empty: the 2026-12-04 report built 16 parts this "
+                                "way, passed every volume assertion, and found 11 of "
+                                "them empty on disk - one assembly then held six "
+                                "instances of an empty part. A plan that FAILED is "
+                                "never saved (that would commit a half-built model); "
+                                "it says so instead. A document with no path "
+                                "(defer_save=true) cannot be saved and is reported "
+                                "as 'no_path'. data.saved lists every document with "
+                                "its outcome, and the reply's first sentence says "
+                                "how many still have unsaved changes."
+                            ),
+                        },
+                        "plan_file": {
+                            "type": "string",
+                            "description": (
+                                "Read the plan from this JSON file instead of from "
+                                "the call's own payload: either {'steps': [...], "
+                                "'expect': {...}} or a bare list of steps. For a plan "
+                                "too long to pass through a client's tool-call "
+                                "payload - the 2026-12-04 report's 5-6 KB plan was "
+                                "refused twice by the bridge and only ran through "
+                                "the stdio client's --script file (A7). 'steps' and "
+                                "'plan_file' are alternatives; the file wins if both "
+                                "are given, and the reply says which was read. "
+                                "Relative paths are resolved against the server's "
+                                "working directory."
+                            ),
                         },
                         "measure": {
                             "type": "boolean",
@@ -220,7 +275,10 @@ class PlannerTools:
                             ),
                         },
                     },
-                    "required": ["steps"],
+                    "anyOf": [
+                        {"required": ["steps"]},
+                        {"required": ["plan_file"]},
+                    ],
                 },
             },
             {
@@ -708,12 +766,55 @@ class PlannerTools:
                     problems.append(
                         f"{where}.cog: must be three numbers [x, y, z], got "
                         f"{cog!r}")
+            if "saved" in entry and not isinstance(entry["saved"], bool):
+                problems.append(
+                    f"{where}.saved: must be true or false, got "
+                    f"{entry['saved']!r} - it asserts whether the document has "
+                    "unsaved changes when the plan finishes")
         return problems
 
     def _run_plan(self, arguments: dict[str, Any]) -> dict[str, Any]:
         if self._router is None:
             raise CodedError("Planner is not bound to the tool router", code="INTERNAL_ERROR", stage="validate", modified=False)
         steps = arguments.get("steps") or []
+        plan_source = "the call's 'steps'"
+        # A7: a 5-6 KB plan does not always survive a client's tool-call payload
+        # (the 2026-12-04 report had two attempts refused by the bridge and only
+        # got through the stdio client's --script file). Reading the same JSON from
+        # disk removes the size from the question.
+        plan_file = arguments.get("plan_file")
+        if plan_file:
+            try:
+                with open(str(plan_file), "r", encoding="utf-8") as handle:
+                    loaded = json.load(handle)
+            except Exception as error:  # noqa: BLE001 - reported as an argument
+                return reject_validation(
+                    tool="catia_run_plan",
+                    code="INVALID_PLAN",
+                    message=(
+                        f"'plan_file' could not be read as JSON ({str(error)[:120]}). "
+                        "Nothing was executed."),
+                    next_actions=[
+                        "Point plan_file at a JSON file holding either "
+                        "{'steps': [...], 'expect': {...}} or a bare list of steps",
+                        "Or pass the plan inline as 'steps' - nothing was opened, "
+                        "measured or changed by this call",
+                    ],
+                )
+            if isinstance(loaded, dict):
+                steps = loaded.get("steps") or []
+                if arguments.get("expect") is None and loaded.get("expect"):
+                    arguments = dict(arguments)
+                    arguments["expect"] = loaded["expect"]
+                if loaded.get("auto_save") is not None and \
+                        arguments.get("auto_save") is None:
+                    arguments = dict(arguments)
+                    arguments["auto_save"] = loaded["auto_save"]
+            elif isinstance(loaded, list):
+                steps = loaded
+            else:
+                steps = []
+            plan_source = f"the file '{plan_file}'"
         if not steps:
             # Used to raise ValueError, which the server turned into COM_ERROR
             # plus "inspect the CATIA model before retrying" and a recovery block
@@ -823,6 +924,10 @@ class PlannerTools:
         before_tree = self._snapshot_names()
         report: list[dict[str, Any]] = []
         failed_at: int | None = None
+        #: Every document a step acted on, in the order the steps reached them.
+        #: Auto-save works from this list rather than "every dirty document":
+        #: saving somebody else's unsaved work is not this plan's business.
+        touched: list[str] = []
 
         for index, step in enumerate(steps, start=1):
             tool = step["tool"]
@@ -883,6 +988,12 @@ class PlannerTools:
                     entry["measurements_error"] = f"{type(error).__name__}: {error}"
             entry["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 1)
             report.append(entry)
+            try:
+                active = str(self.conn.app.ActiveDocument.Name)
+            except Exception:  # noqa: BLE001 - a step may leave nothing active
+                active = ""
+            if active and active not in touched:
+                touched.append(active)
 
             if not entry["ok"]:
                 failed_at = index
@@ -890,6 +1001,15 @@ class PlannerTools:
                     break
 
         measure = arguments.get("measure", True) or bool(arguments.get("expect"))
+        # A1, 2026-12-04 report: a plan's assertions measure the MODEL, and the
+        # model lives in memory until something saves it. 11 of that reporter's 16
+        # parts passed every volume assertion and were empty on disk, because only
+        # the four plans ending in an explicit catia_save_document wrote anything.
+        # So the plan saves what it touched, by default, and says what happened.
+        saved_report = self._save_touched(
+            touched,
+            auto_save=bool(arguments.get("auto_save", True)),
+            failed=failed_at is not None)
         # WHAT THE FAILED PLAN LEFT BEHIND, and the chance to take it back.
         # Both are answered from the tree, not from the step reports: a step that
         # answered ok:true can still be the one that created the element, and a
@@ -1019,6 +1139,10 @@ class PlannerTools:
                 f"{len(report)} steps executed"
                 + (f", {len(assertions)} assertions passed" if assertions else "")
             )
+            # The disk sentence belongs in the FIRST line a caller reads: every
+            # assertion above measured the model, and an unsaved model is a file
+            # that looks finished and is empty (2026-12-04 report, A1).
+            message += self._saved_sentence(saved_report)
 
         # Say WHY `measurements` is empty when it is. `assertions_status` got this
         # treatment on 2026-10-27 for the same reason, and the identical hole was
@@ -1044,6 +1168,8 @@ class PlannerTools:
             "assertions": assertions,
             "executed": len(report),
             "planned": len(steps),
+            "saved": saved_report,
+            "plan_source": plan_source,
         }
         if failed_at is not None:
             # Always present on a failure, so a caller can branch without asking
@@ -1717,6 +1843,147 @@ class PlannerTools:
         counts["counting_rule"] = self._COUNTING_RULE
         return counts
 
+    def _saved_sentence(self, report: dict[str, Any] | None) -> str:
+        """One sentence about the disk, for the message a caller reads first."""
+        if not report:
+            return ""
+        status = report.get("status")
+        rows = report.get("documents") or []
+        if status == "nothing_open":
+            return ""
+        if status == "skipped_plan_failed":
+            return (" Nothing was saved (the plan failed), so the disk copy is older "
+                    "and the model in memory holds a half-built one.")
+        saved = [row for row in rows if row.get("state") == "saved"]
+        already = [row for row in rows if row.get("state") == "already_saved"]
+        bad = [row for row in rows
+               if row.get("state") in ("failed", "no_path", "left_unsaved", "unknown")]
+        if bad:
+            listed = "; ".join(
+                f"{row.get('document')} ({row.get('state')}"
+                + (f": {str(row.get('error'))[:90]}" if row.get("error") else "")
+                + ")" for row in bad[:3])
+            return (f" WARNING: {len(bad)} of {len(rows)} document(s) are NOT on "
+                    f"disk as they are in memory: {listed}. Every assertion above "
+                    "measured the MODEL, so it says nothing about the file.")
+        parts = []
+        if saved:
+            parts.append(f"{len(saved)} saved")
+        if already:
+            parts.append(f"{len(already)} already up to date")
+        return f" {' and '.join(parts)} to disk."
+
+    def _saved_state(self, document: str | None = None
+                     ) -> tuple[bool | None, str | None]:
+        """Is the document on disk the same as the model? (``Document.Saved``)
+
+        Measured on B30 2026-12-04 (probe 183): right after catia_new_part this is
+        True - the empty part WAS saved - and one pad later it is False. Close
+        without saving, reopen, and the part answers "holds no solid", which is
+        exactly the 2026-12-04 report's 11 empty files.
+        """
+        try:
+            doc = self._named_document(document)
+        except Exception as error:  # noqa: BLE001 - reported, not raised
+            return None, f"the document could not be resolved ({str(error)[:80]})"
+        try:
+            flag = bool(doc.Saved)
+        except Exception as error:  # noqa: BLE001
+            return None, (f"Document.Saved is not readable on this document "
+                          f"({str(error)[:60]})")
+        if flag:
+            return True, None
+        try:
+            path = str(doc.FullName or "")
+        except Exception:  # noqa: BLE001 - a pathless document
+            path = ""
+        return False, (
+            "the model has UNSAVED CHANGES, so the file on disk does NOT hold what "
+            "this plan built"
+            + (f" ('{path}')" if path else " (and it has no path at all)"))
+
+    def _save_touched(self, touched: list[str], auto_save: bool,
+                      failed: bool) -> dict[str, Any]:
+        """Save the documents the plan touched, and report each one.
+
+        ``auto_save`` is on by default because the alternative is silent: a plan
+        whose every assertion passes can still leave 11 of 16 files empty (the
+        2026-12-04 report), and the failure only shows up when an assembly tries
+        to use them. A FAILED plan is never saved - that would commit a
+        half-built model - and the block says so.
+        """
+        report: dict[str, Any] = {
+            "auto_save": bool(auto_save),
+            "documents": [],
+        }
+        if not touched:
+            report["status"] = "nothing_open"
+            return report
+        if failed:
+            report["status"] = "skipped_plan_failed"
+            report["note"] = (
+                "the plan failed, so nothing was saved on purpose: saving here "
+                "would put a half-built model on disk. The documents listed below "
+                "are open with whatever the steps before the failure built.")
+            for name in touched:
+                state, _note = self._saved_state(name)
+                report["documents"].append({"document": name,
+                                            "saved": state})
+            return report
+
+        for name in touched:
+            row: dict[str, Any] = {"document": name}
+            try:
+                doc = self._named_document(name)
+            except Exception as error:  # noqa: BLE001
+                row.update(state="unknown", error=str(error)[:120])
+                report["documents"].append(row)
+                continue
+            try:
+                row["path"] = str(doc.FullName or "") or None
+            except Exception:  # noqa: BLE001
+                row["path"] = None
+            try:
+                if bool(doc.Saved):
+                    row["state"] = "already_saved"
+                    report["documents"].append(row)
+                    continue
+            except Exception:  # noqa: BLE001 - fall through and try to save
+                pass
+            if not row["path"]:
+                row["state"] = "no_path"
+                row["error"] = ("this document was created with defer_save (or has "
+                                "never been saved), so it has no file to write to")
+                report["documents"].append(row)
+                continue
+            if not auto_save:
+                row["state"] = "left_unsaved"
+                row["error"] = "auto_save=false, so the unsaved model was left alone"
+                report["documents"].append(row)
+                continue
+            try:
+                self._router["catia_save_document"].execute(
+                    "catia_save_document", {"document": name})
+                row["state"] = "saved"
+                try:
+                    row["bytes"] = os.path.getsize(str(row["path"]))
+                except Exception:  # noqa: BLE001 - the size is a courtesy
+                    row["bytes"] = None
+            except Exception as error:  # noqa: BLE001
+                row.update(state="failed", error=str(error)[:300])
+            report["documents"].append(row)
+
+        states = [row["state"] for row in report["documents"]]
+        if "failed" in states:
+            report["status"] = "partly_failed"
+        elif "left_unsaved" in states or "no_path" in states:
+            report["status"] = "partly_unsaved"
+        elif all(state in ("saved", "already_saved") for state in states):
+            report["status"] = "all_saved"
+        else:
+            report["status"] = "unknown"
+        return report
+
     def _measure_part(self, document: str | None = None) -> dict[str, Any]:
         if self._router is None:
             return {}
@@ -1798,6 +2065,12 @@ class PlannerTools:
                 )
             except Exception as error:  # noqa: BLE001
                 measurements["topology_error"] = f"{type(error).__name__}: {error}"
+        # Whether the disk matches the model, so `expect: {"saved": true}` has
+        # something to assert against (2026-12-04 report, A1).
+        state, note = self._saved_state(document)
+        measurements["saved"] = state
+        if note:
+            measurements["saved_note"] = note
         return measurements
 
     def _measure_active_product(self, document: str) -> dict[str, Any]:
@@ -1972,6 +2245,18 @@ class PlannerTools:
                 }
                 if value is None:
                     check["unavailable"] = why_missing()
+                checks.append(check)
+
+        if "saved" in expect:
+            value = actual.get("saved")
+            if not isinstance(value, bool):
+                unavailable("saved", expect["saved"],
+                            str(actual.get("saved_note") or why_missing()))
+            else:
+                check = {"name": "saved", "expected": bool(expect["saved"]),
+                         "actual": value, "pass": value == bool(expect["saved"])}
+                if actual.get("saved_note"):
+                    check["note"] = actual["saved_note"]
                 checks.append(check)
 
         if "cog" in expect:

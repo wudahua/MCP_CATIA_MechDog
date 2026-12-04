@@ -4552,6 +4552,18 @@ class MeasurementTools:
         payload = json.loads(self._bbox_json(corners, note, bounds=bounds,
                                             summary=summary))
         payload["exact_envelope"] = False
+        # A6 (2026-12-04 report): their envelope WAS an assembly's - so the world
+        # box is exactly where a caller needs to be told that an exact per-part
+        # route exists, and that it is per PART, not per instance.
+        payload["exact_route"] = {
+            "tool": "catia_get_extreme_point",
+            "arguments": {"axis": "all", "document": "<part>.CATPart"},
+            "why": ("this world box is the union of per-part boxes, each of which "
+                    "is a lower bound where a part's extreme sits on a curved face "
+                    "- measure the parts that matter with that call and combine "
+                    "them with the placements if the envelope has to be proved "
+                    "rather than estimated"),
+        }
         payload["components"] = entries
         # What this call cost, measured. The box is exact and single-threaded, so a
         # caller that budgets "seconds" for a 70-instance assembly waits three
@@ -6210,6 +6222,16 @@ class MeasurementTools:
                         # false whenever any part of the route is approximate,
                         # which on this route is always.
                         "exact_envelope": False,
+                        # A6: the exact route, named in the reply rather than only
+                        # in this tool's description.
+                        "exact_route": {
+                            "tool": "catia_get_extreme_point",
+                            "arguments": {"axis": "all"},
+                            "why": ("a vertex sweep is exact only when every face "
+                                    "is planar; where a curved face carries the "
+                                    "extreme, that call measures it without the "
+                                    "mesh"),
+                        },
                         "bounds_code": ("vertex_sweep_truncated" if truncated
                                         else "vertex_sweep"),
                         "vertices_missed": (total - len(points)) if truncated else 0,
@@ -6300,9 +6322,18 @@ class MeasurementTools:
                    # this route, and on a 10 mm pad the difference was 25 mm.
                    "box_scope": scope,
                    "geometrical_sets": hybrid_count,
-                   # this route is a lower bound too, by the chord
-                   # tolerance rather than by a factor. `exact: false` on both
-                   # routes is the honest answer; the CODE says which way.
+                   # A6 (2026-12-04 report): the numbers below are a lower bound,
+                   # and the tool that answers exactly already existed - the
+                   # reporter only found it by reading the CHANGELOG. So the reply
+                   # carries the call, not a hint that it exists.
+                   "exact_route": {
+                       "tool": "catia_get_extreme_point",
+                       "arguments": {"axis": "all"},
+                       "why": ("this box chords curved faces, so it is a LOWER "
+                               "bound - a fit check needs the exact six extremes, "
+                               "which that call answers by plane-gap subtraction "
+                               "(0.001 mm by default, part documents only)"),
+                   },
                    "exact": False,
                    "exact_envelope": False,
                    "bounds_code": ("mesh_vertex_box_short" if vertex_shortfall

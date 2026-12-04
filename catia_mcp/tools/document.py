@@ -205,6 +205,20 @@ class DocumentTools:
                                 "must not already be open in this session."
                             ),
                         },
+                        "overwrite": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Replace an existing file at file_path, the way "
+                                "catia_new_part(overwrite=true) does. Without it an "
+                                "existing assembly file is refused rather than "
+                                "replaced (A4, 2026-12-04 report: rebuilding an "
+                                "assembly meant shipping 'Gripper_v2.CATProduct', "
+                                "because the planned name was taken). The same "
+                                "warning about saved assemblies that still "
+                                "reference the file is printed here."
+                            ),
+                        },
                     },
                 },
             },
@@ -222,10 +236,19 @@ class DocumentTools:
                     "properties": {
                         "file_path": {
                             "type": "string",
-                            "description": "Full path to the CATIA document to open",
+                            "description": (
+                                "Full path to the CATIA document to open. Alias: "
+                                "'path' - the three file-taking tools used to want "
+                                "three spellings (A10, 2026-12-04 report)."
+                            ),
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "Alias of 'file_path'.",
                         },
                     },
-                    "required": ["file_path"],
+                    "anyOf": [{"required": ["file_path"]},
+                              {"required": ["path"]}],
                 },
             },
             {
@@ -289,6 +312,18 @@ class DocumentTools:
                                 "two different Chinese names can land on one file "
                                 "(N5). Refused if it is this document's own path - "
                                 "that would be a re-save, not a second file."
+                            ),
+                        },
+                        "document": {
+                            "type": "string",
+                            "description": (
+                                "Save THIS open document in place, without making it "
+                                "active first (alias: name). Cannot be combined with "
+                                "file_path - that pair is refused, because 'save in "
+                                "place' and 'save as' answer different questions. "
+                                "catia_run_plan uses it to save every document its "
+                                "steps touched; a caller that built two parts in one "
+                                "session does not have to activate them one by one."
                             ),
                         },
                     },
@@ -384,8 +419,15 @@ class DocumentTools:
                                 "Name ('P05.CATPart') or full path of the document to "
                                 "close. Omit to close the active one. A part held by "
                                 "an open assembly or an unsaved document still needs "
-                                "the active-document route."
+                                "the active-document route. Alias: 'name' (A10, "
+                                "2026-12-04 report: this tool takes 'document' while "
+                                "catia_new_part takes 'name', and both were sent "
+                                "wrong once)."
                             ),
+                        },
+                        "name": {
+                            "type": "string",
+                            "description": "Alias of 'document'.",
                         },
                     },
                 },
@@ -491,21 +533,38 @@ class DocumentTools:
                                       bool(arguments.get("defer_save", False)))
             case "catia_new_product":
                 return self._new_product(arguments.get("name"),
-                                         arguments.get("file_path"))
+                                         arguments.get("file_path"),
+                                         bool(arguments.get("overwrite", False)))
             case "catia_open_document":
-                return self._open_document(arguments["file_path"])
+                # A10 (2026-12-04 report): three tools, three spellings. The alias
+                # costs nothing and the refusal below is what a caller reads when
+                # neither spelling is there.
+                opened = (arguments.get("file_path") or arguments.get("path")
+                          or arguments.get("file"))
+                if not opened:
+                    raise ArgumentRejected(
+                        "catia_open_document needs 'file_path' (alias: 'path') - the "
+                        "file to open. Nothing was opened.",
+                        code="BAD_ARGUMENT", stage="validate",
+                        next_actions=[
+                            "catia_open_document(file_path='C:/.../P01.CATPart')",
+                        ])
+                return self._open_document(opened)
             case "catia_save_document":
                 return self._save_document(arguments.get("file_path"),
                                            bool(arguments.get("overwrite", False)),
                                            bool(arguments.get("ascii_fallback", False)),
-                                           arguments.get("ascii_name"))
+                                           arguments.get("ascii_name"),
+                                           arguments.get("document")
+                                           or arguments.get("name"))
             case "catia_save_as_copy":
                 return self._save_as_copy(
                     arguments["file_path"], bool(arguments.get("overwrite", True)),
                     arguments.get("part_number"))
             case "catia_close_document":
                 return self._close_document(arguments.get("save", False),
-                                            arguments.get("document"),
+                                            arguments.get("document")
+                                            or arguments.get("name"),
                                             bool(arguments.get("all_unmodified",
                                                               False)))
             case "catia_list_documents":
@@ -707,6 +766,9 @@ class DocumentTools:
             overwrite_facts = self._referenced_assemblies(str(file_path), docs)
             overwrite_note = self._reference_warning(
                 str(file_path), overwrite_facts, occurred=True)
+            # The assemblies that are CLOSED cannot be seen by the guard above -
+            # and that is the path the 2026-12-04 report walked (A2).
+            overwrite_note += self._saved_reference_warning(str(file_path))
         doc = docs.Add("Part")
         # A fresh part has no sketches; carrying the previous part's would make
         # the first pad/pocket in this document use the wrong profile.
@@ -957,8 +1019,88 @@ class DocumentTools:
             + "], file_path='" + path + "', keep_name=true) - it rebuilds each "
             "instance at its own pose and takes its name back.")
 
+    #: How many saved .CATProduct files one overwrite may look through, and how
+    #: big one may be before it is skipped. A byte scan of an 18 KB product is
+    #: microseconds; this is only here so a folder of parcels cannot stall a build.
+    _PRODUCT_SCAN_FILES = 200
+    _PRODUCT_SCAN_BYTES = 40 * 1024 * 1024
+
+    def _saved_assemblies_using(self, path: str) -> list[str]:
+        """Saved ``.CATProduct`` files whose bytes name this part (2026-12-04, A2).
+
+        The open-assembly guard cannot see a product that was CLOSED before the
+        part was rebuilt, and that is exactly the state the reporter hit: they
+        rebuilt P12 with overwrite=true, reopened the saved Gripper.CATProduct,
+        and its six instances answered "part not loaded" - the file had a new
+        internal document id, and this build resolves an instance by that id, not
+        by the path.
+
+        A saved product carries the part's STEM in plain ASCII - measured on B30
+        2026-12-04 on an 18 KB product holding two instances: the stem appeared
+        once, the '.CATPart' suffix did not appear at all - so a byte scan finds
+        the referencing files without opening CATIA or touching the model.
+        """
+        folder = os.path.dirname(os.path.abspath(str(path))) or "."
+        stem = os.path.splitext(os.path.basename(str(path)))[0]
+        if not stem:
+            return []
+        needles = [stem.encode("ascii", "ignore")]
+        if not needles[0]:
+            # A non-ASCII file name cannot be a CATIA file name on this build, so
+            # there is nothing to look for; the save itself would have refused.
+            return []
+        needles.append(stem.encode("utf-16-le", "ignore"))
+        hits: list[str] = []
+        scanned = 0
+        for root, folders, files in os.walk(folder):
+            # One level down is enough for the "parts/ + out/" layout everyone
+            # uses; deeper trees are reported as unscanned rather than guessed at.
+            if root.count(os.sep) - folder.count(os.sep) > 1:
+                folders[:] = []
+                continue
+            for filename in files:
+                if not filename.lower().endswith(".catproduct"):
+                    continue
+                candidate = os.path.join(root, filename)
+                scanned += 1
+                if scanned > self._PRODUCT_SCAN_FILES:
+                    return hits
+                try:
+                    if os.path.getsize(candidate) > self._PRODUCT_SCAN_BYTES:
+                        continue
+                    with open(candidate, "rb") as handle:
+                        blob = handle.read()
+                except Exception:  # noqa: BLE001 - unreadable is not "not used"
+                    continue
+                if any(needle and needle in blob for needle in needles):
+                    hits.append(candidate)
+        return hits
+
+    def _saved_reference_warning(self, path: str) -> str:
+        """The sentence that names the CLOSED assemblies an overwrite will break."""
+        try:
+            found = self._saved_assemblies_using(path)
+        except Exception:  # noqa: BLE001 - a warning never fails a build
+            return ""
+        if not found:
+            return ""
+        listed = ", ".join(f"'{os.path.basename(item)}'" for item in found[:4])
+        more = (f", +{len(found) - 4} more" if len(found) > 4 else "")
+        return (
+            f" {len(found)} SAVED assembly file(s) in the same folder also reference "
+            f"this part ({listed}{more}). They are closed, so the open-assembly "
+            "guard cannot see them - and their instances will come back UNLOADED "
+            "when they are reopened (measured on B30 2026-12-04: 'part not loaded: "
+            "方法 ReferenceProduct 失败', volume None, complete false), because the "
+            "file now has a new internal document id. After the rebuild, open each "
+            "one and repair it in a single call: catia_replace_component("
+            "component_name=[<the instance names catia_list_components lists>], "
+            f"file_path='{path}', keep_name=true) - measured: two instances, "
+            "max_pose_difference_mm 0.0, volume back to the new part's.")
+
     def _new_product(self, name: str | None = None,
-                     file_path: str | None = None) -> str:
+                     file_path: str | None = None,
+                     overwrite: bool = False) -> str:
         self.conn.ensure_connected()
         docs = self.conn.documents
         # The same guard new_part got: a path another open document holds would
@@ -1023,9 +1165,19 @@ class DocumentTools:
         # which reads like "the component is missing" three steps later (reported
         # 2026-11-01, P6).
         saved = ""
+        # A4 (2026-12-04 report): without this, rebuilding an assembly meant
+        # renaming it - the reporter shipped 'Gripper_v2.CATProduct' because the
+        # planned name was taken, and every later reference had to follow.
+        overwrite_note = ""
+        overwrite_facts: list[Any] = []
+        if file_path and overwrite and os.path.isfile(str(file_path)) and \
+                self._document_at_path(str(file_path)) is None:
+            overwrite_facts = self._referenced_assemblies(str(file_path), docs)
+            overwrite_note = self._reference_warning(
+                str(file_path), overwrite_facts, occurred=True)
         if file_path:
             try:
-                saved = " " + self._save_document(str(file_path))
+                saved = " " + self._save_document(str(file_path), overwrite)
                 # SaveAs renames the document to the FILE name. Reporting the name
                 # it was CREATED with left the caller guessing which of the two
                 # `document=` takes (reported 2026-11-06, P3-9: created as
@@ -1072,6 +1224,7 @@ class DocumentTools:
             f"'{product_name}'{rename_note}. In this session the document is called "
             f"'{doc_name}'; a path you save it to decides the FILE name "
             "(catia_save_document(file_path=...))."
+            + overwrite_note
             + f" FOR LATER CALLS use document='{doc_name}': that is the DOCUMENT's "
             "name, and it is what catia_add_component, catia_list_components and "
             "catia_get_bounding_box(document=...) resolve"
@@ -1642,9 +1795,22 @@ class DocumentTools:
     def _save_document(self, file_path: str | None = None,
                        overwrite: bool = False,
                        ascii_fallback: bool = False,
-                       ascii_name: str | None = None) -> str:
+                       ascii_name: str | None = None,
+                       document: str | None = None) -> str:
         self._check_ascii_name(ascii_name)
-        doc = self.conn.active_document
+        if document and file_path:
+            raise ArgumentRejected(
+                "'document' names a document to SAVE IN PLACE, and 'file_path' "
+                "asks for a Save As - doing both in one call would be ambiguous "
+                "about which file the copy belongs to. Nothing was saved. Send "
+                "'document' alone, or activate the document and send 'file_path' "
+                "alone.",
+                code="BAD_ARGUMENT", stage="validate")
+        # `document` exists because a plan has to save the documents IT touched,
+        # including ones that are not active any more - and the only other route
+        # was to activate each in turn, which moves the session's active document
+        # as a side effect (2026-12-04 report, A1).
+        doc = self._locate_document(document) if document else self.conn.active_document
         # The save-side half of P1-5's one-step workaround. It converts the FILE
         # NAME and nothing else: this document already has a part number, and
         # overwriting text the caller may have set on purpose in order to "help"

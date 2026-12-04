@@ -578,7 +578,8 @@ class PartDesignTools:
                     "with catia_boolean; or use a shallow depth that stops inside the "
                     "panel. Reported 2026-11-07, P7, where a through-all slot opened "
                     "the hull side behind it."
-                    "MULTI-REGION SKETCHES ARE REFUSED UP FRONT. A sketch that holds "
+                    "A SKETCH WITH AN OPEN CURVE IS REFUSED UP FRONT (several "
+                    "CLOSED regions are fine - see below). A sketch that holds "
                     "a closed region plus an open curve - the boundary that divides "
                     "the region into pieces - removes NOTHING: measured on B30 "
                     "2026-11-13, a circle alone cut 603.2 mm3 and the same circle "
@@ -587,6 +588,12 @@ class PartDesignTools:
                     "does not have to divide anything. This is checked from the "
                     "drawing record BEFORE CATIA runs, so the failure costs no "
                     "rollback and no feature node; the reply names the free points. "
+                    "SEVERAL CLOSED REGIONS CUT IN ONE CALL, and that is the "
+                    "measured default: a sketch holding two closed circles r=5 on a "
+                    "100x80x10 plate removed 785.3982 mm3 in one pocket (two D10 x 5 "
+                    "holes, two cylindrical r=5 faces, one node in the tree) on B30 "
+                    "2026-12-04. So a multi-region cut is ONE sketch and ONE pocket, "
+                    "not one sketch per region. "
                     "There is no 'cut only this region' argument - draw each region "
                     "in its own sketch, or pass allow_open_curves=true to send the "
                     "sketch to CATIA anyway."
@@ -3283,9 +3290,12 @@ class PartDesignTools:
                 "Put the open curve(s) in their OWN sketch: they are boundaries or "
                 "guides, and pad/pocket never needed them. Draw the closed region "
                 "alone, close it, and cut that",
-                "Or give each closed region its own sketch - the 2026-11-13 "
-                "report's own workaround: three separate pockets gave 1164.92 mm3 "
-                "against a 1142.849 mm3 source (+1.93 %)",
+                "SEVERAL CLOSED REGIONS ARE NOT THE PROBLEM - one sketch holding "
+                "two closed circles cut 785.3982 mm3 in ONE pocket on B30 "
+                "2026-12-04 (exactly two D10 x 5 holes, two cylindrical r=5 faces, "
+                "one 凹槽.1 in the tree), so putting each closed region in its own "
+                "sketch is NOT needed. Splitting is only for the case above, where "
+                "the regions are separated by OPEN curves",
                 "If the open curve is a construction element, draw it with "
                 "construction=true: construction geometry is never part of the "
                 "profile and is not counted here",
@@ -4166,6 +4176,7 @@ class PartDesignTools:
                 + f" (volume stayed {before:.1f} mm3)."
                 + recovery
                 + self._contour_census(sketch)
+                + self._material_offset_hint(sketch)
                 + " Two usual causes: the "
                 "profile does not intersect the solid (a face sketch whose "
                 "local coordinates do not land on the material - put the sketch "
@@ -4417,6 +4428,7 @@ class PartDesignTools:
                 f"The two-sided pocket removed no material ({stayed}) and was "
                 f"rolled back{'' if gone else ' (it could not be removed)'}."
                 + self._contour_census(sketch)
+                + self._material_offset_hint(sketch)
                 + " Check "
                 "that the profile is closed and that the cut passes through "
                 "material on at least one of the two sides.",
@@ -4430,6 +4442,66 @@ class PartDesignTools:
                 f"{second_side:.3f} mm the other (total "
                 f"{first_side + second_side:.3f} mm), removed {removed}. Feature: "
                 f"'{pocket.Name}'{placed}{append_note}")
+
+    def _material_offset_hint(self, sketch: Any) -> str:
+        """Where the material is along this sketch's normal, when a cut finds none.
+
+        A8 (2026-12-04 report): their P11 sketched on zx (y=0) while the solid sat
+        at y -15.719..-10.219, so the pocket answered NO_MATERIAL - and the reply
+        listed contour coordinates but not the ONE number that fixes it. The
+        sketch's own placement says which axis its normal is (the record keeps
+        plane + offset), and two exact extremes along that axis say where the
+        material starts.
+
+        Cost and risk: only on the failure path, and every step is guarded - a
+        hint must never turn a NO_MATERIAL into a different error. The extremes go
+        through the plane-gap route in the measurement module, which REFUSES on a
+        body that does not reach the datum planes; that refusal is caught here.
+        """
+        try:
+            record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
+                f"{self.conn.active_document.Name}::{getattr(sketch, 'Name', '')}")
+            placement = (record or {}).get("placement") or {}
+            # The record's spelling, not a guess: sketch_frames.frame_of reads
+            # 'base' + 'distance' (see BASES), and a hint that reads the wrong two
+            # keys silently returns "" instead of an offset.
+            plane = str(placement.get("base") or "").lower()
+            offset = float(placement.get("distance") or 0.0)
+        except Exception:  # noqa: BLE001 - no record, no hint
+            return ""
+        axis = {"xy": "z", "yz": "x", "zx": "y"}.get(plane)
+        if axis is None:
+            return ""
+        try:
+            from catia_mcp.tools.measurement import MeasurementTools
+            part = conn_part = self.conn.get_active_part()
+            body = self._prepare_body(part) if hasattr(self, "_prepare_body") else None
+            holder = body if body is not None else conn_part.MainBody
+            spa = part.Parent.GetWorkbench("SPAWorkbench")
+            reference = part.CreateReferenceFromObject(holder)
+            ruler = MeasurementTools(self.conn)
+            low = ruler._extreme_along(part, spa, reference, f"-{axis}", 0.001)
+            high = ruler._extreme_along(part, spa, reference, f"+{axis}", 0.001)
+        except Exception:  # noqa: BLE001 - a hint is not worth an error
+            return ""
+        low_mm = low.get("extreme_mm")
+        high_mm = high.get("extreme_mm")
+        if low_mm is None or high_mm is None:
+            return ""
+        where = f"the material spans {axis} {low_mm:.3f}..{high_mm:.3f} mm"
+        if low_mm <= offset <= high_mm:
+            return (f" WHERE THE MATERIAL IS: {where}, and this sketch's plane sits "
+                    f"at {axis}={offset:.3f} - INSIDE that range, so the plane is "
+                    "not the problem: the profile is (closed? on the material's "
+                    "side?) or the extent is (try through_all, or a depth that "
+                    "reaches the far face).")
+        gap = low_mm - offset if offset < low_mm else offset - high_mm
+        direction = "above" if offset < low_mm else "below"
+        sign = "" if offset < low_mm else "-"
+        return (f" WHERE THE MATERIAL IS: {where}; this sketch's plane sits at "
+                f"{axis}={offset:.3f}, which is {gap:.3f} mm {direction} the solid. "
+                f"Put the sketch ON the material - offset {sign}{abs(low_mm if offset < low_mm else high_mm):.3f} "
+                f"reaches the near face - or allow the cut to run both ways.")
 
     def _contour_census(self, sketch: Any) -> str:
         """Name every closed contour the sketch's record holds, and where it is.
@@ -6591,13 +6663,26 @@ class PartDesignTools:
         shown = "; ".join(late[:6])
         if len(late) > 6:
             shown += f"; and {len(late) - 6} more"
+        # A5 (2026-12-04 report): the reporter's workaround was to switch from
+        # Edge.N to fingerprints BY HAND, and P04's six hexagon corners then built
+        # 6/6. The labels already carry the fingerprint, so the retry can be a
+        # paste-ready argument list instead of "find the fingerprint yourself".
+        prints = []
+        for name in late[:8]:
+            inner = str(name).split("(", 1)[1].rstrip(")") if "(" in str(name) else ""
+            if "|" in inner:
+                prints.append(inner)
+        retry = (" Address them by FINGERPRINT in the next call - that is the route "
+                 "the 2026-12-04 report used to build all six hexagon corners "
+                 f"(edge_fingerprints={prints!r}), because an index is renumbered by "
+                 "every feature and a fingerprint is not." if prints else "")
         return (". NOT FINAL: the edge(s) that failed on UpdateObject - " + shown +
                 " - failed on this TOPOLOGY, not on geometry. A later feature that "
                 "cuts or trims them moves the vertex they end on. Measured on the "
                 "2026-12-02 report's part: 2 of 4 top-face edges refused at 31.0000 "
                 "mm, then the same 2 built 2/2 at 0.99x once the R15 had trimmed "
                 "them to 19.0000 mm. The names above carry their fingerprints, so "
-                "send them again after the next feature without re-listing")
+                "send them again after the next feature without re-listing" + retry)
 
     def _raise_batch_failure(self, label: str, value: float,
                              names: list[str], done: list[str],
@@ -7591,6 +7676,35 @@ class PartDesignTools:
         profile = self._hole_profile(sketch)
         if not profile["known"]:
             return "", None
+        # A9 (2026-12-04 report): a sketch holding SEVERAL points or circles used
+        # to drill one bore and say nothing about the rest - measured on B30
+        # 2026-12-03: two points at (10,10) and (30,30) removed 567.4502 mm3,
+        # exactly one D8.5 x 10 bore, the second point ignored. Silence here is
+        # expensive: the reply looks like a success, and the missing bores only
+        # surface as a volume difference.
+        if len(profile["circles"]) > 1 or len(profile["points"]) > 1:
+            raise ArgumentRejected(
+                f"Sketch '{profile['name']}' holds {len(profile['circles'])} "
+                f"circle(s) and {len(profile['points'])} point(s): CATIA's Hole drills "
+                "ONE bore per sketch - the axis comes from a single point - so the "
+                "other positions would be silently ignored. Build ONE hole, then "
+                "pattern it: catia_rect_pattern for a grid, catia_user_pattern with "
+                "one point per extra bore (the seed is kept, so N points give N+1). "
+                "Nothing was created. Measured on B30 2026-12-03: two points at "
+                "(10,10) and (30,30) removed 567.4502 mm3, exactly one D8.5 x 10 "
+                "bore.",
+                code="HOLE_ONE_PER_SKETCH", stage="validate", modified=False,
+                data={"sketch": profile["name"],
+                      "circles": len(profile["circles"]),
+                      "points": len(profile["points"])},
+                next_actions=[
+                    "catia_hole on a sketch with ONE circle and ONE point, then "
+                    "catia_rect_pattern(4x2, 10/20) - measured: eight bores in "
+                    "three tree elements",
+                    "or catia_user_pattern(feature_name='孔.1', sketch_name=...) "
+                    "with one point per extra bore - measured: three non-grid "
+                    "points gave four bores",
+                ])
         circle = profile["circles"][0]
         cx, cy = circle["cx"], circle["cy"]
         placement = profile["placement"]
@@ -8018,9 +8132,17 @@ class PartDesignTools:
         self._safe_update(part, pattern)
         self.conn.refresh_display()
         after = self._body_volume_mm3(part, body)
+        seed_name = str(getattr(feature, "Name", "") or "the seed")
         effect = ""
         if before is not None and after is not None:
-            effect = f" Volume {before:.1f} -> {after:.1f} mm3."
+            # A9 (2026-12-04 report): "which feature was patterned, how many
+            # instances, how much material moved" belongs in the sentence - their
+            # P10 saw a pocket answer NO_MATERIAL and the pattern still remove
+            # 168 mm3, and nothing in the reply said which seed did what.
+            effect = (f" Seed '{seed_name}' x {d1_count * d2_count} = "
+                      f"{d1_count * d2_count} instance(s). Volume "
+                      f"{before:.1f} -> {after:.1f} mm3 "
+                      f"(delta {after - before:+.1f}).")
             # A pattern with no material delta used to be reported as a plain
             # success, so a 3x1 grid that put every copy outside the model read
             # exactly like one that worked (reported 2026-10-25). The copies go
@@ -8255,6 +8377,8 @@ class PartDesignTools:
         sf = part.ShapeFactory
 
         feature = self._pattern_seed(body, args.get("feature_name"))
+        # Named in the reply: "which seed" is half of what a pattern did.
+        seed_name = str(getattr(feature, "Name", "") or "the seed")
         count = int(args["count"])
         if count < 1:
             raise ArgumentRejected(
@@ -8312,7 +8436,10 @@ class PartDesignTools:
         after = self._body_volume_mm3(part, body)
         effect = ""
         if before is not None and after is not None:
-            effect = f" Volume {before:.1f} -> {after:.1f} mm3."
+            effect = (f" Seed '{seed_name}' x {points if points is not None else count}"
+                      f" = {points if points is not None else count} instance(s). "
+                      f"Volume {before:.1f} -> {after:.1f} mm3 "
+                      f"(delta {after - before:+.1f}).")
         if points is None:
             note = (f" The sketch's point count could not be read, so the number "
                     f"of copies is not stated - CATIA places one per locating "
