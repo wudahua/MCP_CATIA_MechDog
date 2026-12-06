@@ -2,6 +2,50 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.179] — 2026-12-06 · the arc that was reported too late, and the height that was left to be guessed
+
+Two routes from the 2026-12-06 report that ended in wrong geometry without an
+error: a profile drawn half a turn the wrong way, and a boss whose length the
+source table did not give.
+
+**P0 — a reversed arc is refused before anything is drawn, not reported after.**
+From p1 (10,0) to p2 (0,10), `direction: "cw"` is the 270 degree way round, and
+the rule this tool shares with `catia_sketch_arc` takes the short way (<= 180
+deg) unless the segment says `major: true`. 0.3.178 printed that for every arc
+("1 of 7 arc(s) were drawn on the OTHER side") at the end of a long reply; the
+report's part came out with 7 such arcs, a 654.6 mm2 profile measured 458, and
+the 1512.6 mm3 part measured 1024 (-34 %) — the reversal was in the reply the
+whole time. The call now fails with `ARC_DIRECTION_REVERSED` BEFORE the first
+element is drawn, names each segment, and gives the `"major": true` that keeps
+it; `allow_reversed_arcs=true` is the way to ask for the short arc deliberately,
+and that path still reports every sweep. Measured on B30: the refusal leaves the
+sketch at 1 element (the absolute axis alone), `major: true` draws it, and a
+1 mm pad on that profile is **285.6194 mm3 — the major-arc area (285.6194
+analytic), not the 28.5398 short one**. A cw arc that is already the short way
+(10 -> 250 deg) is not refused.
+
+**P1 — `catia_pad(through_all)` is still refused, and now measures the number it
+was leaving to the caller.** A pad has no up-to-last on this build
+(`LimitMode=2` builds no material at any dimension and reads back 2). 0.3.179
+first shipped "pad the measured distance" with a post-build extent check, and
+that check cannot fire: the height IS the distance to the extreme, so the pad
+ends ON it and the extent never grows. The case it was meant to catch is the
+body whose far side steps — a 5 mm face under the profile while another region
+reaches 15 mm — where a 15 mm pad ends in air and the extent still reads 15.
+Local-face measurement does not exist on this build, so the keyword refuses and
+reports the distance it can measure, ready to pass as `height=`. Measured on B30
+(30x30x10 plate, 9000 mm3): sketch at z=0 -> **10.000000 mm** in
+`data.measured_mm`; at z=5 -> 5.000000; at z=20 -> `THROUGH_ALL_NO_MATERIAL`
+naming both sides (-10 / 30). Nothing is created: volume 10000.0000 before and
+after. Control that the unit is right: `direction: "reverse", height: 10` on the
+z=0 sketch adds **+1000.0000**.
+
+**P3 — a failed placement gets the first sentence.** A batch answered
+`failed: 1` and listed the entry, but the reporter read a 16-instance table whose
+centroid was 10.7 mm off and had to suspect on their own which occurrence never
+moved. The note now starts with "N of M placement(s) DID NOT MOVE: <names>",
+plus `data.failed_components`.
+
 ## [0.3.178] — 2026-12-06 · the read that was outside the try, and the direction nothing reported
 
 Two reports, both about the last release's own deliverable.

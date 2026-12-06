@@ -395,36 +395,47 @@ class PartDesignTools:
                                 "Extrusion height in mm, on ONE side of the sketch "
                                 "plane. For two different extents use limit1/limit2 "
                                 "instead - they are the same feature, not two pads. "
-                                "through_all is REFUSED on this build (see its own "
-                                "description for the measurement and the route)."
+                                "This is how a pad reaches a far face: through_all "
+                                "is refused, but its refusal now MEASURES the "
+                                "distance for you (see its own description)."
                             ),
                         },
                         "through_all": {
                             "type": "boolean",
                             "default": False,
                             "description": (
-                                "REFUSED ON PURPOSE, and the refusal is measured. A "
-                                "source table's 'boss / through_all' has no length, "
-                                "and this build cannot work one out: on B30 "
-                                "2026-12-06, a 10x10 profile on a 30x30 plate's "
-                                "bottom face with height=10 added the full "
-                                "+1000.0000 mm3, while the same profile with "
-                                "FirstLimit.LimitMode=2 (catUpToLastLimit - the "
-                                "value catia_pocket has used since it gained "
-                                "through_all) added nothing, at dimension 0 and at "
-                                "dimension 1 alike; the property reads back 2, so "
-                                "it is accepted and the feature still builds no "
-                                "material. From a sketch INSIDE the material it "
-                                "builds nothing either. So a pad cannot be told 'to "
-                                "the last face' on this build - not for want of a "
-                                "keyword. DO THIS INSTEAD: measure and pass "
-                                "height= - catia_get_extreme_point gives the body's "
-                                "exact extent along one axis (six routes, 1e-6 mm) "
-                                "and catia_get_bounding_box gives the mesh box, so "
-                                "the number becomes a measurement instead of a "
-                                "guess - which is what the 2026-12-06 report needed "
-                                "after 200 mm grew a rod (3631 mm3 against 1228) "
-                                "and 6 mm came out 2.4 % short."
+                                "REFUSED, but the refusal now measures the number "
+                                "you would have had to guess. A pad has no "
+                                "'up to last' on this build: on B30 2026-12-06 a "
+                                "10x10 profile on a 30x30x10 plate's bottom face "
+                                "added the full +1000.0000 mm3 with height=10, "
+                                "while the same profile with "
+                                "FirstLimit.LimitMode=2 (catUpToLastLimit, the "
+                                "value catia_pocket uses for its working "
+                                "through_all) added nothing at dimension 0 and at "
+                                "dimension 1 alike, and the property reads back 2 "
+                                "- CATIA takes the setting and builds no material. "
+                                "So through_all=true answers with "
+                                "THROUGH_ALL_UNAVAILABLE and, in the same message, "
+                                "the MEASURED distance from this sketch's plane to "
+                                "the body's furthest point on the direction side "
+                                "(plane-gap route, 1e-6 mm), ready to pass as "
+                                "height=. Nothing is created. Why not build that "
+                                "height for you: 'the furthest point' and 'the "
+                                "last face under this profile' are the same face "
+                                "only when the body's far side is flat. Where it "
+                                "steps - the profile over a 5 mm face while "
+                                "another region reaches 15 mm - a 15 mm pad ends "
+                                "in air, and the 2026-12-06 report's version of "
+                                "that is a 200 mm rod (3631 mm3 against 1228). A "
+                                "post-build extent check cannot see it (the pad "
+                                "ends on the measured extreme by construction), "
+                                "and this build cannot measure the local face, so "
+                                "the number is reported instead of a solid that "
+                                "may be wrong. Refuses outright when the sketch "
+                                "normal is not axis-aligned (the exact extreme is "
+                                "read along x/y/z only) or the body is empty, "
+                                "naming height= as the way on."
                             ),
                         },
                         "limit1": {
@@ -3495,6 +3506,15 @@ class PartDesignTools:
         limit2 = args.get("limit2")
         direction = args.get("direction", "normal")
         symmetric = bool(args.get("symmetric", False)) or direction == "both"
+        through_all = bool(args.get("through_all"))
+
+        # through_all IS ANSWERED IN ONE PLACE (0.3.179): ``_pad``, where the
+        # model can be read and the distance measured. Answering "bad argument"
+        # here would name the wrong problem - the keyword HAS no equivalent on
+        # this build, and a height beside it is moot because nothing is created.
+        if through_all:
+            return (False, 0.0, 0.0, None, str(direction).strip().lower(),
+                    bool(args.get("symmetric", False)))
 
         # TWO EXTENTS ON ONE FEATURE (2026-11-19 report, P1-1). `height` is the
         # one-sided form; limit1/limit2 say "this far one way, that far the
@@ -3556,6 +3576,186 @@ class PartDesignTools:
         # and then flipping (which this did in its first version) cancels out and
         # hands back the request the caller did not make: z -1..+4.
         return True, first_side, second_side, None, direction, symmetric
+
+    # ── through_all for a pad: measured, then refused with the number ───
+    #
+    # A pad has no "up to last" on this build (measured B30 2026-12-06:
+    # FirstLimit.LimitMode = 2 builds no material at any dimension and reads back
+    # 2). The height, however, is a NUMBER, and the body's far side is a
+    # MEASURABLE: the plane-gap route in the measurement module answers the exact
+    # extreme along an axis at 1e-6 mm (a 30x30x10 plate: 10.000000, and the same
+    # profile padded 10 mm added +1000.0000 mm3 exactly).
+    #
+    # The keyword is NOT enabled on top of that measurement, and the reason is
+    # measured too: 0.3.179 first shipped it as "pad the measured distance" with a
+    # post-build extent check, and that check cannot fire - the pad ends ON the
+    # measured extreme by construction, so the extent never grows. The case it was
+    # supposed to catch is the body whose far side STEPS: the profile sits over a
+    # 5 mm face while another region reaches 15 mm, a 15 mm pad ends in air, and
+    # the extent still reads 15. Local-face verification does not exist on this
+    # build, so the measured number is reported beside the refusal instead of
+    # being used to build a shape that may be a rod.
+
+    @staticmethod
+    def _through_all_spans(sign: float, plane_mm: float, low_mm: float,
+                           high_mm: float) -> dict[str, float]:
+        """Distances from the sketch plane to the body along +N and -N.
+
+        Every quantity is a projection on the sketch normal, so the two sides are
+        comparable and the sign of N stops mattering once this returns: a sketch
+        whose normal points -Z measures the same body as one whose normal points
+        +Z.
+
+        ``far_mm``/``near_mm`` are those projections (not coordinates), which is
+        what makes the overshoot check afterwards a plain subtraction.
+        """
+        n_low = sign * low_mm
+        n_high = sign * high_mm
+        n_plane = sign * plane_mm
+        n_near, n_far = min(n_low, n_high), max(n_low, n_high)
+        return {"plane_mm": plane_mm, "n_plane": n_plane,
+                "n_near": n_near, "n_far": n_far,
+                "plus": n_far - n_plane, "minus": n_plane - n_near,
+                "far_coord": high_mm if sign >= 0 else low_mm,
+                "near_coord": low_mm if sign >= 0 else high_mm}
+
+    def _pad_through_all(self, part: Any, body: Any, sketch: Any,
+                         direction: str) -> tuple[float, dict[str, Any]]:
+        """The height through_all means, measured along the sketch's normal.
+
+        Refuses in three places, each for a measured reason rather than a policy:
+        an empty body has no far side; a sketch whose normal is not axis-aligned
+        cannot be measured by this build (the exact extremes are read along x/y/z
+        only); and a side that holds no material has no far face at all - which is
+        exactly the 2026-12-06 report's 200 mm rod, a boss extruded upward with
+        air above it, where the caller had guessed a length because the source
+        table said "through_all" and nothing stopped it.
+        """
+        from catia_mcp.tools.measurement import MeasurementTools  # noqa: PLC0415
+
+        if int(getattr(body.Shapes, "Count", 0) or 0) == 0:
+            raise ArgumentRejected(
+                "through_all needs a body to reach the far side of, and this "
+                "body holds no solid yet: the pad would be the first feature, so "
+                "'as far as the material goes' has no answer. Nothing was "
+                "created. Give height= for a first pad.",
+                code="THROUGH_ALL_NO_BODY", stage="validate", modified=False,
+                next_actions=["Pass height=<mm> for the first pad, then use "
+                              "through_all on a body that exists"])
+
+        axes = self._sketch_axes(sketch)
+        normal = None
+        origin = None
+        if axes:
+            origin, hdir, vdir = axes
+            normal = [hdir[1] * vdir[2] - hdir[2] * vdir[1],
+                      hdir[2] * vdir[0] - hdir[0] * vdir[2],
+                      hdir[0] * vdir[1] - hdir[1] * vdir[0]]
+            length = math.sqrt(sum(value * value for value in normal))
+            normal = [value / length for value in normal] if length else None
+        if normal is None or origin is None:
+            raise ArgumentRejected(
+                "through_all cannot be measured on this sketch: its own axis "
+                "system could not be read (Sketch.GetAbsoluteAxisData goes "
+                "through the CATScript route and answered nothing), so there is "
+                "no normal to measure along. Nothing was created. Give height= "
+                "explicitly - catia_get_extreme_point gives the exact extent "
+                "along x, y or z for that number.",
+                code="THROUGH_ALL_NO_PLANE", stage="validate", modified=False)
+
+        index = max(range(3), key=lambda position: abs(normal[position]))
+        off_axis = max(abs(normal[position]) for position in range(3)
+                       if position != index)
+        if off_axis > 1e-6:
+            raise ArgumentRejected(
+                f"through_all is measured along x, y or z on this build, and this "
+                f"sketch's normal is ({normal[0]:.6f}, {normal[1]:.6f}, "
+                f"{normal[2]:.6f}) - not axis-aligned. Nothing was created. Give "
+                "height= explicitly: the exact extent to reach is then "
+                "catia_get_extreme_point(axis='+x' / '+y' / '+z') minus the "
+                "sketch's own coordinate, or measure the local face with "
+                "catia_measure_distance.",
+                code="THROUGH_ALL_OFF_AXIS", stage="validate", modified=False,
+                data={"normal": [round(value, 9) for value in normal]})
+
+        letter = "xyz"[index]
+        sign = 1.0 if normal[index] >= 0 else -1.0
+        plane_mm = float(origin[index])
+        spa = part.Parent.GetWorkbench("SPAWorkbench")
+        body_ref = part.CreateReferenceFromObject(body)
+        ruler = MeasurementTools(self.conn)
+        try:
+            low = ruler._extreme_along(part, spa, body_ref, f"-{letter}", 0.001)
+            high = ruler._extreme_along(part, spa, body_ref, f"+{letter}", 0.001)
+        except Exception as error:  # noqa: BLE001 - reported, never guessed
+            raise CodedError(
+                "through_all could not measure this body's extent along "
+                f"{letter}, so no height was invented. Nothing was created. "
+                f"CATIA answered: {str(error).splitlines()[0][:200]}",
+                code="THROUGH_ALL_UNMEASURED", stage="execute", modified=False,
+                next_actions=[
+                    "Give height= explicitly (catia_get_bounding_box gives a mesh "
+                    "box, 0.5-1.5 % short on curved faces)",
+                    "The exact route is the same one catia_get_extreme_point uses; "
+                    "that tool reports the same refusal with its own diagnosis",
+                ]) from error
+        low_mm = low.get("extreme_mm")
+        high_mm = high.get("extreme_mm")
+        if low_mm is None or high_mm is None:
+            raise CodedError(
+                f"through_all read an empty extent along {letter} "
+                f"(low={low_mm!r}, high={high_mm!r}), so it has no distance to "
+                "report. Nothing was created.",
+                code="THROUGH_ALL_UNMEASURED", stage="execute", modified=False)
+        spans = self._through_all_spans(sign, plane_mm, float(low_mm),
+                                       float(high_mm))
+        wanted = spans["plus"] if direction == "normal" else spans["minus"]
+        if wanted <= 1e-4:
+            other_side = spans["minus"] if direction == "normal" else spans["plus"]
+            # A distance this small is not a wall: it is the far face at the
+            # sketch plane, i.e. nothing on that side at all. Reported with both
+            # numbers rather than clamped to zero, because the reader's question
+            # is "which way is the material".
+            raise CodedError(
+                f"through_all has no far side in the {direction} direction: the "
+                f"body starts {wanted:.6f} mm from this sketch's plane along it "
+                f"({letter}={plane_mm:.6f}, body {letter} "
+                f"{float(low_mm):.6f}..{float(high_mm):.6f} mm), and "
+                f"{other_side:.6f} mm the other way. Nothing was created - a pad "
+                "here would run into air, which is how the 2026-12-06 report's "
+                "'boss / through_all' became a 200 mm rod (3631 mm3 against the "
+                "part's 1228)."
+                + (" The material is on the other side: direction='reverse' "
+                   f"reaches {other_side:.6f} mm."
+                   if other_side > 1e-4 else
+                   " The sketch plane is outside the body on both sides - put it "
+                   "on the material."),
+                code="THROUGH_ALL_NO_MATERIAL", stage="execute", modified=False,
+                data={"axis": letter, "plane_mm": round(plane_mm, 6),
+                      "low_mm": round(float(low_mm), 6),
+                      "high_mm": round(float(high_mm), 6),
+                      "plus_mm": round(spans["plus"], 6),
+                      "minus_mm": round(spans["minus"], 6),
+                      "direction": direction},
+                next_actions=[
+                    "Give height= explicitly when the far face is not the body's "
+                    "extent (the source table's length, if it has one)",
+                    "Or flip the sketch plane / the direction so the pad meets "
+                    "material",
+                ])
+        measurement = {
+            "axis": letter, "plane_mm": round(plane_mm, 6),
+            "low_mm": round(float(low_mm), 6), "high_mm": round(float(high_mm), 6),
+            "spans": spans, "sign": sign, "direction": direction,
+            "height": wanted,
+            # The projection the pad has to STOP at: the far extreme on the side
+            # it runs toward. Read again after the build, this is the overshoot
+            # check - a pad that pushed past it ended in air.
+            "far": spans["n_far"] if direction == "normal" else spans["n_near"],
+            "far_coord_for_side": (spans["far_coord"]
+                                   if direction == "normal" else spans["near_coord"]),
+        }
+        return wanted, measurement
 
     # ── building a feature at a chosen place in the history ─────────────
     #
@@ -3816,47 +4016,15 @@ class PartDesignTools:
                   "still_failing": culprits})
 
     def _pad(self, args: dict[str, Any]) -> str:
-        if args.get("through_all"):
-            # A KEYWORD THAT CANNOT WORK IS REFUSED, NOT IGNORED (2026-12-06
-            # report, P1-4). Measured on B30 2026-12-06, on one 30x30 plate:
-            # height=10 on a bottom-face profile added the full +1000.0000 mm3,
-            # and the same profile with FirstLimit.LimitMode=2 (the value
-            # catia_pocket sets for its through_all, which does work) added
-            # nothing at dimension 0 and at dimension 1 alike. The property reads
-            # back 2, so CATIA accepted it and built no material - a pad cannot
-            # be told "to the last face" here. Accepting the keyword and building
-            # a zero-material pad is exactly the silent failure this server
-            # spends its messages avoiding.
-            raise ArgumentRejected(
-                "catia_pad(through_all=true) is REFUSED on this build, and the "
-                "refusal is measured rather than assumed: the same 10x10 profile "
-                "on a 30x30 plate's bottom face added +1000.0000 mm3 with "
-                "height=10, and added NOTHING with FirstLimit.LimitMode=2 (the "
-                "catUpToLastLimit value catia_pocket uses - its through_all does "
-                "work), at dimension 0 and at dimension 1. The property reads back "
-                "2, so CATIA accepted the setting and the feature still built no "
-                "material; from a sketch INSIDE the material it builds nothing "
-                "either. catia_pocket keeps its through_all because it was "
-                "measured to work; catia_pad does not have one. Nothing was "
-                "created. Pass height=/limit1=/limit2= instead - and make the "
-                "number a measurement: catia_get_extreme_point gives the body's "
-                "exact extent (1e-6 mm) along each axis and catia_get_bounding_box "
-                "gives the mesh box, so 'boss / through_all' becomes "
-                "height = face-to-far-side distance rather than a guess. The "
-                "2026-12-06 report's part guessed 200 mm and grew a 200 mm rod "
-                "(3631 mm3 against 1228), then guessed 6 mm and came out 2.4 % "
-                "short.",
-                code="THROUGH_ALL_UNAVAILABLE", stage="validate", modified=False,
-                data={"keyword": "through_all", "tool": "catia_pad",
-                      "works_on": "catia_pocket (measured)",
-                      "refuses_on": "catia_pad (measured B30 2026-12-06)",
-                      "control_mm3": 1000.0, "through_all_mm3": 0.0},
-                next_actions=[
-                    "Pass height=<distance> instead: catia_get_extreme_point "
-                    "on the far side gives the exact extent along that axis",
-                    "catia_get_bounding_box(method='mesh') gives the whole box "
-                    "in one call when an approximation is enough",
-                ])
+        # through_all CARRIES NO NUMBER, AND THIS BUILD HAS NO UP-TO-LAST FOR A
+        # PAD (measured B30 2026-12-06: LimitMode=2 builds no material at any
+        # dimension, and reads back 2, so CATIA took the setting and did nothing).
+        # 0.3.178 refused the keyword for that reason; 0.3.179 answers it the only
+        # way left - measure the distance to the far face and pass THAT as the
+        # height. The measurement is the same plane-gap route
+        # catia_get_extreme_point uses, so it is 1e-6 mm rather than a guess, and
+        # the reply prints the number and where it came from.
+        through_all = bool(args.get("through_all"))
         two_sided, first_side, second_side, height, direction, symmetric = \
             self._pad_extents(args)
         self.conn.ensure_connected()
@@ -3883,6 +4051,60 @@ class PartDesignTools:
         # remove nothing, and CATIA's own sentence about that points at the
         # direction instead of at the sketch.
         self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)))
+
+        if through_all:
+            # MEASURED, THEN REFUSED (0.3.179). 0.3.178 refused the keyword and
+            # left the caller to measure the number by hand, which is the step
+            # this version removes. It does NOT enable the keyword, and the reason
+            # is the check it would need: the height would be "distance to the
+            # body's furthest point", and the FACE UNDER THE PROFILE can be
+            # nearer than that - on a stepped body the pad then runs into air and
+            # the part grows a rod (the 2026-12-06 report's 200 mm rod, 3631 mm3
+            # against 1228). A post-build extent check cannot see it: the pad ends
+            # ON the measured extreme by construction, so the extent never grows.
+            # Local-face verification is not available on this build, so the
+            # honest answer is the number plus the sentence that says which face
+            # it is - and the refusal, so no wrong solid is built on the way.
+            measured_height, measurement = self._pad_through_all(
+                part, body, sketch, direction)
+            raise CodedError(
+                "catia_pad(through_all=true) is still REFUSED on this build, but "
+                "the number it leaves to you is now MEASURED, not guessed: "
+                f"{measured_height:.6f} mm, the distance from this sketch's plane "
+                f"({measurement['axis']}={float(measurement['plane_mm']):.6f}) to "
+                f"the body's furthest point on the {direction} side "
+                f"({measurement['axis']}="
+                f"{float(measurement['far_coord_for_side']):.6f}; the body spans "
+                f"{measurement['axis']} {float(measurement['low_mm']):.6f}.."
+                f"{float(measurement['high_mm']):.6f} mm). Nothing was created. "
+                "WHY NOT JUST BUILD IT: a pad has no up-to-last here "
+                "(FirstLimit.LimitMode=2 builds no material at any dimension and "
+                "reads back 2 - measured B30 2026-12-06), and 'the body's furthest "
+                "point' is not the same face as 'the last face under this "
+                "profile'. On a body whose far side steps, the two differ and the "
+                "pad ends in air - the rod the 2026-12-06 report grew at 200 mm "
+                "(3631 mm3 against its 1228). This build cannot tell those faces "
+                "apart, so it prints the one it can measure instead of building "
+                "the wrong solid. If your profile sits over the face at that "
+                f"distance, pass height={measured_height:.6f}; if it sits over a "
+                "nearer face, pass that distance instead - catia_measure_distance "
+                "reads it from the same plane.",
+                code="THROUGH_ALL_UNAVAILABLE", stage="execute", modified=False,
+                data={"keyword": "through_all",
+                      "measured_mm": round(measured_height, 6),
+                      "axis": measurement["axis"],
+                      "plane_mm": measurement["plane_mm"],
+                      "low_mm": measurement["low_mm"],
+                      "high_mm": measurement["high_mm"],
+                      "direction": direction,
+                      "control_mm3": 1000.0, "through_all_mm3": 0.0},
+                next_actions=[
+                    f"Pass height={measured_height:.6f} when that is the face "
+                    "under your profile - it is this body's furthest point along "
+                    "the normal, measured at 1e-6 mm",
+                    "catia_measure_distance reads the face under the profile from "
+                    "the sketch plane when the two differ",
+                ])
 
         # CATIA's IsSymmetric is a *mirrored extent*: each side gets the full
         # dimension, so the solid comes out 2x thick. Measured on V5-6R2020 B30
@@ -4028,6 +4250,7 @@ class PartDesignTools:
                         if sketch_name and not survived else "")]
                 ),
             )
+
         self.conn.refresh_display()
         if two_sided:
             span = (f"{first_side:.3f} mm one way + {second_side:.3f} mm the "

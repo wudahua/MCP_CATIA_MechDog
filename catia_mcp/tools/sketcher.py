@@ -1482,8 +1482,14 @@ class SketcherTools:
                     "along 'direction' and takes the SHORT way round (<= 180 deg) "
                     "unless major=true - so a clockwise arc given as start=0, "
                     "end=90 with direction cw is drawn 90 deg the other way, not 270. "
-                    "When the endpoints are what you know, pass p1/p2: they cannot "
-                    "be read backwards the way a start/end pair can."
+                    "That case is REFUSED before anything is drawn "
+                    "(ARC_DIRECTION_REVERSED, naming each segment and the "
+                    "major=true that keeps it), because a profile drawn half a "
+                    "turn wrong still closes and still pads - the part is simply "
+                    "wrong. Pass allow_reversed_arcs=true for the short arc when it "
+                    "is what you meant. When the endpoints are what you know, pass "
+                    "p1/p2: they cannot be read backwards the way a start/end pair "
+                    "can."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -1586,6 +1592,26 @@ class SketcherTools:
                                 "when the geometry has to be the geometry you wrote - "
                                 "the report's 4 ear arcs each moved 0.0008 mm, which "
                                 "surfaced later as 0.22 mm3 of volume difference."
+                            ),
+                        },
+                        "allow_reversed_arcs": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Off by default, and that is the change 0.3.179 made: "
+                                "an arc whose given `direction` would sweep more than "
+                                "180 deg is drawn the short way round, so the arc you "
+                                "get is NOT the arc you asked for. The call now fails "
+                                "with ARC_DIRECTION_REVERSED before drawing anything, "
+                                "naming each segment and the \"major\": true that "
+                                "would keep it - 13 of 15 draws are fixed by adding "
+                                "one key. Set this true to draw the short arcs "
+                                "deliberately; the reply then lists every reversed "
+                                "arc with its sweep angle and bulge apex. The two "
+                                "arcs are different geometry: on the 2026-12-06 "
+                                "report, 7 reversed arcs made a 654.6 mm2 profile "
+                                "measure 458 (a 34 % part error) with the reversal "
+                                "printed at the end of a long reply."
                             ),
                         },
                     },
@@ -1858,7 +1884,8 @@ class SketcherTools:
                     arguments["segments"],
                     float(arguments.get("tolerance", 0.05)),
                     bool(arguments.get("strict_arc", False)),
-                    int(arguments.get("pending_curves", 0) or 0))
+                    int(arguments.get("pending_curves", 0) or 0),
+                    bool(arguments.get("allow_reversed_arcs", False)))
             case "catia_text_strokes":
                 return self._draw_text(arguments)
             case _:
@@ -4037,7 +4064,8 @@ class SketcherTools:
 
     def _draw_profile(self, segments: list[dict], tolerance: float = 0.05,
                       strict_arc: bool = False,
-                      pending_curves: int = 0) -> str:
+                      pending_curves: int = 0,
+                      allow_reversed_arcs: bool = False) -> str:
         """Draw a MIXED profile - straight runs and arcs - in one call.
 
         The gap this fills, from the 2026-11-11 eighth report §2.1: "a profile
@@ -4098,6 +4126,54 @@ class SketcherTools:
         # to be probed to validate.
         plan = [self._plan_segment(index, raw, strict_arc)
                 for index, raw in enumerate(segments, start=1)]
+
+        # AN ARC THIS CALL CANNOT DRAW AS ASKED ENDS THE CALL (2026-12-06 report,
+        # P0-1). 0.3.178 REPORTED every reversal and that changed nothing the
+        # report could see: its seven-arc profile came out 458 mm2 against 654.6,
+        # the pad 1024 instead of 1512.6 mm3 (-34 %), and the only thing that made
+        # anyone look was the two pockets that then found no material. A sentence
+        # at the end of a seven-line reply is the same "it is documented" failure
+        # this package keeps paying for, so the refusal is the default and the
+        # short arc is the opt-in.
+        cannot_draw_as_asked = [
+            (index, segment) for index, segment in enumerate(plan, start=1)
+            if segment["kind"] == "arc" and segment.get("reversed_direction")]
+        if cannot_draw_as_asked and not allow_reversed_arcs:
+            named = "; ".join(
+                f"segment {index}: direction='{segment['direction']}' across these "
+                f"two ends is the {360.0 - float(segment['sweep_deg']):.4f} deg way "
+                f"round, i.e. the MAJOR arc - the one inside half a circle is "
+                f"{float(segment['sweep_deg']):.4f} deg, bulging to "
+                f"{_fmt_point(segment.get('apex') or [0.0, 0.0])}"
+                for index, segment in cannot_draw_as_asked[:5])
+            extra = (f" (and {len(cannot_draw_as_asked) - 5} more)"
+                     if len(cannot_draw_as_asked) > 5 else "")
+            raise ArgumentRejected(
+                f"Nothing was drawn: {len(cannot_draw_as_asked)} of {len(plan)} "
+                f"segment(s) ask for an arc this profile would draw on the OTHER "
+                f"side of its chord. {named}{extra}. The rule is shared with "
+                "catia_sketch_arc: an arc sweeps the SHORT way round (<= 180 deg) "
+                "unless that segment carries \"major\": true, so a direction that "
+                "would sweep the long way is reversed - which is why a cw arc from "
+                "(10,0) to (0,10) keeps coming out as the 90 deg one however the "
+                "two ends are ordered. The two arcs are different geometry, not one "
+                "arc named twice: the 2026-12-06 report's 7 such arcs turned a "
+                "654.6 mm2 profile into 458 mm2 and its 1512.6 mm3 part into 1024. "
+                "Pass \"major\": true on the segment(s) above - nothing else "
+                "changes - or pass allow_reversed_arcs=true to draw the short arcs "
+                "deliberately; that reply names every arc that was reversed.",
+                code="ARC_DIRECTION_REVERSED", stage="validate", modified=False,
+                data={"segments": [index for index, _ in cannot_draw_as_asked],
+                      "directions": {str(index): segment["direction"]
+                                     for index, segment in cannot_draw_as_asked},
+                      "allow_reversed_arcs": False},
+                next_actions=[
+                    "Add \"major\": true to the segment(s) named in the message - "
+                    "that is the whole change, and the arc then sweeps the long way",
+                    "Or pass allow_reversed_arcs=true when the short arc is what you "
+                    "meant; the reply lists every arc it reversed, with its sweep "
+                    "and its bulge apex",
+                ])
 
         for segment in plan:
             if segment["kind"] == "line":

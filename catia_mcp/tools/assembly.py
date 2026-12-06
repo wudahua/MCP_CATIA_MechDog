@@ -2003,8 +2003,27 @@ class AssemblyTools:
         if ignored:
             reply["ignored_top_level_keys"] = ignored
         reply["placements"] = results
-        reply["note"] = ("One call, one display refresh. Read 'placements' - an entry "
-                         "with ok=false did not move, and the rest still did.")
+        # A FAILED ENTRY GETS THE FIRST SENTENCE, NOT THE SEVENTH (2026-12-06
+        # report, §9). The batch already answered `failed: 1` and listed the
+        # entry with its error - and the reporter, reading a 16-instance table
+        # whose centroid was 10.7 mm off, had to suspect on their own that one
+        # occurrence never moved. The failures asked for a top-level warning;
+        # naming the components in the first line is the version of that which
+        # cannot be read past.
+        if failed:
+            named = ", ".join(str(entry.get("component") or "?")
+                              for entry in failed)
+            first_error = str(failed[0].get("error") or "").splitlines()[0][:160]
+            reply["failed_components"] = [str(entry.get("component") or "?")
+                                          for entry in failed]
+            reply["note"] = (
+                f"{len(failed)} of {len(results)} placement(s) DID NOT MOVE: "
+                f"{named}. Nothing was guessed about where they are - each is "
+                f"still at the pose it had, and the other {len(placed)} did move. "
+                f"First error: {first_error}")
+        else:
+            reply["note"] = ("One call, one display refresh. Every entry in "
+                             "'placements' moved and was verified.")
         if ignored:
             reply["note"] += (
                 f" The top-level {', '.join(ignored)} conflicted with the batch and "

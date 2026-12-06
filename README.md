@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.178
+# MCP_CATIA_MechDog 0.3.179
 
-![version](https://img.shields.io/badge/version-0.3.178-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.179-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.178**——两份 2026-12-05/06 报告，都打在上版的交付物上。**P0 `catia_face_loops` 在任何带孔的面上 COM_ERROR**：边界很干净（1 环成功、有孔必崩、7 个面的件也崩）。根因是一个表达式的位置——工厂**不接受** HSO cell（实测 14 条棱全「类型不匹配」），必须传 `cell.Value`；而这个取值原本在**每条棱的 try 之外**，B32 上对闭合棱（孔的边界）读 `.Value` 就抛「Python instance can not be converted to a COM object」，于是整条调用崩掉。现在取值进 try，读不出的棱只算一条棱。B30 实测：60×40×10 板 + 1 个 D10 孔 → **1 外 + 1 内，净面积 2321.460 对解析 2321.4602**；两孔 + 槽 → 4 环、2114.920。**回复形状统一**成操作信封（数字在 `data` 里，与失败同一条读取路径）。**P0 弧凸向**：`cw`/`ccw` 画出同一条弧不是规则错，而是**没人说规则做了什么**——从 p1(10,0) 到 p2(0,10) 的 `cw` 是 270° 长弧，不给 `major=true` 就取短弧，而那个方向的短弧就是 90° 逆时针；`major=true` 是好用的（实测 285.6194 对 28.5398，两个工具都行），但 `_draw_profile` **把绘制回执整个丢掉了**。现在逐弧报出扫掠角、凸向 apex、以及「你要的方向被反了」并点名 `major=true`。**P0 无料切除不再终止 plan**：`catia_run_plan(skip_on_no_material=true)` 把该步记为 skipped 继续（对照 9/10 停，开启后 10/10、`skipped_steps: [9]`、PLAN_OK、落盘 66138 字节）。**P1 `partial_ok`**：8/12 条边建成可保留，`data.not_built` 列出没建的 4 条，回 `ok:true` + `code=PARTIAL`。**P1 `catia_pad(through_all=true)` 改为 REFUSED**：B30 实测同草图 `height=10` 给满 +1000.0000，而 `FirstLimit.LimitMode=2`（pocket 的同款手法、pocket 有效）在初值 0 与 1 下都**建不出材料**，属性读回 2 —— 所以这不是缺关键字，报文给 `catia_get_extreme_point` 的测量路线。**P2 `new_part(overwrite=true)` 复用未修改的已打开文档**（未保存改动仍拒）。**P3 半径劈叉地板 0.002 → 0.01 mm**。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.179**——2026-12-06 报告里两条「静默错几何」的路线，都改成当场拒绝。**P0 弧反向不再是回执末尾一句话**：从 p1 到 p2 的 `cw` 若超过半圈，规则取短弧（与 `catia_sketch_arc` 同一条），0.3.178 把它写在回执最后，报告方 7 条 270° 弧照样画成短弧——轮廓 654.6 → 458 mm²、整件 1512.6 → 1024 mm³（−34%），直到后面两个切除无料才被发现。现在**画之前**就拒绝（`ARC_DIRECTION_REVERSED`），逐段点名并给出 `"major": true` 的写法；确要短弧就 `allow_reversed_arcs=true`，回执仍逐弧报扫掠角与 apex。B30 实测：拒绝时草图元素 1→1（只剩绝对轴），`major=true` 画出的弧 1 mm pad = **285.6194**（长弧解析 285.6194，短弧 28.5398）。**P1 凸台 `through_all`：仍然拒绝，但把该猜的数替你量了**——pad 在这个 build 上没有 up-to-last（`LimitMode=2` 任何维度都不出料、属性读回 2），而「实体最远点」不等于「这个轮廓下的最后一面」：台阶体上按最远点建就是一根杆（报告那次 200 mm、3631 对 1228）。0.3.179 先做过「实测高度 + 建后极值校验」，那个校验**永远不会触发**——高度取的就是极值，pad 的端点正好落在上面，极值不可能变大；本机又量不到局部面，所以改成拒绝 + 报出测得的数。B30 实测 30×30×10 板：z=0 的面 → **10.000000**（`data.measured_mm`）、z=5 → 5.000000、z=20 → `THROUGH_ALL_NO_MATERIAL` 并把两侧距离（−10 / 30）都印出来；对照 `direction=reverse, height=10` → +1000.0000，拒绝前后体积 10000.0000 → 10000.0000。**`placements` 失败首行点名**：有实例没动就在第一句写出名字，不再只在第 16 行。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -27,7 +27,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**2679** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**2795** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 
@@ -187,6 +187,8 @@ executable = <同一个目录>\python.exe
 - **枚举出来的对象不一定是工厂要的对象（0.3.178）**：`topology_cells` 给的是 HSO cell，`AddNewPointOnCurveFromPercent` 收 `cell` 一律「类型不匹配」（同一块板 14 条棱全拒），收 `cell.Value` 才行。所以那行 `getattr(cell, "Value", None) or cell` 是必需的——**但它必须在 try 里**：B32 上对闭合棱（孔的边界）读 `.Value` 会抛「Python instance can not be converted to a COM object」，放在 try 外就整条调用崩，症状表现为「有内环的面必崩」。读不出的棱只算一条棱，记进 `unreadable_edges`。
 - **`direction` 和 `major` 是两个自由度（0.3.178）**：从 p1 到 p2 的 `cw` 若超过半圈，规则会取短弧，而那个方向的短弧就是反方向的短弧——于是 `cw` 与 `ccw` 画出同一条弧。要长弧必须 `major=true`（实测 285.6194 对 28.5398）。回执要逐弧报扫掠角与凸向 apex，否则调用者只能看出「两个方向结果相同」，看不出是规则替他选了另一条。
 - **一个参数能不能用，要在产品自己的路径上测**（0.3.178）：`FirstLimit.LimitMode=2` 让 pocket 的 through_all 工作，pad 上照抄则**建不出材料**；直接调 COM 的对照（mode 0 + 尺寸 3）也建不出，说明那组探针无效——无效探针不能用来证明「模式不生效」。产品路径上同草图 `height=10` 给满 +1000.0000 才是有效对照。
+- **高度取的就是极值，那「建后极值校验」是空的（0.3.179）**：给 pad 的 through_all 做安全闸时，先想的是「建完再读极值，若变大就是插进空气了」。这条闸永远不会响——高度若等于「到极值」的距离，pad 的端点就落在极值上，极值不可能再变大。它能抓的只有「测量本身错了」（那次 500 mm 偏移的读数），抓不到台阶体（轮廓下 5 mm 面、别处 15 mm）。要抓局部面得量轮廓下的那一面，本机没有这个接口，于是决定不建、只报数。
+- **回执里写了的规则，排在第 6 句等于没写（0.3.179）**：0.3.178 逐弧报了「你要的方向被反了」并点名 `major=true`，报告方手里就有这份回执，照样交出 −34% 的件。同一份信息放在默认拒绝里，就只错一次。判断「说了没有」的标准是**调用者会不会因此停下**，不是字在不在回执里。
 - **面环数只能重建（0.3.177）**：`catia_face_loops(axis='z', side='max')` 数外环/内环；闭合圆棱用 measurable 的 Radius/GetCenter 精确给 πR²，开放曲线按 0.5 mm 采样（面积约低 0.2%）；平面不在实体上时 `NO_PLANAR_FACE` 拒答，而不是回 0 环。
 - **闭合校验要看整张草图（0.3.176）**：`catia_sketch_profile` 现在与草图中已有的线/弧/样条配对；曲线后画时传 `pending_curves=n`（n 条最多补 2n 个端点），否则"这里画线与弧、下一步画样条"会收到假的 NOT CLOSED（报告三件 8 of 168 之类，随后都闭合成功）。
 - **重建零件会让引用它的装配断链（0.3.175）**：`.CATProduct` 记的是文档内部 id，不是路径，所以 `new_part(overwrite=true)` 之后实例回「part not loaded」。回执会点名同目录里引用了它的已保存装配；修法是开装配后一次 `catia_replace_component(component_name=[...], file_path=..., keep_name=true)`。
