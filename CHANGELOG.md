@@ -2,6 +2,108 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.178] — 2026-12-06 · the read that was outside the try, and the direction nothing reported
+
+Two reports, both about the last release's own deliverable.
+
+**P0 — `catia_face_loops` raised COM_ERROR on any face with an inner loop.** The
+boundary in the 2026-12-05 report was exact: 1 loop succeeded, every face with a
+hole failed, and the smallest failing part had 7 faces. The cause is one
+expression. The factory does NOT accept the HSO cell — measured on B30
+2026-12-06, `AddNewPointOnCurveFromPercent(cell, ...)` answers "type mismatch" on
+all 14 edges of a 60x40 plate with one hole, while `cell.Value` works on the 12
+open ones. So `getattr(cell, "Value", None)` is necessary — but it sat OUTSIDE
+the per-edge `try`, and reading `.Value` on a closed rim is what raises
+"The Python instance can not be converted to a COM object" on B32. It escaped the
+loop and took the whole tool down, which is why the failure tracked "has an inner
+loop" and not the model's size. The read is now inside the try, the densify loop
+has its own guard, and an edge that cannot be sampled is one edge (it is listed
+in `unreadable_edges`) instead of the call. Measured on B30: 60x40x10 with one
+D10 hole -> **1 outer + 1 inner, net 2321.460 against the analytic 2321.4602**;
+with two holes and a slot -> 4 loops, net **2114.920 against 2114.9204**.
+
+**P2 — one reply shape.** A string reply arrives at the client as bare text with
+no `ok` and no `structuredContent`, while every refusal arrives as
+`{ok:false, code, message, data}` — the reporter's first driver read its first
+success as None. `catia_face_loops` now returns the operation envelope, so the
+numbers sit under `data` exactly where a refusal puts them.
+
+**P0 — `catia_sketch_profile` drew `cw` and `ccw` as the same arc.** Not because
+the sweep rule is wrong, but because nothing said what the rule had done. From
+p1 (10,0) to p2 (0,10) at R10, `cw` is 270 degrees the long way; without
+`major=true` the rule takes the short way, and the short way in that direction is
+the 90-degree COUNTER-clockwise arc — so the same geometry comes back for both.
+`major=true` works (measured: 285.6194 mm3 the long way against 28.5398 short,
+from both `catia_sketch_arc` and `catia_sketch_profile`), and the schema already
+promised "the reply says so" — but `_draw_profile` threw the builder's reply
+away. The profile now reports, per arc, the swept angle, the bulge apex, and
+whether the direction given was reversed, with `major=true` named as the fix.
+Measured on B30: the cw-no-major call answers "you asked cw ... the arc DRAWN is
+the 90.0000 deg ... counter-clockwise one ... Pass major=true"; with major=true it
+answers "270.0000 deg MAJOR arc, clockwise from p1, bulging to (-7.0711,
+-7.0711)" and the pad is 285.6194, not 28.5398. The reporter's P12 went from
+1024 to 1547.81 mm3 (analytic) by switching to `catia_sketch_arc` per segment;
+this is the same information without leaving the profile.
+
+**P0 — a cut with no material ended the plan.** `catia_run_plan` gains
+`skip_on_no_material` (default false). With it, a NO_MATERIAL step is recorded as
+skipped, `data.skipped_steps` names it, and the plan continues; a 243-step build
+no longer returns nine. Measured on B30: the control stops at step 9 of 10
+(STEP_FAILED), the same plan with the flag runs 10/10, `skipped_steps: [9]`,
+PLAN_OK, and the part is saved (66138 bytes). The flag does not put the cut back
+— the feature and its sketch are gone — so a later step naming that sketch fails
+on its own.
+
+**P1 — `catia_fillet` / `catia_chamfer` gain `partial_ok`.** 8 of 12 edges
+building was a failure, which inside a stop_on_error plan aborts the rest. With
+`partial_ok=true` the 8 stay, `data.not_built` names the 4, and the reply is
+`ok:true` with `code=PARTIAL` — still machine-distinguishable from a complete
+batch. Default false: a caller who named 12 edges and got 8 has a model that does
+not match its drawing.
+
+**P1 — `catia_pad(through_all=true)` is REFUSED, and that is a measurement.**
+The keyword is advertised in the schema for exactly one reason: to say why it
+cannot work. On B30 2026-12-06 a 10x10 profile on a 30x30 plate's bottom face
+added the full +1000.0000 mm3 with `height=10`, and added NOTHING with
+`FirstLimit.LimitMode = 2` — the `catUpToLastLimit` value `catia_pocket` uses for
+its own through_all, which does work — at dimension 0 and at dimension 1 alike.
+The property reads back 2, so CATIA accepted it and built no material; from a
+sketch inside the material it also builds nothing. So the refusal names the
+measurement, points at `catia_get_extreme_point` / `catia_get_bounding_box`, and
+says the height should be a measured distance rather than a guess — which is what
+the report needed after 200 mm grew a 200 mm rod and 6 mm came out 2.4 % short.
+
+**P2 — `catia_new_part(overwrite=true)` reuses an UNMODIFIED open document.**
+A failed plan leaves its part in memory and unsaved on purpose, and then the same
+path could not be built again: `DOCUMENT_ALREADY_OPEN`, and
+`catia_close_document(all_unmodified=true)` deliberately leaves the ACTIVE
+document alone. With `overwrite=true` and `Document.Saved == True` the old
+document is now closed and the call carries on; with unsaved changes the refusal
+stays, and now says which of the two it is. Measured on B30: the clean case
+answers "closed first, so this is one document, not two"; the control (a pad in
+the document) is still refused.
+
+**P3 — the radius-split floor is 0.01 mm, not 0.002.** Scaling only by 0.5 % of
+the radius gave an R1.917 tip a limit of 0.0096 mm, so the floor never applied
+where reverse-engineered data is coarsest. 0.01 mm is still 20x tighter than the
+0.05 mm junction gap the same call checks.
+
+**Measured, and NOT in this release.** A pocket with `through_all` whose sketch
+sits inside the material is still NO_MATERIAL, and it is still not retried
+automatically: the feature CONSUMES the sketch, so deleting it to retry takes the
+profile with it — an automatic fallback needs sketch reuse first, not a smarter
+argument. The one-shot recipe is in the refusal (`direction='both'` with a depth
+from the body's own range), and `skip_on_no_material` now keeps the plan alive
+past it. The frame sketch's four hidden datum elements and feature-level mirror
+are unchanged: both change the tree a caller may be reading.
+
+Tests: 2786 (7 new: the reversal report, the reversal's absence, the short-cw
+control, partial_ok's three gates, the radius floor, the envelope).
+Tool count unchanged at 161. B30 acceptance: 14/14 on
+`scripts/b30_v0520_report_2026_12_05_06_probe.py`, 5/5 on
+`scripts/b30_v0526_plan_skip_probe.py`, 4/4 on
+`scripts/b30_v0521_pad_through_all_and_plan_skip_probe.py`.
+
 ## [0.3.177] — 2026-12-05 · the loops a face could not be asked for
 
 The 2026-12-04 report (P2-2) could only infer its "top face 29 loops = 1 outer +

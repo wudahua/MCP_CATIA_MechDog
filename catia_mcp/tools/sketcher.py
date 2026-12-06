@@ -280,8 +280,17 @@ ARC_CENTRE_DRIFT_LIMIT = 0.05
 #: same tool checks. 0.5 % is the point where the ends stop describing one arc:
 #: at that split the chord/radius relation no longer agrees with the given centre,
 #: which is what the refusal now says with its numbers.
+#:
+#: THE FLOOR IS 0.01 MM, NOT 0.002 (2026-12-05 report, P3). Scaling purely by
+#: 0.5 % of the radius gave an R1.917 hook tip a limit of 0.0096 mm and an R2.0003
+#: one a limit of 0.0100 mm. Both of that report's arcs passed (they split by
+#: 0.000218 and 0.000738 mm), but a reversed-engineered R2 arc disagreeing by
+#: 0.01 mm is ordinary, and at that point the caller is back to passing the
+#: radius by hand - the capability is off exactly where the data is coarsest.
+#: 0.01 mm is still 20x tighter than the 0.05 mm junction gap the same call
+#: checks, so it separates two arcs from one; it is a floor, not a new rule.
 ARC_RADIUS_SPLIT_REL = 0.005
-ARC_RADIUS_SPLIT_ABS = 0.002
+ARC_RADIUS_SPLIT_ABS = 0.01
 
 #: How much longer than the diameter a chord may be and still count as the caller's
 #: rounding rather than as a contradiction, in mm.
@@ -4128,6 +4137,50 @@ class SketcherTools:
                            "the endpoints that will be DRAWN rather than the ones "
                            "passed in.")
 
+        # THE ARC LINE, PER ARC (2026-12-06 report, P0-1). Reported for every
+        # arc, not only the reversed ones: the sweep and the bulge apex are how a
+        # caller checks "did it go where I meant" without building a pad and
+        # measuring a volume - the reporter's own workaround was to drop
+        # catia_sketch_profile for this profile and call catia_sketch_arc once
+        # per arc, which is exactly the information this line carries.
+        arc_lines: list[str] = []
+        reversed_arcs: list[int] = []
+        for arc_index, segment in enumerate(plan, start=1):
+            if segment["kind"] != "arc":
+                continue
+            sweep_deg = float(segment.get("sweep_deg") or 0.0)
+            apex = segment.get("apex") or [0.0, 0.0]
+            half = abs(sweep_deg - 180.0) <= 0.5
+            those = ("half circle (both ways round sweep 180 deg, so `direction` "
+                     "decides WHICH half)" if half else
+                     f"{sweep_deg:.4f} deg {'MAJOR' if sweep_deg > 180.5 else 'minor'}"
+                     f" arc")
+            if segment.get("reversed_direction"):
+                reversed_arcs.append(arc_index)
+                arc_lines.append(
+                    f"arc {arc_index}: you asked {segment['direction']}, and on "
+                    f"these two ends that is the "
+                    f"{360.0 - sweep_deg:.4f} deg way round; the arc DRAWN is the "
+                    f"{those} that stays within half a circle, bulging to "
+                    f"{_fmt_point(apex)}. Pass major=true on this segment to get "
+                    "the arc you asked for - the two are different geometry, not "
+                    "the same arc named twice")
+            else:
+                arc_lines.append(
+                    f"arc {arc_index}: {those}, "
+                    f"{'counter-clockwise' if segment.get('chosen_ccw') else 'clockwise'}"
+                    f" from p1, bulging to {_fmt_point(apex)}")
+        arc_text = ""
+        if arc_lines:
+            arc_text = (" Arcs as drawn: " + "; ".join(arc_lines[:6])
+                        + (f"; and {len(arc_lines) - 6} more" if len(arc_lines) > 6 else "")
+                        + ".")
+            if reversed_arcs:
+                arc_text += (
+                    f" {len(reversed_arcs)} of {len(arc_lines)} arc(s) were drawn "
+                    "on the OTHER side from the `direction` given (listed above "
+                    "with the `major=true` that would keep the original one).")
+
         lines = sum(1 for segment in plan if segment["kind"] == "line")
         arcs = len(plan) - lines
         kinds = ", ".join(part for part in (
@@ -4150,7 +4203,8 @@ class SketcherTools:
         else:
             head += (f" Every segment end meets another one within {widest:.4f} "
                      "mm, so the elements form a closed loop." + seam_text)
-        return head + adjust_text + " NEXT: catia_close_sketch, then catia_pad."
+        return (head + adjust_text + arc_text
+                + " NEXT: catia_close_sketch, then catia_pad.")
 
     def _plan_segment(self, number: int, raw: Any,
                       strict_arc: bool = False) -> dict[str, Any]:
@@ -4492,10 +4546,41 @@ class SketcherTools:
                 "that is a full circle, not an arc; use catia_sketch_circle. "
                 "Nothing was drawn.",
                 code="DEGENERATE_SEGMENT", stage="validate")
+        # WHAT THE ARC WILL ACTUALLY BE, IN NUMBERS (2026-12-06 report, P0-1).
+        #
+        # `direction` alone cannot place an arc: when the way the caller named is
+        # more than half a circle, the shared rule takes the SHORT way instead,
+        # and `major=true` is the only way to say the long one was meant. That is
+        # documented in this tool's schema ("a direction that would sweep more
+        # than half a circle is reversed AND THE REPLY SAYS SO") - but
+        # catia_sketch_profile dropped the builder's reply, so neither the
+        # reversal nor the swept angle ever reached the caller. The reporter
+        # drew the same six arcs as `cw` and as `ccw`, got one geometry from
+        # both, and had 7 of one part's 7 outline arcs come out on the wrong side
+        # of their chords: 1024 mm3 against 1512.6, and two later cuts then had
+        # no material to remove.
+        #
+        # So the choice is computed here, from the endpoints that will be drawn,
+        # and the profile echoes it per arc.
+        first_angle = math.atan2(first[1] - center[1], first[0] - center[0])
+        second_angle = math.atan2(second[1] - center[1], second[0] - center[0])
+        chosen_start, chosen_sweep, chosen_ccw = _sweep_choice(
+            first_angle, second_angle, direction,
+            bool(raw.get("major", False)))
+        sweep_deg = math.degrees(chosen_sweep)
+        # The arc's own midpoint: the one number that says which side of the
+        # chord it bulges to. Same expression _draw_arc reports on its own.
+        apex = [center[0] + radius * math.cos(chosen_start + chosen_sweep / 2.0),
+                center[1] + radius * math.sin(chosen_start + chosen_sweep / 2.0)]
         return {"kind": "arc", "center": center, "radius": radius,
                 "start_angle": start_angle, "end_angle": end_angle,
                 "direction": direction, "major": bool(raw.get("major", False)),
-                "start": first, "end": second, "adjust": adjust}
+                "start": first, "end": second, "adjust": adjust,
+                "sweep_deg": sweep_deg,
+                "apex": apex,
+                "chosen_ccw": chosen_ccw,
+                # Asked one way, drawn the other: the short way won.
+                "reversed_direction": chosen_ccw == (direction == "cw")}
 
     def _draw_text(self, args: dict[str, Any]) -> str:
         """Text as strokes, from a font that is in the box rather than in CATIA.

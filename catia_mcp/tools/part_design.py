@@ -394,7 +394,37 @@ class PartDesignTools:
                             "description": (
                                 "Extrusion height in mm, on ONE side of the sketch "
                                 "plane. For two different extents use limit1/limit2 "
-                                "instead - they are the same feature, not two pads."
+                                "instead - they are the same feature, not two pads. "
+                                "through_all is REFUSED on this build (see its own "
+                                "description for the measurement and the route)."
+                            ),
+                        },
+                        "through_all": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "REFUSED ON PURPOSE, and the refusal is measured. A "
+                                "source table's 'boss / through_all' has no length, "
+                                "and this build cannot work one out: on B30 "
+                                "2026-12-06, a 10x10 profile on a 30x30 plate's "
+                                "bottom face with height=10 added the full "
+                                "+1000.0000 mm3, while the same profile with "
+                                "FirstLimit.LimitMode=2 (catUpToLastLimit - the "
+                                "value catia_pocket has used since it gained "
+                                "through_all) added nothing, at dimension 0 and at "
+                                "dimension 1 alike; the property reads back 2, so "
+                                "it is accepted and the feature still builds no "
+                                "material. From a sketch INSIDE the material it "
+                                "builds nothing either. So a pad cannot be told 'to "
+                                "the last face' on this build - not for want of a "
+                                "keyword. DO THIS INSTEAD: measure and pass "
+                                "height= - catia_get_extreme_point gives the body's "
+                                "exact extent along one axis (six routes, 1e-6 mm) "
+                                "and catia_get_bounding_box gives the mesh box, so "
+                                "the number becomes a measurement instead of a "
+                                "guess - which is what the 2026-12-06 report needed "
+                                "after 200 mm grew a rod (3631 mm3 against 1228) "
+                                "and 6 mm came out 2.4 % short."
                             ),
                         },
                         "limit1": {
@@ -909,6 +939,23 @@ class PartDesignTools:
                             "type": "number",
                             "description": "Fillet radius in mm",
                         },
+                        "partial_ok": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Keep the edges that built and report the rest, "
+                                "instead of failing the call. Default false: a "
+                                "caller who named 12 edges and got 8 has a model "
+                                "that does not match its drawing, so a partial "
+                                "batch stays a failure unless this says otherwise. "
+                                "With it, the built edges stay, data.rejected "
+                                "carries the rest with their reasons, and the reply "
+                                "is ok:true with code=PARTIAL - which is what makes "
+                                "it survive a stop_on_error plan. Measured on B30 "
+                                "2026-12-06: 8 of 12 builds, 4 refused on "
+                                "UpdateObject from one segmented pocket outline."
+                            ),
+                        },
                         "edge_name": {
                             "anyOf": [{"type": "string"}, {"type": "object"}],
                             "description": (
@@ -1054,6 +1101,18 @@ class PartDesignTools:
                         "length": {
                             "type": "number",
                             "description": "Chamfer length in mm",
+                        },
+                        "partial_ok": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Keep the edges that built and report the rest, "
+                                "instead of failing the call (same contract as "
+                                "catia_fillet's partial_ok): the built bevels stay, "
+                                "data.rejected carries the others with their "
+                                "reasons, and the reply is ok:true with "
+                                "code=PARTIAL so a stop_on_error plan goes on."
+                            ),
                         },
                         "angle": {
                             "type": "number",
@@ -2680,9 +2739,21 @@ class PartDesignTools:
             case "catia_groove":
                 return self._groove(arguments)
             case "catia_fillet":
-                return self._fillet(arguments)
+                try:
+                    return self._fillet(arguments)
+                except CodedError as refusal:
+                    accepted = self._partial_ok_result(refusal, arguments, "fillet")
+                    if accepted is not None:
+                        return accepted
+                    raise
             case "catia_chamfer":
-                return self._chamfer(arguments)
+                try:
+                    return self._chamfer(arguments)
+                except CodedError as refusal:
+                    accepted = self._partial_ok_result(refusal, arguments, "chamfer")
+                    if accepted is not None:
+                        return accepted
+                    raise
             case "catia_hole":
                 return self._hole(arguments)
             case "catia_rect_pattern":
@@ -3745,6 +3816,47 @@ class PartDesignTools:
                   "still_failing": culprits})
 
     def _pad(self, args: dict[str, Any]) -> str:
+        if args.get("through_all"):
+            # A KEYWORD THAT CANNOT WORK IS REFUSED, NOT IGNORED (2026-12-06
+            # report, P1-4). Measured on B30 2026-12-06, on one 30x30 plate:
+            # height=10 on a bottom-face profile added the full +1000.0000 mm3,
+            # and the same profile with FirstLimit.LimitMode=2 (the value
+            # catia_pocket sets for its through_all, which does work) added
+            # nothing at dimension 0 and at dimension 1 alike. The property reads
+            # back 2, so CATIA accepted it and built no material - a pad cannot
+            # be told "to the last face" here. Accepting the keyword and building
+            # a zero-material pad is exactly the silent failure this server
+            # spends its messages avoiding.
+            raise ArgumentRejected(
+                "catia_pad(through_all=true) is REFUSED on this build, and the "
+                "refusal is measured rather than assumed: the same 10x10 profile "
+                "on a 30x30 plate's bottom face added +1000.0000 mm3 with "
+                "height=10, and added NOTHING with FirstLimit.LimitMode=2 (the "
+                "catUpToLastLimit value catia_pocket uses - its through_all does "
+                "work), at dimension 0 and at dimension 1. The property reads back "
+                "2, so CATIA accepted the setting and the feature still built no "
+                "material; from a sketch INSIDE the material it builds nothing "
+                "either. catia_pocket keeps its through_all because it was "
+                "measured to work; catia_pad does not have one. Nothing was "
+                "created. Pass height=/limit1=/limit2= instead - and make the "
+                "number a measurement: catia_get_extreme_point gives the body's "
+                "exact extent (1e-6 mm) along each axis and catia_get_bounding_box "
+                "gives the mesh box, so 'boss / through_all' becomes "
+                "height = face-to-far-side distance rather than a guess. The "
+                "2026-12-06 report's part guessed 200 mm and grew a 200 mm rod "
+                "(3631 mm3 against 1228), then guessed 6 mm and came out 2.4 % "
+                "short.",
+                code="THROUGH_ALL_UNAVAILABLE", stage="validate", modified=False,
+                data={"keyword": "through_all", "tool": "catia_pad",
+                      "works_on": "catia_pocket (measured)",
+                      "refuses_on": "catia_pad (measured B30 2026-12-06)",
+                      "control_mm3": 1000.0, "through_all_mm3": 0.0},
+                next_actions=[
+                    "Pass height=<distance> instead: catia_get_extreme_point "
+                    "on the far side gives the exact extent along that axis",
+                    "catia_get_bounding_box(method='mesh') gives the whole box "
+                    "in one call when an approximation is enough",
+                ])
         two_sided, first_side, second_side, height, direction, symmetric = \
             self._pad_extents(args)
         self.conn.ensure_connected()
@@ -5545,6 +5657,53 @@ class PartDesignTools:
                if same_print else
                ". Add length_mm, or pass one fingerprint per edge.")
         )
+
+    @staticmethod
+    def _partial_ok_result(refusal: CodedError, args: dict[str, Any],
+                           kind: str) -> dict[str, Any] | None:
+        """A batch that some edges refused, turned into ok:true when asked to.
+
+        Reported 2026-12-06 (P1-3): 12 anchors, all matched at 0.0000 mm, 8
+        built and 4 refused on ``UpdateObject`` - and the call answered ok:false
+        with code=PARTIAL_EDGES_FAILED, which inside a ``stop_on_error`` plan
+        aborts every remaining step. The refusal was correct; the caller had no
+        way to say "the 8 are what I wanted".
+
+        ``partial_ok=true`` says it. The 8 stay in the model, the 4 are listed in
+        ``data.rejected`` with their reasons, and the code becomes PARTIAL so a
+        machine can still see it was not all of them. It is NOT the default: a
+        caller who named 12 edges and got 8 has a model that does not match the
+        drawing, and that has to stay a failure unless they say otherwise.
+        """
+        if not args.get("partial_ok"):
+            return None
+        if getattr(refusal, "code", None) != "PARTIAL_EDGES_FAILED":
+            return None
+        data = dict(getattr(refusal, "data", {}) or {})
+        done = int(data.get("done") or 0)
+        if done <= 0:
+            return None
+        requested = int(data.get("requested") or 0)
+        rejected = list(data.get("rejected") or [])
+        data["partial_ok"] = True
+        data["not_built"] = rejected
+        return {
+            "ok": True,
+            "code": "PARTIAL",
+            "tool": f"catia_{kind}",
+            "message": (
+                str(refusal)
+                + f" ACCEPTED AS PARTIAL (partial_ok=true): {done} of {requested} "
+                f"edge(s) are in the model and {len(rejected)} were NOT built "
+                f"({', '.join(str(name) for name in rejected[:6])}"
+                + (f" and {len(rejected) - 6} more" if len(rejected) > 6 else "")
+                + "). The model therefore does NOT match the set that was asked "
+                "for; data.not_built lists them. The rejected edges failed on this "
+                "TOPOLOGY - a later feature that trims them can make the same "
+                "edges build, and their fingerprints are in the message above."),
+            "modified": True,
+            "data": data,
+        }
 
     def _fillet(self, args: dict[str, Any]) -> str:
         names = args.get("edge_names") or []
@@ -14342,7 +14501,8 @@ class PartDesignTools:
 
     def _face_loops(self, axis: str = "z", side: str = "max",
                     at_mm: Any = None, tolerance_mm: float = 0.01,
-                    samples: int = 0, body_name: str | None = None) -> str:
+                    samples: int = 0,
+                    body_name: str | None = None) -> dict[str, Any]:
         """Loops of a planar face, reconstructed from the edges in that plane.
 
         The 2026-12-04 report (P2-2) asked for ``{outer_loops, inner_loops,
@@ -14434,8 +14594,21 @@ class PartDesignTools:
             records: list[dict[str, Any]] = []
             for index, cell in enumerate(cells, start=1):
                 entry: dict[str, Any] = {"cell": cell, "trio": None, "circle": None}
-                value = getattr(cell, "Value", None) or cell
                 try:
+                    # cell.Value IS THE OBJECT THE FACTORY TAKES, and READING IT
+                    # is part of the attempt, not a preamble to it. Measured on
+                    # B30 2026-12-06: AddNewPointOnCurveFromPercent refuses the
+                    # HSO cell itself - "type mismatch" on all 14 edges of a
+                    # 60x40 plate with one hole - and accepts cell.Value on the
+                    # 12 open ones. On B32, reading Value on a CLOSED rim is what
+                    # raises "The Python instance can not be converted to a COM
+                    # object": the 2026-12-05 report's P0, on 7 of 8 parts.
+                    # It used to sit OUTSIDE this try, so that raise escaped the
+                    # loop and took the whole tool down - and the boundary was
+                    # exactly "a face with an inner loop", because a hole is
+                    # bounded by a closed rim. One edge that cannot be read is
+                    # one edge, not the call.
+                    value = getattr(cell, "Value", None) or cell
                     trio: list[Any] = []
                     for ratio in (0.0, 0.5, 1.0):
                         point = probe.add_on_edge(value, ratio)
@@ -14537,11 +14710,19 @@ class PartDesignTools:
                     polygons_by_edge[id(cell)] = []
             dens: list[tuple[Any, Any]] = []
             for cell, steps in plan.items():
-                value = getattr(cell, "Value", None) or cell
-                for step in range(steps + 1):
-                    point = probe.add_on_edge(value, step / steps)
-                    part.UpdateObject(point)
-                    dens.append((cell, point))
+                try:
+                    value = getattr(cell, "Value", None) or cell
+                    for step in range(steps + 1):
+                        point = probe.add_on_edge(value, step / steps)
+                        part.UpdateObject(point)
+                        dens.append((cell, point))
+                except Exception as error:  # noqa: BLE001 - one edge, not the run
+                    # Half-densified would give a loop that closes and an area
+                    # that is wrong - the worst of both. Drop the edge, keep the
+                    # count honest, and let `complete` say it is incomplete.
+                    failures.append(
+                        f"edge (area samples): {str(error).splitlines()[0][:80]}")
+                    polygons_by_edge[id(cell)] = []
             if dens:
                 dense_coords = read_measurable_points(
                     self.conn.app, spa,
@@ -14557,16 +14738,18 @@ class PartDesignTools:
                 for (cell, _point), point in zip(dens, dense_coords):
                     polygons_by_edge[id(cell)].append(point)
 
+            usable_probes = [cell for cell in plane_probes
+                             if len(polygons_by_edge.get(id(cell)) or []) >= 2]
             segments = [(polygons_by_edge[id(cell)][0],
                          polygons_by_edge[id(cell)][-1], local)
-                        for local, cell in enumerate(plane_probes)]
+                        for local, cell in enumerate(usable_probes)]
             join_tol = max(1e-3, tolerance_mm * 0.1)
             cycles, chains = loop_math.assemble(segments, join_tol)
 
             def polygon_of(cycle: list[int]) -> list[list[float]]:
                 points: list[list[float]] = []
                 for local in cycle:
-                    cell = plane_probes[local]
+                    cell = usable_probes[local]
                     piece = list(polygons_by_edge[id(cell)])
                     if points:
                         if math.dist(points[-1], piece[-1]) < math.dist(
@@ -14590,7 +14773,7 @@ class PartDesignTools:
                 area = abs(loop_math.polygon_area(shape))
                 meta.append({
                     "edges": len(cycle),
-                    "perimeter_mm": round(sum(lengths.get(id(plane_probes[local]))
+                    "perimeter_mm": round(sum(lengths.get(id(usable_probes[local]))
                                               or 0.0 for local in cycle), 3),
                     "area_mm2": round(area, 3),
                     "_area": area,
@@ -14657,7 +14840,7 @@ class PartDesignTools:
             for chain in chains:
                 ends = []
                 for local in chain[:6]:
-                    cell = plane_probes[local]
+                    cell = usable_probes[local]
                     ends.extend([
                         [round(v, 4) for v in polygons_by_edge[id(cell)][0]],
                         [round(v, 4) for v in polygons_by_edge[id(cell)][-1]]])
@@ -14704,7 +14887,22 @@ class PartDesignTools:
             if failures:
                 payload["unreadable_edges"] = failures[:10]
                 payload["unreadable_edge_count"] = len(failures)
-            return json.dumps(payload, indent=2, ensure_ascii=False)
+            # ONE SHAPE, SUCCESS OR FAILURE (2026-12-05 report, P2). A string
+            # reply reaches the client as bare text with no `ok` and no
+            # `structuredContent`, while every refusal arrives as
+            # {ok: false, code, message, data} - so a caller could not read a
+            # success and a failure through one path, and the reporter's first
+            # driver read the very first success as None. Returning the
+            # operation envelope puts the numbers under `data` exactly where a
+            # refusal puts them.
+            return {
+                "ok": True,
+                "code": "OK",
+                "tool": "catia_face_loops",
+                "message": payload["summary"],
+                "modified": False,
+                "data": payload,
+            }
         finally:
             probe.close()
 

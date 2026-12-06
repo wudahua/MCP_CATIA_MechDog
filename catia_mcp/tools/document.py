@@ -679,6 +679,9 @@ class DocumentTools:
         self._check_ascii_name(ascii_name)
         self.conn.ensure_connected()
         docs = self.conn.documents
+        # Whether overwrite=true closed an UNMODIFIED document to free this path.
+        closed_clean = ""
+        close_error = ""
         # THE ONE-STEP WORKAROUND the 2026-11-14 report asked for (P1-5): the
         # refusal used to name the combination and leave the caller to build it.
         # Only a non-ASCII NAME reaches this - a Chinese FOLDER saves normally
@@ -722,6 +725,38 @@ class DocumentTools:
         # hit three times in a 20-part build).
         if file_path:
             holder = self._document_at_path(str(file_path))
+            # REBUILDING OVER AN UNMODIFIED DOCUMENT IS NOT A COLLISION
+            # (2026-12-06 report, P2-6). A failed plan leaves its part in memory
+            # and unsaved, on purpose - and then the same path cannot be built
+            # again: catia_new_part answers DOCUMENT_ALREADY_OPEN, and
+            # catia_close_document(all_unmodified=true) deliberately leaves the
+            # ACTIVE document alone, so "start that part over" took two calls and
+            # the reporter needed it six times in one 19-part build.
+            #
+            # The question is not whether the path is open, it is whether
+            # anything would be LOST by closing it. `Document.Saved` answers that
+            # (measured 2026-12-04: True after an empty new part, False once a pad
+            # exists). With overwrite=true and nothing unsaved, the old document
+            # is closed here and the call carries on as an ordinary overwrite;
+            # with unsaved changes it stays the loud refusal, because closing
+            # would throw work away.
+            if holder is not None and overwrite:
+                was = str(file_path)
+                try:
+                    was = str(holder.Name)
+                except Exception:  # noqa: BLE001 - a name we cannot read
+                    pass
+                try:
+                    clean = bool(holder.Saved)
+                except Exception:  # noqa: BLE001 - unreadable is not "clean"
+                    clean = False
+                if clean:
+                    try:
+                        holder.Close()
+                        closed_clean = was
+                        holder = self._document_at_path(str(file_path))
+                    except Exception as error:  # noqa: BLE001 - reported below
+                        close_error = str(error).splitlines()[0][:120]
             if holder is not None:
                 # WHERE THE WARNING ABOUT BREAKING AN ASSEMBLY BELONGS, measured
                 # on B30 2026-11-21: with an assembly open, the parts it references
@@ -738,7 +773,13 @@ class DocumentTools:
                     "path, and the geometry would go into that one while the file "
                     "on disk stayed empty. Nothing was created."
                     + self._reference_warning(str(file_path), referenced,
-                                              occurred=False),
+                                              occurred=False)
+                    + (f" overwrite=true tried to close it first, but the close "
+                       f"failed ({close_error}) - so nothing was replaced "
+                       "automatically." if close_error else
+                       (" overwrite=true closes it automatically only when it has "
+                        "NO unsaved changes; this one does, so closing it would "
+                        "discard work." if overwrite else "")),
                     code="DOCUMENT_ALREADY_OPEN",
                     modified=False,
                     next_actions=[
@@ -908,11 +949,16 @@ class DocumentTools:
                     f"FILE name '{file_name}', not the part name"
                     + (f" '{shown}'" if shown and shown != file_name else "")
                     + ".")
+        reused_note = (
+            f" The unmodified document '{closed_clean}' that held this path was "
+            "closed first (overwrite=true), so this is one document, not two."
+            if closed_clean else "")
         return (self._rebuild_warning_lead(overwrite_facts)
                 + f"Created new Part document: '{part_name}'"
                 + (f" [{part_number}]" if part_number else "")
                 + f".{note}{saved}{hint}{fallback_note}"
                 + self._name_collision_note(doc)
+                + reused_note
                 + overwrite_note)
 
     @staticmethod

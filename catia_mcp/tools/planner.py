@@ -215,6 +215,24 @@ class PlannerTools:
                             "default": True,
                             "description": "Abort the remaining steps after the first failure",
                         },
+                        "skip_on_no_material": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Treat a step that cut NOTHING (code NO_MATERIAL) as "
+                                "skipped instead of as the end of the plan. Off by "
+                                "default, because a cut with no material usually "
+                                "means the profile is in the wrong place. On, a "
+                                "243-step plan whose third cut lands beside the "
+                                "material finishes the other 240 steps instead of "
+                                "returning nine, and the skipped steps are listed in "
+                                "data.skipped_steps with the reason. WHAT IT DOES "
+                                "NOT FIX: the rolled-back feature and its sketch are "
+                                "gone, so a LATER step that names that sketch will "
+                                "fail on its own - this keeps the plan moving, it "
+                                "does not put the cut back (2026-12-06 report, P0-2)."
+                            ),
+                        },
                         "summary": {
                             "type": "boolean",
                             "default": False,
@@ -915,6 +933,11 @@ class PlannerTools:
             }
 
         stop_on_error = arguments.get("stop_on_error", True)
+        # 2026-12-06 report, P0-2: a pocket with no material aborted the plan, so
+        # 19 parts x 243 steps had to be re-driven by hand three times. The
+        # refusal itself is right; ending the plan is what cost the run.
+        skip_no_material = bool(arguments.get("skip_on_no_material"))
+        skipped_steps: list[int] = []
         rollback_wanted = bool(arguments.get("rollback"))
         # A SNAPSHOT BEFORE THE FIRST STEP. What a plan BUILT can only be answered
         # by comparing two moments, and this is the first one. Taken even when
@@ -996,6 +1019,15 @@ class PlannerTools:
                 touched.append(active)
 
             if not entry["ok"]:
+                if skip_no_material and entry.get("code") == "NO_MATERIAL":
+                    # The cut did nothing, which is a fact about the geometry; it
+                    # is not a fact about the remaining 240 steps.
+                    entry["skipped"] = True
+                    entry["skip_reason"] = (
+                        "NO_MATERIAL - this step removed nothing, so it was "
+                        "skipped and the plan continued")
+                    skipped_steps.append(index)
+                    continue
                 failed_at = index
                 if stop_on_error:
                     break
@@ -1178,6 +1210,16 @@ class PlannerTools:
             "saved": saved_report,
             "plan_source": plan_source,
         }
+        if skipped_steps:
+            data["skipped_steps"] = skipped_steps
+            data["skipped_note"] = (
+                f"{len(skipped_steps)} step(s) cut nothing and were skipped "
+                "(skip_on_no_material). They are not in the model, so anything "
+                "downstream that depends on them is missing too - the tree, not "
+                "this list, is what the next measurement describes.")
+            if failed_at is None:
+                message += (f", and {len(skipped_steps)} step(s) were skipped "
+                            "because they removed no material")
         if failed_at is not None:
             # Always present on a failure, so a caller can branch without asking
             # whether the key exists. "Nothing was created" and "I could not tell"

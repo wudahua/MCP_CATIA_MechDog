@@ -196,6 +196,8 @@ GSD 25 + PartDesign 23 + Assembly 12 + Sketcher 11 + Document 10
 （`pip install -e ".[dev]"` + `pytest tests test_server.py`）。它没有 CATIA，所以只跑
 离线测试 —— 72 个测试全部离线，不会红。
 
+**覆盖安装要先删包根的 `*.egg-info`。** 用 zip 覆盖 `catia_mcp/` 再 `pip install -e .` 时，旧的 `MCP_CATIA_MechDog.egg-info/PKG-INFO` 会留下来，里面写的是上一版号；而 `mcp.json` 的启动 `cwd` 就是包根目录，进程的工作目录在 `sys.path` 上，`importlib.metadata` 会先命中这份 egg-info。结果是 `catia_mcp.__version__` 已经是新版、`importlib.metadata.version()` 还是旧版（2026-12-05 实测：0.3.177 与 0.3.174 并存，换个 cwd 再读就一致）。先 `rm -rf *.egg-info` 再 `pip install -e .`，然后两处都要读到新号。服务端自身用 `__version__`，所以它永远报对；受影响的是任何按 metadata 取版本的脚本。
+
 **别在 README 里写成"官方版"。** 现在首段是 "A trimmed, verification-first fork of …"，
 保留上游链接与作者名 —— MIT 之外的基本礼貌，也避免搜索引擎混淆。
 
