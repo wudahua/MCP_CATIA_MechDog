@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.181
+# MCP_CATIA_MechDog 0.3.182
 
-![version](https://img.shields.io/badge/version-0.3.181-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.182-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.181**——2026-12-11 报告里最后一条「必须在 MCP 之外手算」的东西补上了：**曲线偏移 / 薄壁旋转**。`catia_sketch_profile(offset={"distance": t, "side": "left"})` 把一条开口轮廓变成闭合壁板（n 段进、2n+2 段出），规则全是算术而不是近似：弧**同心**偏移（R→R∓t、圆心不动——平移弧只在一点相切、其余处处偏），角点在**朝偏移侧转**处斜接、在**背离**处用 R=t 的过渡弧包圆（腐蚀的角是尖的、膨胀的角是圆的，弄反一个 90° 角就差 t²(1−π/4)），R−t≤0 的弧**塌掉**、相邻两段在弧心求交（正是报告那条 R3 弧配 3 mm 壁）。B30 实测：直线截面 1 段 → 4 段、面积 180.0000，绕 V 轴回转 **22619.4671 = π·30·(23²−17²)** 逐位相同；L 截面 2 → 7 段、面积 **118.0686 = 2tL − t²(1−π/4)**、回转 16580.5197 对 Pappus 16580.5197；R3 弧那条 3 → 7 段（一侧塌掉、另一侧留下 R6）、回转 21729.2006 同数。三种偏不了的情况**当场拒绝、一段都不画**：壁比槽还宽（`OFFSET_OVERRUNS_PROFILE`，实测点名 (17.7639, 0.0000)、草图元素 1→1）、弧要穿过自己的圆心（`OFFSET_ARC_COLLAPSES`）、轮廓本来就闭合（`OFFSET_CLOSED_PROFILE`）。回执还给出壁板包围盒和**两条轴的 Pappus 体积**，所以回转件的实测体积可以对算术，不用对源文件。顺带把 0.3.180 只写在变更日志里的那句话补测了：**几何选择器确实能进 `catia_run_plan`**（8/8，抽壳 7214.6018 → 4229.8407；选择器打不中或歧义都让该步 `STEP_FAILED`、体积一字不动）。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.182**——上一版刚补完偏移，这一版修的是一条**更不舒服**的错：`catia_get_extreme_point` 一直把「两个平面读数一致」当作证明，而那只证明**算子自洽**，不证明它对。两个读数对一个错曲面同样一致。2026-12-11 报告那个轮子（`shina.CATPart`）实测：x=330 的平面报 0.0 间隙、x=400 报 0.0、x=401 报 1.0、(600,0,0) 的点报 200.0——算子把表面当在 **x=400**，于是工具把 `+x = 400.000000` 当「已证明」发出去，而这个件 STL 网格止于 322.125、图纸值是 322.32，**大了 77.9 mm**；同时 +y/−y/+z/−z 又因为同一个算子不答而拒绝。现在的规矩是：任何极值在发布前都要和 STL 网格对账（`catia_mcp/envelope.py`，纯算术，10 条离线单测）。网格是曲面的三角化，所以它和真包围盒只差弦高（本项目实测 0.47–1.52 %），比弦高两倍还外得多的「极值」不是这个实体的极值，一律 `EXTREME_CONTRADICTED` 拒绝，并把网格盒与超出量一起给出来。B30 实测 8/8：轮子 `+x` 被拒（77.875 mm，4.0 倍于 19.328 mm 允差）、`axis='all'` 拒 `+x` 而**保留 `-x = −322.320000`（正是图纸值）**；原点上的 20 mm 方块仍是精确 20×20×20 且 `all_consistent`；R10 圆柱仍答 `+x = 10.000000`。代价是每次调用多一次 STL 导出（593 面的轮子 814 ms、方块约 200 ms）。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -27,7 +27,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**2840** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**2850** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 
@@ -199,6 +199,7 @@ executable = <同一个目录>\python.exe
 - **闭合校验要看整张草图（0.3.176）**：`catia_sketch_profile` 现在与草图中已有的线/弧/样条配对；曲线后画时传 `pending_curves=n`（n 条最多补 2n 个端点），否则"这里画线与弧、下一步画样条"会收到假的 NOT CLOSED（报告三件 8 of 168 之类，随后都闭合成功）。
 - **重建零件会让引用它的装配断链（0.3.175）**：`.CATProduct` 记的是文档内部 id，不是路径，所以 `new_part(overwrite=true)` 之后实例回「part not loaded」。回执会点名同目录里引用了它的已保存装配；修法是开装配后一次 `catia_replace_component(component_name=[...], file_path=..., keep_name=true)`。
 - **要「装得下」就得用精确极值（0.3.174）**：`catia_get_bounding_box` 走网格，曲面是**下界**（旋转椭圆实测短 0.0464 mm、0.176%），下界证不了「装得下」。`catia_get_extreme_point(axis='all')` 用平面间隙相减，六面精确到 0.000000、默认证明到 0.001 mm。材料整体离开基准面时它**拒答**（`DISTANCE_UNAVAILABLE`）——那时那个距离算子实测会给 0.0。
+- **两个读数一致，只证明算子自洽，不证明它对（0.3.182）**：平面间隙相减一直用「两个平面位置减出来同一个数」当证明。轮子实测把这个证明打穿了——x=330 的平面（离实体 8 mm）报 0.0 间隙、x=400 报 0.0、x=401 报 1.0，(600,0,0) 的点报 200.0：算子把表面当在 x=400，斜率 1，所以两个读数**完全一致地错**，`+x = 400.000000` 就这么被当成精确值发出去（网格止于 322.125，图纸 322.32，大 77.9 mm）。一条距离算子错的时候是「整体平移」，一致性检验对它天生无效；能抓它的只有**另一个来源**——网格只差弦高，超出允差就是错的。顺带一条：同一个算子在这个件上 `-x` 是**对的**（−322.320000），所以「一路拒答」也不对，逐轴各自判。
 - **不规则孔位用 `catia_user_pattern`（0.3.174）**：一个孔 + 一张点草图，种子**保留**，N 个点 = **N+1** 个孔（实测 4 孔、2269.8007 mm³、4 个 r=4.25 面、3 个树元素）；规则栅格仍用 `catia_rect_pattern`。
 - **一圈圆角要一次选完（0.3.170）**：4 条棱各自成特征时只成 2 条，因为第二条要在第一条的圆角面上收口；一次调用选全部棱则是一个特征、CATIA 自己收口（实测 4/4、10 面、0.96x）。**`tangency` 现在也会回滚**（`CHAIN_PROPAGATED`），因为它可能顺着既有的圆角面继续走——7.44x 回 `ok: true` 就是这么把零件改坏的；要整条链请显式 `allow_overcut=true`。
 - **非 90° 拐角按二面角算预算（0.3.170）**：37° 尖端的 R4 实际切 1114.0957 mm³，而 90° 公式只给 137.3（8.11x）。现在报警时才去量二面角（`R²(cot(θ/2) − (π−θ)/2)·L`），量不到（两个面里有曲面）就仍是 90° 并在回执里说明；调用方也可以用 `overcut_budget_mm3=` 给准确预算。

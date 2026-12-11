@@ -15,6 +15,7 @@ import time
 import uuid
 from typing import Any
 
+from catia_mcp import envelope
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.regime import (
     BOOK_MASS,
@@ -2536,7 +2537,19 @@ class MeasurementTools:
                     "with slope 1, for any body, so the extreme is a SUBTRACTION - "
                     "measured on a box and on a cylinder: t - gap stays 20.0000000 "
                     "from t=25 down to t=20.001. Two plane positions are used and "
-                    "their agreement is reported as the proof. Bisecting "
+                    "their agreement is reported - but agreement is CONSISTENCY, "
+                    "NOT PROOF: on the 2026-12-11 report's wheel (shina.CATPart) "
+                    "that operator answered a surface at x=400 while the solid ends "
+                    "at 322.32, with both readings agreeing, and this tool published "
+                    "the 400 for five versions. As of 0.3.182 every claim is "
+                    "therefore put against the STL mesh box, whose facets tessellate "
+                    "the surface and so differ from the real box by the chord sag "
+                    "alone (0.47-1.52 % of the extent, measured here); a claim "
+                    "further out than that allowance is REFUSED with "
+                    "EXTREME_CONTRADICTED and the numbers, never published. On that "
+                    "wheel +x was refused for 77.875 mm against a 19.328 mm "
+                    "allowance, and -x answered -322.320000, the design value. "
+                    "Bisecting "
                     "'gap == 0' instead answers 0.001465 mm LARGE on every side, "
                     "because the distance solver floors at 0 under a gap of about "
                     "0.001 mm - so it is not used. One plane is created and then "
@@ -2555,8 +2568,12 @@ class MeasurementTools:
                     "lower_mm/upper_mm when a comparison is tight, not the rounded "
                     "extreme_mm. "
                     "COST: about 15-25 probes per axis at 3-5 ms each warm (one "
-                    "plane, no export, no topology sweep), so a six-axis call is "
-                    "well under a second warm and costs one plane creation cold. "
+                    "plane, no topology sweep), so the probes themselves are cheap - "
+                    "plus ONE STL export for the cross-check above, which is the "
+                    "larger part of the call (measured 814 ms on a 593-face wheel "
+                    "and about 200 ms on a block). An axis whose claim the mesh "
+                    "cannot confirm costs the caller the number, and that is the "
+                    "trade this tool now makes on purpose. "
                     "WHERE IT CANNOT ANSWER, IT REFUSES: this route rides on "
                     "CATIA's plane-to-solid minimum distance, and that operator "
                     "stops telling the truth once the material no longer reaches the "
@@ -5869,6 +5886,68 @@ class MeasurementTools:
                     "without the plane-to-solid distance - a lower bound on "
                     "curved faces, but it answers",
                 ], data={"unavailable": unavailable})
+        # ── the claims are checked before they are published ──────────────
+        # Two plane positions agreeing proves the operator is CONSISTENT, not
+        # that it is right (envelope.py has the measurements). On the 2026-12-11
+        # report's wheel this route answered +x = 400.000000 for a mesh that ends
+        # at 322.125 and published it as proved, while refusing four axes for the
+        # same operator's sake. The mesh is the one independent bound on hand, so
+        # every claim is put against it before any of it is reported.
+        mesh_low: list[float] | None = None
+        mesh_high: list[float] | None = None
+        mesh_note = ""
+        mesh_error = ""
+        refuted: list[dict[str, Any]] = []
+        try:
+            corners, _mesh_seen, mesh_note = self._mesh_corners(part)
+            mesh_low, mesh_high = corners[0], corners[1]
+        except Exception as error:              # noqa: BLE001 - named in the reply
+            mesh_error = str(error).splitlines()[0][:200]
+        allowances = {
+            letter: envelope.chord_allowance(mesh_high[index] - mesh_low[index])
+            for index, letter in enumerate("xyz")
+        } if mesh_low is not None and mesh_high is not None else {}
+        kept: list[dict[str, Any]] = []
+        for row in rows:
+            letter = str(row["axis"])[1]
+            index = "xyz".index(letter)
+            want_max = str(row["axis"]).startswith("+")
+            verdict = envelope.check_claim(
+                row["extreme_mm"],
+                None if mesh_low is None else mesh_low[index],
+                None if mesh_high is None else mesh_high[index],
+                allowances.get(letter, envelope.CHORD_FLOOR_MM),
+                want_max=want_max)
+            row["cross_check"] = verdict
+            if verdict["verdict"] == envelope.VERDICT_HIGH:
+                refuted.append({"axis": row["axis"], **verdict})
+            else:
+                kept.append(row)
+        if refuted and not kept:
+            raise CodedError(
+                "Every extreme this call read was contradicted by the mesh, so "
+                "none of them is reported: "
+                + envelope.describe(refuted, f"'{body.Name}'")
+                + ". The plane-to-solid distance answered as if the surface were "
+                "somewhere else entirely, and its two readings agreed with each "
+                "other while both being wrong - which is exactly what this check "
+                "exists to catch. Nothing was changed in the model.",
+                code="EXTREME_CONTRADICTED", stage="execute",
+                data={
+                    "refuted": refuted,
+                    "mesh_min": mesh_low,
+                    "mesh_max": mesh_high,
+                    "mesh_note": mesh_note,
+                    "allowance_mm": allowances,
+                },
+                next_actions=[
+                    "call catia_get_bounding_box(method='mesh') for the only bound "
+                    "this build can prove on a case like this: it is exact up to "
+                    "the chording its reply states",
+                    "or rebuild the part so its material straddles the origin, "
+                    "where the plane-gap route was verified",
+                ])
+        rows = kept
         elapsed = round((time.perf_counter() - started) * 1000, 1)
 
         # The box only exists when all six were asked for. Building it from a
@@ -5890,7 +5969,7 @@ class MeasurementTools:
         worst = max(row["bracket_mm"] for row in rows)
         # An envelope is six numbers or it is not an envelope: a box built from
         # the four that answered would have two invented sides.
-        proved = all(row["proved"] for row in rows) and not unavailable
+        proved = all(row["proved"] for row in rows) and not unavailable and not refuted
         if box is not None:
             message = (
                 f"Box from six exact extremes of '{body.Name}': x "
@@ -5917,6 +5996,25 @@ class MeasurementTools:
                 "needs all six sides, and these four must not be read as an "
                 "envelope. The reason CATIA gave: "
                 + unavailable[0]["reason"])
+        if refuted:
+            message += (
+                " REFUSED, and this is the point of the check: "
+                + envelope.describe(refuted)
+                + f". The mesh box of '{body.Name}' is "
+                + ", ".join(f"{letter} {mesh_low[index]:.6f}..{mesh_high[index]:.6f}"
+                            for index, letter in enumerate("xyz"))
+                + " mm (exact up to its chording), and a claim that far outside it "
+                "is not an extreme of this solid, however well its two readings "
+                "agreed with each other."
+                + (f" The mesh export said: {mesh_error}" if mesh_error else ""))
+        if refuted and mesh_high is not None:
+            message += (
+                " What can be said instead: the mesh box is a lower bound, so the "
+                "true extremes are at least those sides and at most one chording "
+                "beyond them - read catia_get_bounding_box(method='mesh'), whose "
+                "reply states that chording. It is not the proof the design value "
+                "wants, and it is the only honest bound this build gives on a part "
+                "where the distance operator answers a different surface.")
         if not proved:
             missed = [row["axis"] for row in rows if not row["proved"]]
             message += (
@@ -5934,6 +6032,23 @@ class MeasurementTools:
             "proved": proved,
             "exact_envelope": proved,
             "method": "plane_gap_subtraction",
+            "cross_checked_against_mesh": {
+                "verdict": ("all_consistent" if rows and not refuted
+                            else ("none_consistent" if not rows else "some_refused")),
+                "mesh_min": mesh_low,
+                "mesh_max": mesh_high,
+                "allowance_mm": allowances,
+                "note": (
+                    "every claim in 'extremes' was put against the STL mesh box: "
+                    "the mesh tessellates the surface, so it differs from the real "
+                    "box by the chord sag and nothing else, and a claim outside "
+                    "that sag is not an extreme of this solid. Agreement between "
+                    "the two plane readings proves only that the operator is "
+                    "consistent, which is how a wrong extreme was published for "
+                    "this part until 0.3.182."
+                    + (f" The mesh export failed: {mesh_error}" if mesh_error else "")),
+            },
+            **({"refuted": refuted} if refuted else {}),
             "probes": probes,
             "elapsed_ms": elapsed,
             **({"unavailable": unavailable} if unavailable else {}),
@@ -5948,8 +6063,15 @@ class MeasurementTools:
                 "then equals (plane - extreme) exactly, with slope 1, so the extreme "
                 "is a subtraction. Measured: 0.005 mm clear reads 0.005000000, and "
                 "t - gap stays 20.0000000 from t=25 down to t=20.001 on both a box "
-                "and a cylinder. Two plane positions are used, and their agreement "
-                "is the proof reported here. Bisecting 'gap == 0' instead came out "
+                "and a cylinder. Two plane positions are used, and their AGREEMENT "
+                "IS CONSISTENCY, NOT PROOF: on the 2026-12-11 report's wheel that "
+                "operator answered a surface at x=400 (planes at 330/400 reading a "
+                "0.0 gap, a point at 600 reading 200.0) while the solid ends at "
+                "322.32, so both readings agreed on a number 77.9 mm out. Every "
+                "claim is therefore put against the STL mesh box before it is "
+                "reported - see 'cross_checked_against_mesh' - and a claim outside "
+                "that box by more than its chording allowance is refused, never "
+                "published. Bisecting 'gap == 0' is not used either: it came out "
                 "0.001465 mm large on every side of a box, because the distance "
                 "solver floors at 0 under about 0.001 mm."),
         }

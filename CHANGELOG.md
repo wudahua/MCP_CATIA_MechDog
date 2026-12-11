@@ -2,6 +2,58 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.182] — 2026-12-11 · the extreme that was 78 mm wrong
+
+`catia_get_extreme_point` read an extreme by placing a datum plane outside the
+solid and subtracting the gap SPAWorkbench's plane-to-solid distance reported.
+Two plane positions were used, their agreement was printed as the proof, and the
+number was published with `proved: true`.
+
+That proof was never a proof. Agreement between two readings says the OPERATOR IS
+CONSISTENT, not that it is right: a distance solver answering the wrong surface
+answers it with slope 1, so every reading agrees and every reading is wrong. On
+the 2026-12-11 report's own wheel (`shina.CATPart`) this is what it did:
+
+    plane at x=330.0            0.0 mm gap      the solid ends at 322.32
+    plane at x=400.0            0.0 mm gap      idem
+    plane at x=401.0            1.0 mm gap      idem
+    point at (600, 0, 0)        200.0 mm        idem (the real gap is 277.7)
+
+So the operator answered as if the surface sat at x = 400. The tool reported
+`+x = 400.000000`, as PROVED, for a part whose STL mesh ends at 322.125 and whose
+design figure is 322.32 — 77.9 mm too large — while refusing `+y/-y/+z/-z` for
+that same operator's sake. The report (Q7) had asked for a route that could prove
+644.64; what it got was a number that could not be true, flagged as exact.
+
+Every claim is now put against the STL mesh before any of it is published
+(`catia_mcp/envelope.py`, pure arithmetic, 10 offline tests). The mesh tessellates
+the surface, so its box differs from the real box by the chord sag and nothing
+else — measured at 0.47–1.52 % of the extent across this project's parts — and a
+claim further out than twice that sag is not an extreme of this solid:
+
+    +x claimed 400.000000, mesh 322.125
+      -> 77.875 mm out, 4.0x the 19.328 mm allowance (0.015 x 2 x 644.25)
+      -> EXTREME_CONTRADICTED, with the mesh box and the excess as data
+    -x answered -322.320000  ->  kept: 0.195 mm out, inside the allowance
+
+The check is one-sided on purpose. The exported mesh covers every VISIBLE element
+of the document, so extra geometry can only make the box larger — which makes the
+outward test more permissive (it can never refuse a correct claim) and makes an
+inward test meaningless, so a claim inside the box is flagged, not refused.
+
+Measured on B30 2026-12-11 (`scripts/b30_v0547`, 8/8):
+
+* the wheel's `+x` is refused, naming 400.000000 / 77.875000 mm / 4.0x;
+* the wheel's `axis='all'` refuses `+x` and KEEPS `-x = -322.320000`, which is
+  the design value — the side that answers honestly still answers;
+* a 20 mm block at the origin still returns its exact 20 x 20 x 20 box, proved,
+  with `cross_checked_against_mesh.verdict = all_consistent`;
+* an R10 cylinder still returns `+x = 10.000000`, unchanged.
+
+Cost: one STL export per call (814 ms on the 593-face wheel, ~200 ms on a block).
+The tool's description now says what the check is, and its `how` field no longer
+claims that two agreeing planes prove anything.
+
 ## [0.3.181] — 2026-12-11 · the wall around a profile, and a plan that carries a selector
 
 The last item of the 2026-12-11 report that still had to be computed OUTSIDE this
