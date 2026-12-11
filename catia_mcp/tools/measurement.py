@@ -5836,9 +5836,39 @@ class MeasurementTools:
         body_ref = part.CreateReferenceFromObject(body)
 
         rows: list[dict[str, Any]] = []
+        unavailable: list[dict[str, Any]] = []
         for wanted in axes:
-            rows.append(self._extreme_along(part, spa, body_ref, wanted,
-                                            tolerance))
+            # ONE AXIS FAILING IS NOT SIX AXES FAILING (2026-12-11 report, Q7).
+            # This route rides on CATIA's plane-to-solid distance, and that
+            # operator stops answering for some directions on a body that does
+            # not reach the datum planes: measured on B30 2026-12-11, a 20 mm
+            # cube at (500,500,500) answered +z and -z and raised
+            # EXTREME_NOT_FOUND for x and y. 'all' used to abort on the first
+            # one, so two usable numbers were thrown away with the four missing
+            # ones. Now each axis stands on its own and the failures are named.
+            try:
+                rows.append(self._extreme_along(part, spa, body_ref, wanted,
+                                                tolerance))
+            except Exception as error:            # noqa: BLE001 - named below
+                if axis != "all":
+                    raise
+                unavailable.append({
+                    "axis": wanted,
+                    "code": getattr(error, "code", None),
+                    "reason": str(error).splitlines()[0][:240],
+                })
+        if not rows:
+            raise CodedError(
+                f"None of the six axes could be measured on '{body.Name}': "
+                + "; ".join(f"{item['axis']} ({item['code']})"
+                            for item in unavailable)
+                + ". Nothing was changed in the model.",
+                code="EXTREME_NOT_FOUND", stage="execute",
+                next_actions=[
+                    "catia_get_bounding_box(method='mesh') bounds the part "
+                    "without the plane-to-solid distance - a lower bound on "
+                    "curved faces, but it answers",
+                ], data={"unavailable": unavailable})
         elapsed = round((time.perf_counter() - started) * 1000, 1)
 
         # The box only exists when all six were asked for. Building it from a
@@ -5858,7 +5888,9 @@ class MeasurementTools:
 
         probes = sum(row["probes"] for row in rows)
         worst = max(row["bracket_mm"] for row in rows)
-        proved = all(row["proved"] for row in rows)
+        # An envelope is six numbers or it is not an envelope: a box built from
+        # the four that answered would have two invented sides.
+        proved = all(row["proved"] for row in rows) and not unavailable
         if box is not None:
             message = (
                 f"Box from six exact extremes of '{body.Name}': x "
@@ -5877,6 +5909,14 @@ class MeasurementTools:
                 f"{row['readings'][1]['plane_mm']:.6f} mm each subtract their gap to "
                 f"it, and the two answers differ by {row['bracket_mm']:.6f} mm "
                 f"({row['probes']} probes in {elapsed} ms).")
+        if unavailable:
+            message += (
+                " NOT MEASURED: " + ", ".join(item["axis"] for item in unavailable)
+                + " - the plane-to-solid distance answered nothing in that "
+                "direction (EXTREME_NOT_FOUND), so no box is reported: a box "
+                "needs all six sides, and these four must not be read as an "
+                "envelope. The reason CATIA gave: "
+                + unavailable[0]["reason"])
         if not proved:
             missed = [row["axis"] for row in rows if not row["proved"]]
             message += (
@@ -5896,6 +5936,9 @@ class MeasurementTools:
             "method": "plane_gap_subtraction",
             "probes": probes,
             "elapsed_ms": elapsed,
+            **({"unavailable": unavailable} if unavailable else {}),
+            **({"axes_measured": [row["axis"] for row in rows]}
+               if unavailable else {}),
             "measured": "the SOLID only: a visible surface or wireframe outside the "
                         "body is in catia_get_bounding_box's mesh box and is not in "
                         "these numbers",
@@ -6155,6 +6198,10 @@ class MeasurementTools:
 
         method, auto_note = self._auto_method(method, body)
         switch_note = ""   # set when the vertex route was refused for its cap
+        #: True when method='vertices' was asked for and there was nothing to
+        #: sweep: the box below is the mesh, and both its code and its first
+        #: sentence have to say so (2026-12-11 report, Q7).
+        vertex_fallback = False
         vertex_shortfall: dict[str, Any] | None = None
         if method in ("auto", "vertices"):
             stats: dict[str, Any] = {}
@@ -6269,18 +6316,20 @@ class MeasurementTools:
                     "above is both tighter and ~200x cheaper. Pass "
                     "allow_truncated=true if you really want the sample.)")
             if method == "vertices" and not refused and vertex_shortfall is None:
-                raise CodedError(
-                    "UNSUPPORTED_CAPABILITY: that part exposes no vertices (fully "
-                    "curved solid), so a vertex sweep cannot bound it. Use "
-                    "method='mesh'.",
-                    code="UNSUPPORTED_CAPABILITY",
-                    stage="validate",
-                    modified=False,
-                    next_actions=[
-                        "Call again with method='mesh' - this body has no vertices "
-                        "to sweep, and nothing was changed",
-                    ],
-                )
+                # A DEAD END IS NOT AN ANSWER (2026-12-11 report, Q7). This used
+                # to raise UNSUPPORTED_CAPABILITY on a fully curved solid, and the
+                # report's revolve part hit it: method='vertices' was the only
+                # route it had tried, and the refusal took away the one box that
+                # does exist. The mesh answer is a LOWER bound and says so in its
+                # first sentence, which is strictly more than "no".
+                switch_note = (
+                    " (method='vertices' found no vertex at all - a fully curved "
+                    "solid has none, which is a normal state and not a fault - so "
+                    "this is the MESH box: a lower bound, 0.5-1.5 % short on "
+                    "curved faces. The request was not ignored: it was answered by "
+                    "the only route that has an answer here.)")
+                vertex_fallback = True
+                method = "mesh"
         corners, triangles, copy_note = self._mesh_corners(part)
         # A Part document exports as ONE STL, and that STL contains every
         # VISIBLE element - surfaces, wireframe, the lot - because Body and Part
@@ -6319,10 +6368,12 @@ class MeasurementTools:
                     "an R12 cylinder - the tolerance scales with the feature, so "
                     "treat the figure as an order. Exact for a solid whose "
                     "diameter runs through a planar edge or a vertex"),
-            summary=("LOWER BOUND: the STL chords curved faces, so the true envelope "
-                     "is up to ~1.5 % larger on them (exact where the extreme point "
-                     "is a triangle vertex) - this is the TIGHTER route of the two, "
-                     "not the exact one"),
+            summary=(("method='vertices' found no vertex (a fully curved solid "
+                      "has none): this is the MESH box. " if vertex_fallback else "")
+                     + "LOWER BOUND: the STL chords curved faces, so the true "
+                     "envelope is up to ~1.5 % larger on them (exact where the "
+                     "extreme point is a triangle vertex) - this is the TIGHTER "
+                     "route of the two, not the exact one"),
             extra={"points_route": "mesh", "mesh_vertices": triangles,
                    # What these numbers describe. "the solid" was never true on
                    # this route, and on a 10 mm pad the difference was 25 mm.
@@ -6342,7 +6393,9 @@ class MeasurementTools:
                    },
                    "exact": False,
                    "exact_envelope": False,
-                   "bounds_code": ("mesh_vertex_box_short" if vertex_shortfall
+                   "bounds_code": ("vertices_unavailable_mesh_used"
+                                   if vertex_fallback else
+                                   "mesh_vertex_box_short" if vertex_shortfall
                                    else "mesh_chord"),
                    # What the vertex route said, kept because it is the reason
                    # this call is a mesh call at all.

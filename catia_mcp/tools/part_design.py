@@ -395,47 +395,78 @@ class PartDesignTools:
                                 "Extrusion height in mm, on ONE side of the sketch "
                                 "plane. For two different extents use limit1/limit2 "
                                 "instead - they are the same feature, not two pads. "
-                                "This is how a pad reaches a far face: through_all "
-                                "is refused, but its refusal now MEASURES the "
-                                "distance for you (see its own description)."
+                                "Omit it when limit_mode says where to stop; the "
+                                "one case where a number is still the right answer "
+                                "is a face that steps (see limit_mode)."
+                            ),
+                        },
+                        "limit_mode": {
+                            "type": "string",
+                            "enum": ["blind", "up_to_next", "up_to_plane"],
+                            "default": "blind",
+                            "description": (
+                                "Where the pad stops, instead of how far it runs. "
+                                "'blind' (default) uses height/limit1/limit2. "
+                                "'up_to_next' grows toward the material and ends ON "
+                                "the first face it meets - on a CURVED face the end "
+                                "face follows the curve, which is the 'extrude to "
+                                "the body' that a tread block or a rib needs. "
+                                "Measured on B30 2026-12-11: a 10x10 profile 40 mm "
+                                "off an R20 cylinder, padded toward it, added "
+                                "2021.0331 mm3 - the analytic volume trimmed by the "
+                                "cylinder's outer surface - and the same sketch "
+                                "40 mm the other way (material behind it) still "
+                                "added 2021.0331, because this mode goes to the "
+                                "face, not to the direction sign. Costs one node, "
+                                "no extra body and no boolean. 'up_to_plane' stops "
+                                "on a main datum plane (limit_plane) and does NOT "
+                                "stop at the body: measured the same day, a pad "
+                                "from z=40 down to PlaneXY added +3000.0000 "
+                                "through a plate that ends at z=10. "
+                                "NOT AVAILABLE on this build, each measured: "
+                                "up_to_last (LimitMode=2) and up_thru_next (5) both "
+                                "answered 2021.0331 on the cylinder above, i.e. the "
+                                "same first face, so nothing here goes THROUGH a "
+                                "wall; up_to_surface (4) takes a face reference and "
+                                "then fails the update. For a face that steps, give "
+                                "height= the distance to the face under the profile "
+                                "- no mode can tell two faces apart on this build."
+                            ),
+                        },
+                        "limit_plane": {
+                            "type": "string",
+                            "enum": ["xy", "yz", "zx"],
+                            "description": (
+                                "The main datum plane limit_mode='up_to_plane' "
+                                "stops on. The pad crosses whatever is in the way, "
+                                "so this is not 'to the body'. An arbitrary offset "
+                                "plane is arithmetic, not a mode: height = "
+                                "|offset - the sketch plane's coordinate|, exactly."
                             ),
                         },
                         "through_all": {
                             "type": "boolean",
                             "default": False,
                             "description": (
-                                "REFUSED, but the refusal now measures the number "
-                                "you would have had to guess. A pad has no "
-                                "'up to last' on this build: on B30 2026-12-06 a "
-                                "10x10 profile on a 30x30x10 plate's bottom face "
-                                "added the full +1000.0000 mm3 with height=10, "
-                                "while the same profile with "
-                                "FirstLimit.LimitMode=2 (catUpToLastLimit, the "
-                                "value catia_pocket uses for its working "
-                                "through_all) added nothing at dimension 0 and at "
-                                "dimension 1 alike, and the property reads back 2 "
-                                "- CATIA takes the setting and builds no material. "
-                                "So through_all=true answers with "
-                                "THROUGH_ALL_UNAVAILABLE and, in the same message, "
-                                "the MEASURED distance from this sketch's plane to "
-                                "the body's furthest point on the direction side "
-                                "(plane-gap route, 1e-6 mm), ready to pass as "
-                                "height=. Nothing is created. Why not build that "
-                                "height for you: 'the furthest point' and 'the "
-                                "last face under this profile' are the same face "
-                                "only when the body's far side is flat. Where it "
-                                "steps - the profile over a 5 mm face while "
-                                "another region reaches 15 mm - a 15 mm pad ends "
-                                "in air, and the 2026-12-06 report's version of "
-                                "that is a 200 mm rod (3631 mm3 against 1228). A "
-                                "post-build extent check cannot see it (the pad "
-                                "ends on the measured extreme by construction), "
-                                "and this build cannot measure the local face, so "
-                                "the number is reported instead of a solid that "
-                                "may be wrong. Refuses outright when the sketch "
-                                "normal is not axis-aligned (the exact extreme is "
-                                "read along x/y/z only) or the body is empty, "
-                                "naming height= as the way on."
+                                "Alias of limit_mode='up_to_next': grow toward the "
+                                "material and stop on the first face met. It is NOT "
+                                "CATIA's up-to-last, and that is measured rather "
+                                "than assumed - on B30 2026-12-11 a pad 40 mm off "
+                                "an R20 cylinder answered 2021.0331 mm3 (the "
+                                "profile trimmed by the cylinder's outer surface) "
+                                "with LimitMode 1, 2 AND 5 alike, while going "
+                                "through the cylinder would have added 5978.9669. "
+                                "So 'through' in CATIA's sense does not exist for a "
+                                "pad here; what does exist is exactly what a "
+                                "'boss / extrude to the body' asks for. The pad's "
+                                "side is decided by where the material is, so the "
+                                "requested side must hold material: when it does "
+                                "not, the call refuses with THROUGH_ALL_NO_MATERIAL "
+                                "and prints both distances (the 2026-12-06 report's "
+                                "200 mm rod was a pad pointed at air). One face "
+                                "only - a body whose far side STEPS cannot be "
+                                "expressed, and height=<distance to the face under "
+                                "the profile> is still the exact answer there."
                             ),
                         },
                         "limit1": {
@@ -1466,6 +1497,30 @@ class PartDesignTools:
                             "type": "string",
                             "description": "Feature to pattern. Defaults to last feature.",
                         },
+                        "feature_names": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": (
+                                "SEVERAL features to pattern together - a boss "
+                                "AND the hole through it, which is the seed a "
+                                "'circular pattern of the boss with its counterbore' "
+                                "names (2026-12-11 report, Q6: split into two "
+                                "patterns the geometry is right and the tree is "
+                                "not). HONEST LIMIT, measured on B30 the same day: "
+                                "CATIA's one-node form exists "
+                                "(ShapeFactory.AddNewCircPatternofList) but takes a "
+                                "Knowledgeware List object, and this build exposes "
+                                "no way to create one - the List interface is in "
+                                "KweTypeLib with Add/Item/Count but has no "
+                                "co-class, so Dispatch('List') fails and a Python "
+                                "tuple is rejected with 'The Python instance can "
+                                "not be converted to a COM object'. So this makes "
+                                "ONE NODE PER NAME, in one call, and says so. The "
+                                "reply gives each feature's own volume delta and "
+                                "the node names, so a caller comparing trees knows "
+                                "what it got."
+                            ),
+                        },
                         "radius_aligned": {
                             "type": "boolean",
                             "default": True,
@@ -1677,13 +1732,39 @@ class PartDesignTools:
                         },
                         "faces_to_remove": {
                             "type": "array",
-                            "items": {"type": "string"},
                             "minItems": 1,
+                            "items": {
+                                "anyOf": [
+                                    {"type": "string"},
+                                    {"type": "object"},
+                                ],
+                            },
                             "description": (
-                                "Indexed faces to remove and open ('Face.N' from "
-                                "catia_list_faces); the first one is the face "
-                                "CATIA's AddNewShell anchors on, so at least one "
-                                "is required."
+                                "The face(s) to remove and open. Either an indexed "
+                                "name ('Face.N' from catia_list_faces) or a "
+                                "GEOMETRIC SELECTOR, which is what makes a plan "
+                                "reproducible across machines: the same part "
+                                "answered Face.3 and Face.8 on two build paths "
+                                "(measured, 2026-12-11 report Q3), so a plan that "
+                                "carries the index silently opens a different face "
+                                "somewhere else - no error, another shape. A "
+                                "selector is matched against the same listing "
+                                "catia_list_faces prints: "
+                                "{\"type\": \"cylinder\", \"radius\": 113.85}, "
+                                "{\"type\": \"plane\", \"axis\": \"y\", "
+                                "\"offset\": 5.35} (or \"normal\": [0,1,0]), "
+                                "{\"type\": \"cone\"}, \"torus\", \"sphere\", "
+                                "\"planar\", \"cylindrical\", and optional "
+                                "\"radius_tolerance\" (default max(0.01, 0.5% of "
+                                "the radius)), \"position_tolerance\" for planes "
+                                "(default 0.01 mm) and \"match\": \"all\" to "
+                                "accept more than one hit. Zero hits and (without "
+                                "match='all') more than one hit are both REFUSED, "
+                                "with the matches listed - the report asked for "
+                                "exactly that, because 'the face with r=113.85' "
+                                "matching nothing or three things must stop the "
+                                "plan, not pick one. The reply echoes what each "
+                                "selector resolved to and how many faces matched."
                             ),
                         },
                     },
@@ -1880,6 +1961,25 @@ class PartDesignTools:
                                 "CANDIDATES for breaking - a superset, because "
                                 "this server has no dependency graph. Needs "
                                 "'feature_name' or 'names'."
+                            ),
+                        },
+                        "close_first": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "When the name is the SKETCH THIS SESSION IS "
+                                "EDITING, close it and then delete it, in one "
+                                "call. Without this the delete is refused with "
+                                "SKETCH_IS_OPEN, because CATIA answers a delete "
+                                "on an open sketch with a MODAL dialog that no "
+                                "automation can dismiss (the call hangs until a "
+                                "human clicks OK - measured on B30 2026-11-12, "
+                                "and it froze a run_plan rollback). The reply says "
+                                "the editing session ended, so a caller that had "
+                                "more to draw knows the sketch is closed. The "
+                                "2026-12-11 report asked for exactly this: its "
+                                "cleanup wanted 'close it and delete it', not two "
+                                "round trips."
                             ),
                         },
                         "cleanup_frame_datum": {
@@ -2772,7 +2872,7 @@ class PartDesignTools:
             case "catia_user_pattern":
                 return self._user_pattern(arguments)
             case "catia_circ_pattern":
-                return self._circ_pattern(arguments)
+                return self._circ_pattern_many(arguments)
             case "catia_mirror":
                 return self._mirror(arguments)
             case "catia_shell":
@@ -3508,13 +3608,61 @@ class PartDesignTools:
         symmetric = bool(args.get("symmetric", False)) or direction == "both"
         through_all = bool(args.get("through_all"))
 
-        # through_all IS ANSWERED IN ONE PLACE (0.3.179): ``_pad``, where the
-        # model can be read and the distance measured. Answering "bad argument"
-        # here would name the wrong problem - the keyword HAS no equivalent on
-        # this build, and a height beside it is moot because nothing is created.
-        if through_all:
-            return (False, 0.0, 0.0, None, str(direction).strip().lower(),
-                    bool(args.get("symmetric", False)))
+        # through_all AND limit_mode ARE ANSWERED IN ONE PLACE (0.3.180):
+        # ``_pad``, where the model can be read and the target face found. What
+        # this layer still has to do is refuse TWO ANSWERS TO ONE QUESTION - a
+        # height beside a mode, or a two-sided extent beside a mode that stops on
+        # a face - because that is arithmetic, not a document.
+        limit_mode = str(args.get("limit_mode") or "blind").strip().lower()
+        if limit_mode not in ("blind", "up_to_next", "up_to_plane"):
+            raise ArgumentRejected(
+                f"limit_mode='{args.get('limit_mode')}' is not a mode this pad "
+                "has. The three are 'blind' (use height/limit1/limit2), "
+                "'up_to_next' (stop on the first face met - measured on B30 "
+                "2026-12-11) and 'up_to_plane' (stop on a datum plane given as "
+                "limit_plane). Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate", modified=False,
+                data={"limit_mode": args.get("limit_mode"),
+                      "modes": ["blind", "up_to_next", "up_to_plane"],
+                      "not_available": {
+                          "up_to_last": "LimitMode=2 answered the same 2021.0331 "
+                                        "mm3 as up_to_next on an R20 cylinder",
+                          "up_thru_next": "LimitMode=5 answered 2021.0331 too - "
+                                          "nothing goes through a wall",
+                          "up_to_surface": "LimitMode=4 takes a face reference "
+                                           "and then fails the update"}},
+                next_actions=["Pass limit_mode='up_to_next' (or through_all=true) "
+                              "to stop on the first face met",
+                              "Pass height= to stop at a distance you measured - "
+                              "the exact answer when the far side steps"])
+        if through_all or limit_mode != "blind":
+            if through_all and limit_mode not in ("blind", "up_to_next"):
+                raise ArgumentRejected(
+                    "through_all=true means limit_mode='up_to_next', and "
+                    f"limit_mode='{limit_mode}' says where else to stop. Pass one "
+                    "of them. Nothing was created.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            if height is not None or limit1 is not None or limit2 is not None:
+                raise ArgumentRejected(
+                    f"limit_mode='{limit_mode}' already says where the pad stops, "
+                    "and height/limit1/limit2 say how far it runs - passing both "
+                    "is two answers to one question. Nothing was created. Drop "
+                    "the number: the mode ends the pad on a face, and that "
+                    "distance is then a MEASUREMENT the reply reports.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            if symmetric:
+                raise ArgumentRejected(
+                    f"limit_mode='{limit_mode}' stops on ONE face in one "
+                    "direction; symmetric='both' would need a face on each side. "
+                    "Nothing was created.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            if limit_mode == "up_to_plane" and not args.get("limit_plane"):
+                raise ArgumentRejected(
+                    "limit_mode='up_to_plane' needs 'limit_plane' ('xy', 'yz' or "
+                    "'zx'): that is the datum plane the pad stops on. Nothing was "
+                    "created.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            return (False, 0.0, 0.0, None, str(direction).strip().lower(), False)
 
         # TWO EXTENTS ON ONE FEATURE (2026-11-19 report, P1-1). `height` is the
         # one-sided form; limit1/limit2 say "this far one way, that far the
@@ -3756,6 +3904,176 @@ class PartDesignTools:
                                    if direction == "normal" else spans["near_coord"]),
         }
         return wanted, measurement
+
+    #: The dimension handed to AddNewPad for a pad whose extent is a LIMIT MODE.
+    #: AddNewPad takes a length and this build has no "no dimension" form, so the
+    #: node is born 1 mm long and LimitMode is written BEFORE the first update -
+    #: measured on B30 2026-12-11: a pad created at 1 mm and then switched to
+    #: LimitMode 1 answered 2021.0331 mm3, the trimmed prism, with no 1 mm stub
+    #: left in it. The reply reports the distance the face gave it, so this
+    #: placeholder never reaches the caller as a dimension.
+    UP_TO_DIMENSION_MM = 1.0
+
+    def _pad_up_to_plane(self, plane_key: Any, sketch: Any,
+                         direction: str) -> dict[str, Any]:
+        """Resolve limit_mode='up_to_plane' into a plane reference.
+
+        Measured on B30 2026-12-11: `Limit.LimitingElement` is the member that
+        holds the target (`Support` does not exist on this build, and the type
+        library agrees - PartTypeLib.tlb's Limit is LimitMode / Dimension /
+        LimitingElement). Written with an origin plane and LimitMode=3, a pad from
+        z=40 stopped exactly on PlaneXY: +3000.0000 mm3 through a 30x30x10 plate
+        that ends at z=10, i.e. the plane, not the body, is what it obeyed.
+
+        The one thing this cannot do is stop on a face the caller names: the same
+        property accepted a cylindrical face reference and then FAILED the update
+        (2021.0331 never happened), so `up_to_surface` is not offered.
+        """
+        key = str(plane_key or "").strip().lower()
+        axis_letter = {"xy": "z", "yz": "x", "zx": "y"}.get(key)
+        if axis_letter is None:
+            raise ArgumentRejected(
+                f"limit_plane='{plane_key}' is not a datum plane; the three are "
+                "'xy' (normal z), 'yz' (normal x) and 'zx' (normal y). Nothing "
+                "was created.", code="BAD_ARGUMENT", stage="validate",
+                modified=False)
+
+        axes = self._sketch_axes(sketch)
+        normal = None
+        origin = None
+        if axes:
+            origin, hdir, vdir = axes
+            normal = [hdir[1] * vdir[2] - hdir[2] * vdir[1],
+                      hdir[2] * vdir[0] - hdir[0] * vdir[2],
+                      hdir[0] * vdir[1] - hdir[1] * vdir[0]]
+            length = math.sqrt(sum(value * value for value in normal))
+            normal = [value / length for value in normal] if length else None
+        if normal is None or origin is None:
+            raise ArgumentRejected(
+                "limit_mode='up_to_plane' needs the sketch's own normal, and this "
+                "sketch's axis system could not be read (Sketch."
+                "GetAbsoluteAxisData answered nothing). Nothing was created. "
+                "Give height= the measured distance instead.",
+                code="UP_TO_PLANE_NO_AXIS", stage="validate", modified=False)
+        index = max(range(3), key=lambda position: abs(normal[position]))
+        off_axis = max(abs(normal[position]) for position in range(3)
+                       if position != index)
+        if "xyz"[index] != axis_letter or off_axis > 1e-6:
+            raise ArgumentRejected(
+                f"limit_mode='up_to_plane', limit_plane='{key}' cannot work on "
+                f"this sketch: Plane{key.upper()} is the {axis_letter}=0 plane and "
+                f"this sketch's normal is ({normal[0]:.6f}, {normal[1]:.6f}, "
+                f"{normal[2]:.6f}), so the pad runs PARALLEL to the plane it is "
+                "meant to stop on and would never meet it. Nothing was created. "
+                f"Use limit_plane='{'zxy'[index]}' (the plane whose normal is this "
+                "sketch's normal), or pass height= explicitly.",
+                code="UP_TO_PLANE_PARALLEL", stage="validate", modified=False,
+                data={"normal": [round(value, 9) for value in normal],
+                      "limit_plane": key})
+
+        part = self.conn.get_active_part()
+        planes = self.conn.get_origin_elements()
+        plane = planes.get(key)
+        if plane is None:
+            raise CodedError(
+                f"limit_mode='up_to_plane' could not find Plane{key.upper()} among "
+                "the part's origin elements, so no reference could be made. "
+                "Nothing was created.",
+                code="UP_TO_PLANE_MISSING", stage="execute", modified=False)
+        sketch_mm = float(origin[index])
+        return {"mode": "up_to_plane", "plane": key, "axis": axis_letter,
+                "plane_ref": part.CreateReferenceFromObject(plane),
+                "distance": abs(sketch_mm), "sketch_mm": sketch_mm,
+                "direction": direction}
+
+    def _up_to_note(self, sketch: Any, up_to: dict[str, Any],
+                    added: float) -> str:
+        """What the mode did, in the numbers that make it checkable."""
+        if up_to["mode"] == "up_to_next":
+            measured = up_to["measurement"]
+            text = (
+                f" The pad grew toward the material and ended on the first face it "
+                f"met: it could reach at most {float(up_to['distance']):.6f} mm "
+                f"(the body's {measured['axis']} far extreme at "
+                f"{float(measured['far_coord_for_side']):.6f} from this sketch's "
+                f"plane at {float(measured['plane_mm']):.6f}). This is ONE face, not "
+                "CATIA's up-to-last: measured on B30 2026-12-11, LimitMode 1, 2 and "
+                "5 all stopped at the same face (2021.0331 mm3 on an R20 cylinder, "
+                "where passing through would have added 5978.9669).")
+        else:
+            text = (
+                f" The pad stops on Plane{str(up_to['plane']).upper()} "
+                f"({up_to['axis']}=0, this sketch is at "
+                f"{float(up_to['sketch_mm']):.6f}): it crosses whatever is in the "
+                "way, so this is a plane, not a body - a face is limit_mode="
+                "'up_to_next' or a measured height=.")
+        if up_to["mode"] == "up_to_next":
+            parsed = self._recorded_profile(sketch)
+            if parsed is not None and parsed[0] > 0:
+                reached = added / parsed[0]
+                text += (
+                    f" Added {added:.1f} mm3 over {parsed[0]:.3f} mm2 of profile, "
+                    f"i.e. the pad travelled {reached:.6f} mm of the "
+                    f"{float(up_to['distance']):.6f} mm it was allowed: less means "
+                    "the face it stopped on is nearer than the far extreme, which "
+                    "is what a curved or stepped face does to the prism.")
+        return text
+
+    def _up_to_rejected(self, part: Any, body: Any, pad: Any, sketch: Any,
+                        up_to: dict[str, Any], insert: Any, update_error: Any,
+                        before: float | None, after: float | None,
+                        requested_name: Any) -> None:
+        """A mode that stopped on nothing: take the node out and say where it looked."""
+        sketch_name = getattr(sketch, "Name", None)
+        gone = self._remove_feature(part, pad, body)
+        survived = self._sketch_present(part, sketch)
+        recovery, sketch_usable = self._recover_lost_sketch(
+            part, body, sketch_name, survived, requested=requested_name)
+        stayed = (f"Volume stayed {before:.1f} mm3." if before is not None
+                  else "The volume could not be measured.")
+        if up_to["mode"] == "up_to_next":
+            measured = up_to["measurement"]
+            where = (
+                f"The body's {measured['axis']} extent is "
+                f"{float(measured['low_mm']):.6f}..{float(measured['high_mm']):.6f} "
+                f"and this sketch's plane sits at "
+                f"{float(measured['plane_mm']):.6f}, so the {up_to['direction']} "
+                f"side had {float(up_to['distance']):.6f} mm of material in front of "
+                "it - the pre-check passed and the pad still added nothing.")
+            causes = (
+                " Two things do this: the profile does not overlap the material it "
+                "is pointed at (a sketch whose outline sits BESIDE the body rather "
+                "than in front of it), or the profile is not closed - "
+                "catia_close_sketch reports every endpoint and gap it can see.")
+        else:
+            where = (
+                f"Plane{str(up_to['plane']).upper()} is {float(up_to['distance']):.6f}"
+                f" mm from this sketch's plane, so the pad had somewhere to end.")
+            causes = (
+                " The usual cause is the profile: an open outline, or one that "
+                "crosses itself, builds no material whatever the limit - "
+                "catia_close_sketch names the gap.")
+        raise FeatureRejected(
+            f"catia_pad(limit_mode='{up_to['mode']}') built no material and was "
+            "rolled back"
+            + ("" if gone else " (the dead feature could NOT be deleted - close the "
+                               "document without saving)")
+            + f". {stayed} {where}{causes}"
+            + (f" Original error: {update_error}" if update_error else ""),
+            rolled_back=gone,
+            next_actions=(
+                ["Draw the sketch again before retrying: CATIA took it with the "
+                 "rollback and it could not be rebuilt from its record"]
+                if not sketch_usable else
+                ["Check that the profile covers material on the side it is "
+                 "pointed at - catia_list_faces shows the body's faces, and "
+                 "catia_measure_distance reads the one in front of the sketch",
+                 "height= is always available and needs no face to stop on"]
+            ),
+            code="UP_TO_NO_MATERIAL",
+            data={"limit_mode": up_to["mode"],
+                  "direction": up_to.get("direction")},
+        )
 
     # ── building a feature at a chosen place in the history ─────────────
     #
@@ -4052,60 +4370,43 @@ class PartDesignTools:
         # direction instead of at the sketch.
         self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)))
 
+        # WHERE THE PAD STOPS, INSTEAD OF HOW FAR IT RUNS (0.3.180).
+        #
+        # 0.3.179 refused through_all and measured the distance for the caller,
+        # because the only probe behind that refusal had the pad pointed at AIR
+        # (its 200 mm rod). The 2026-12-11 report supplied the missing cell: a pad
+        # in air pointing at a CURVED face. Measured on B30 2026-12-11, a 10x10
+        # profile 40 mm off an R20 cylinder, one document per mode:
+        #   LimitMode 0 (blind)        +100.0000   (the 1 mm dimension)
+        #   LimitMode 1 (up_to_next)   +2021.0331  the prism TRIMMED by the
+        #                                          cylinder (analytic 2021.0337)
+        #   LimitMode 2 (up_to_last)   +2021.0331  the same - not 5978.9669
+        #   LimitMode 5 (up_thru_next) +2021.0331  the same
+        # and the same sketch 40 mm the other way round (material behind it)
+        # still answered 2021.0331: the mode goes to the FACE, not to the
+        # direction sign. So "up to next" is real here, "up to last / through"
+        # is not, and a face reference for up_to_surface (LimitMode=4) is taken
+        # and then fails the update. LimitMode=3 with a datum plane in
+        # Limit.LimitingElement DOES work: a pad from z=40 to PlaneXY added
+        # exactly +3000.0000, through a plate that ends at z=10.
+        limit_mode = str(args.get("limit_mode") or "blind").strip().lower()
         if through_all:
-            # MEASURED, THEN REFUSED (0.3.179). 0.3.178 refused the keyword and
-            # left the caller to measure the number by hand, which is the step
-            # this version removes. It does NOT enable the keyword, and the reason
-            # is the check it would need: the height would be "distance to the
-            # body's furthest point", and the FACE UNDER THE PROFILE can be
-            # nearer than that - on a stepped body the pad then runs into air and
-            # the part grows a rod (the 2026-12-06 report's 200 mm rod, 3631 mm3
-            # against 1228). A post-build extent check cannot see it: the pad ends
-            # ON the measured extreme by construction, so the extent never grows.
-            # Local-face verification is not available on this build, so the
-            # honest answer is the number plus the sentence that says which face
-            # it is - and the refusal, so no wrong solid is built on the way.
-            measured_height, measurement = self._pad_through_all(
+            limit_mode = "up_to_next"
+        up_to: dict[str, Any] | None = None
+        if limit_mode == "up_to_next":
+            # The side is the model's to decide, so the model is asked first:
+            # _pad_through_all refuses when the requested side holds no material
+            # and prints both distances (the 200 mm rod, caught before anything
+            # is built). Its distance is the prism's upper bound - a pad cannot
+            # reach further than the body's far extreme.
+            distance, measurement = self._pad_through_all(
                 part, body, sketch, direction)
-            raise CodedError(
-                "catia_pad(through_all=true) is still REFUSED on this build, but "
-                "the number it leaves to you is now MEASURED, not guessed: "
-                f"{measured_height:.6f} mm, the distance from this sketch's plane "
-                f"({measurement['axis']}={float(measurement['plane_mm']):.6f}) to "
-                f"the body's furthest point on the {direction} side "
-                f"({measurement['axis']}="
-                f"{float(measurement['far_coord_for_side']):.6f}; the body spans "
-                f"{measurement['axis']} {float(measurement['low_mm']):.6f}.."
-                f"{float(measurement['high_mm']):.6f} mm). Nothing was created. "
-                "WHY NOT JUST BUILD IT: a pad has no up-to-last here "
-                "(FirstLimit.LimitMode=2 builds no material at any dimension and "
-                "reads back 2 - measured B30 2026-12-06), and 'the body's furthest "
-                "point' is not the same face as 'the last face under this "
-                "profile'. On a body whose far side steps, the two differ and the "
-                "pad ends in air - the rod the 2026-12-06 report grew at 200 mm "
-                "(3631 mm3 against its 1228). This build cannot tell those faces "
-                "apart, so it prints the one it can measure instead of building "
-                "the wrong solid. If your profile sits over the face at that "
-                f"distance, pass height={measured_height:.6f}; if it sits over a "
-                "nearer face, pass that distance instead - catia_measure_distance "
-                "reads it from the same plane.",
-                code="THROUGH_ALL_UNAVAILABLE", stage="execute", modified=False,
-                data={"keyword": "through_all",
-                      "measured_mm": round(measured_height, 6),
-                      "axis": measurement["axis"],
-                      "plane_mm": measurement["plane_mm"],
-                      "low_mm": measurement["low_mm"],
-                      "high_mm": measurement["high_mm"],
-                      "direction": direction,
-                      "control_mm3": 1000.0, "through_all_mm3": 0.0},
-                next_actions=[
-                    f"Pass height={measured_height:.6f} when that is the face "
-                    "under your profile - it is this body's furthest point along "
-                    "the normal, measured at 1e-6 mm",
-                    "catia_measure_distance reads the face under the profile from "
-                    "the sketch plane when the two differ",
-                ])
-
+            up_to = {"mode": "up_to_next", "distance": distance,
+                     "measurement": measurement, "plane_ref": None,
+                     "direction": direction}
+        elif limit_mode == "up_to_plane":
+            up_to = self._pad_up_to_plane(args.get("limit_plane"), sketch,
+                                          direction)
         # CATIA's IsSymmetric is a *mirrored extent*: each side gets the full
         # dimension, so the solid comes out 2x thick. Measured on V5-6R2020 B30
         # (r=10 pad, height=10 -> y -10..+10, 6283.19 mm3). The documented
@@ -4135,6 +4436,17 @@ class PartDesignTools:
                 pad.SecondLimit.Dimension.Value = second_side
             if direction == "reverse":
                 pad.DirectionOrientation = 1
+        elif up_to is not None:
+            # A blind node first, because AddNewPad wants a dimension, and the
+            # mode is written on it BEFORE the first update, so CATIA never
+            # builds the 1 mm stub. 1.0 mm is a placeholder, not a length: the
+            # reply reports the distance the face actually ended it at.
+            pad = sf.AddNewPad(sketch, self.UP_TO_DIMENSION_MM)
+            if direction == "reverse":
+                pad.DirectionOrientation = 1
+            pad.FirstLimit.LimitMode = (3 if up_to["mode"] == "up_to_plane" else 1)
+            if up_to["mode"] == "up_to_plane":
+                pad.FirstLimit.LimitingElement = up_to["plane_ref"]
         else:
             pad = sf.AddNewPad(sketch, height / 2.0 if symmetric else height)
 
@@ -4154,10 +4466,16 @@ class PartDesignTools:
         # Removing that probe also took the caller's sketch with it, so the retry
         # the message discouraged could not even run.
         flipped = False
+        if up_to is not None and took is False:
+            # NOT FLIPPED: the mode ignores the direction sign (measured - the
+            # same 2021.0331 both ways round), so flipping is not the question.
+            # "Nothing grew" has its own answer for a mode that stops on a face.
+            self._up_to_rejected(part, body, pad, sketch, up_to, insert,
+                                 update_error, before, after, requested_name)
         # NOT FLIPPED when the two extents were given: 'limit1 one way, limit2
         # the other' is an explicit statement about both sides, and swapping them
         # would silently hand back the mirror image of what was asked for.
-        if took is False and not symmetric and not two_sided:
+        if took is False and up_to is None and not symmetric and not two_sided:
             pad.DirectionOrientation = 0 if direction == "reverse" else 1
             # _update_placed, not _try_update: when the pad was INSERTED, its
             # effect only exists after the whole part has been rebuilt, so the
@@ -4252,7 +4570,10 @@ class PartDesignTools:
             )
 
         self.conn.refresh_display()
-        if two_sided:
+        if up_to is not None:
+            span = ("to the first face met" if up_to["mode"] == "up_to_next"
+                    else f"to Plane{str(up_to['plane']).upper()}")
+        elif two_sided:
             span = (f"{first_side:.3f} mm one way + {second_side:.3f} mm the "
                     f"other (total {first_side + second_side:.3f} mm)")
         else:
@@ -4275,8 +4596,11 @@ class PartDesignTools:
             note = (f" Volume {before:.1f} -> {after:.1f} mm3 "
                     f"(delta {gain:+.1f}).")
             if gain > 0:
-                sweep = (first_side + second_side) if two_sided else height
-                note += self._pad_profile_note(sketch, sweep, gain)
+                if up_to is not None:
+                    note += self._up_to_note(sketch, up_to, gain)
+                else:
+                    sweep = (first_side + second_side) if two_sided else height
+                    note += self._pad_profile_note(sketch, sweep, gain)
         if update_error is not None:
             note += (" (CATIA raised during the update, but the solid did grow "
                      "and the feature is kept.)")
@@ -4290,6 +4614,49 @@ class PartDesignTools:
             note += self._verify_insertion(part, body, [pad], insert)
         return (f"Pad created: {span} ({direction}). Feature: '{pad.Name}'"
                 f"{note}{append_note}")
+
+    def _recorded_profile(self, sketch: Any) -> tuple[float, list[str]] | None:
+        """The sketch's area from the DRAWING record, when the record can say it.
+
+        Only rectangles and circles: an arc or a spline is stored as points, and
+        an area computed from a chord would be a number nobody measured. The
+        record is written by this server's own sketching tools, so a sketch drawn
+        elsewhere answers None - which every caller treats as "no note" rather
+        than as "zero".
+        """
+        try:
+            name = str(sketch.Name)
+            document = str(self.conn.active_document.Name)
+        except Exception:  # noqa: BLE001 - a note, not a measurement
+            return None
+        record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
+            f"{document}::{name}") or {}
+        elements = record.get("elements") or []
+        total = 0.0
+        shapes: list[str] = []
+        for element in elements:
+            kind = str(element.get("kind"))
+            if kind == "rectangle":
+                width = abs(float(element.get("x2", 0.0))
+                            - float(element.get("x1", 0.0)))
+                depth = abs(float(element.get("y2", 0.0))
+                            - float(element.get("y1", 0.0)))
+                if width <= 0 or depth <= 0:
+                    return None
+                total += width * depth
+                shapes.append(f"{width:g} x {depth:g}")
+            elif kind == "circle":
+                radius = float(element.get("radius", 0.0) or 0.0)
+                if radius <= 0:
+                    return None
+                total += math.pi * radius * radius
+                shapes.append(f"circle D{2 * radius:g}")
+            else:
+                # An arc or a spline: the record holds its points, not its area.
+                return None
+        if total <= 0 or not shapes:
+            return None
+        return total, shapes
 
     def _pad_profile_note(self, sketch: Any, sweep: float, added: float) -> str:
         """How much of the pad's OWN prism the body actually gained.
@@ -4316,40 +4683,10 @@ class PartDesignTools:
         spline in the profile a number here would be invention. Several contours
         are summed, and the note says the sum double-counts an overlap.
         """
-        try:
-            name = str(sketch.Name)
-            document = str(self.conn.active_document.Name)
-        except Exception:  # noqa: BLE001 - a note, not a measurement
+        parsed = self._recorded_profile(sketch)
+        if parsed is None or sweep <= 0 or added <= 0:
             return ""
-        record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
-            f"{document}::{name}") or {}
-        elements = record.get("elements") or []
-        if not elements or sweep <= 0 or added <= 0:
-            return ""
-        total = 0.0
-        shapes: list[str] = []
-        for element in elements:
-            kind = str(element.get("kind"))
-            if kind == "rectangle":
-                width = abs(float(element.get("x2", 0.0))
-                            - float(element.get("x1", 0.0)))
-                depth = abs(float(element.get("y2", 0.0))
-                            - float(element.get("y1", 0.0)))
-                if width <= 0 or depth <= 0:
-                    return ""
-                total += width * depth
-                shapes.append(f"{width:g} x {depth:g}")
-            elif kind == "circle":
-                radius = float(element.get("radius", 0.0) or 0.0)
-                if radius <= 0:
-                    return ""
-                total += math.pi * radius * radius
-                shapes.append(f"circle D{2 * radius:g}")
-            else:
-                # An arc or a spline: the record holds its points, not its area.
-                return ""
-        if total <= 0:
-            return ""
+        total, shapes = parsed
         prism = total * sweep
         if len(shapes) == 1:
             profile = f"Profile: {shapes[0]} = {total:.3f} mm2, sweep {sweep:g} mm"
@@ -8720,6 +9057,51 @@ class PartDesignTools:
                 ) from None
         return shapes.Item(shapes.Count)
 
+    def _circ_pattern_many(self, args: dict[str, Any]) -> str:
+        """One call, one pattern NODE per seed (see feature_names in the schema).
+
+        CATIA's single-node form takes a Knowledgeware `List`, and this build has
+        no way to make one: measured on B30 2026-12-11, the List interface exists
+        in KweTypeLib (Add / Item / Count / Remove) with no co-class to create it,
+        Dispatch('List') fails, and passing a Python tuple or list to
+        AddNewCircPatternofList answers "The Python instance can not be converted
+        to a COM object". So the honest shape is N nodes, said out loud.
+        """
+        names = args.get("feature_names")
+        if not names:
+            return self._circ_pattern(args)
+        if not isinstance(names, list) or any(not isinstance(item, str)
+                                              for item in names):
+            raise ArgumentRejected(
+                "feature_names must be a list of feature names, e.g. "
+                "['凸台.1', '凹槽.1']. Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate", modified=False)
+        if len(names) == 1:
+            return self._circ_pattern({**args, "feature_name": names[0]})
+        lines: list[str] = []
+        done: list[str] = []
+        for name in names:
+            try:
+                reply = self._circ_pattern({**args, "feature_name": name,
+                                            "feature_names": None})
+            except Exception as error:            # noqa: BLE001 - reported
+                lines.append(f"{name}: FAILED - {str(error).splitlines()[0][:220]}")
+                break
+            done.append(name)
+            lines.append(f"{name}: {reply}")
+        head = (f"Circular pattern of {len(done)} of {len(names)} feature(s) - "
+                f"{', '.join(done) or 'none'} - built as {len(done)} NODE(S), one "
+                "per feature:")
+        tail = (" This is not one node: CATIA's single-node list form "
+                "(AddNewCircPatternofList) takes a Knowledgeware List object, and "
+                "this build exposes no way to create one (measured on B30 "
+                "2026-12-11: the List interface is in KweTypeLib with no "
+                "co-class, Dispatch('List') fails, and a Python tuple is refused "
+                "as 'not a COM object'). The geometry is the report's requirement "
+                "- the counterbore is copied with the boss - and the tree holds "
+                f"{len(done)} nodes instead of 1.")
+        return head + "\n  " + "\n  ".join(lines) + tail
+
     def _circ_pattern(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
@@ -9256,13 +9638,22 @@ class PartDesignTools:
             # thickness=0.001 + external=5 and left a 10.4 mm3 inner membrane on a
             # 10 400 mm2 wall - right answer, wrong semantics).
             pass
-        faces = args.get("faces_to_remove") or []
-        if not faces:
+        requested = args.get("faces_to_remove") or []
+        if not requested:
             raise ArgumentRejected(
-                "catia_shell requires 'faces_to_remove' with at least one "
-                "indexed face name ('Face.N' from catia_list_faces): "
+                "catia_shell requires 'faces_to_remove' with at least one face - "
+                "an indexed name ('Face.N' from catia_list_faces) or a geometric "
+                "selector such as {\"type\": \"cylinder\", \"radius\": 113.85}: "
                 "AddNewShell's first parameter is the face to remove."
             )
+        # A SELECTOR, NOT AN INDEX (2026-12-11 report, Q3). Resolved here, before
+        # the factory, because a selector that matches nothing - or three faces -
+        # has to stop the call rather than pick one. The report's part answered
+        # Face.3 on one build path and Face.8 on another: an index in a plan is a
+        # silent wrong face on the next machine.
+        faces, selector_report = self._select_faces(
+            self._topo_measure(part),
+            self._topology_cells("Face", body)[0], list(requested))
         # The volume on both sides of the cut, like every other feature here.
         # shell was the one Part Design tool that answered without it, so a caller
         # verifying "a 5 mm outward wall on a 60x40x40 box" (the case that is
@@ -9292,6 +9683,14 @@ class PartDesignTools:
         except Exception:
             pass
         note = f" (could not add: {', '.join(skipped)})" if skipped else ""
+        resolved = ""
+        if selector_report:
+            resolved = " Selected by geometry: " + "; ".join(
+                f"{json.dumps(entry['selector'], ensure_ascii=False)} -> "
+                f"{', '.join(entry['resolved'])}"
+                + (f" ({entry['matched']} matched, all used)"
+                   if entry["matched"] > 1 else " (1 matched)")
+                for entry in selector_report) + "."
         after, _after_note = self._volume_probe(part, body)
         if before is not None and after is not None:
             gain = after - before
@@ -9302,7 +9701,8 @@ class PartDesignTools:
                      "wall is reported on CATIA's return alone.")
         return (
             f"Shell created: {self._shell_wall_text(thickness, external)}, removed "
-            f"{len(faces) - len(skipped)} face(s){note} Feature: '{shell.Name}'"
+            f"{len(faces) - len(skipped)} face(s){note}{resolved} "
+            f"Feature: '{shell.Name}'"
         )
 
     @staticmethod
@@ -10267,6 +10667,50 @@ class PartDesignTools:
         # run_plan rollback hung there). This used to be diagnosed in the
         # `except` below, i.e. after the dialog. Asking first costs one attribute
         # read and the dialog never appears.
+        closed_first = ""
+        if kind == "sketch" and args.get("close_first"):
+            # CLOSE AND DELETE IN ONE CALL (2026-12-11 report, Q8). The refusal
+            # below is right - a delete on the sketch being edited puts up a
+            # modal dialog - but "close it and call me again" is a round trip the
+            # caller has to make mid-plan. close_first is that round trip done
+            # here, and the reply says the editing session ended, because that is
+            # the thing a caller cannot see from the outside.
+            open_sketch = getattr(self.conn, "open_sketch", None)
+            if open_sketch and str(open_sketch) == str(target):
+                # `conn.open_sketch` is the NAME of the open sketch, not the
+                # object (measured 2026-12-11: it is a str, and CloseEdition on
+                # it raised 'str object has no attribute'). The object is found
+                # by name in the body the delete is about to look in, which is
+                # the same lookup _sketch_consumers uses.
+                part_obj = self.conn.get_active_part()
+                sketch_obj = None
+                for index in range(1, int(part_obj.Bodies.Count) + 1):
+                    body_candidate = part_obj.Bodies.Item(index)
+                    try:
+                        sketch_obj = body_candidate.Sketches.Item(str(target))
+                        break
+                    except Exception:              # noqa: BLE001 - not this body
+                        continue
+                if sketch_obj is None:
+                    raise CodedError(
+                        f"'{target}' is the sketch this session is editing (the "
+                        "connection says so), but it could not be found in any "
+                        "body to close it - its body may hold it under another "
+                        "name after a rebuild. Nothing was deleted. Run "
+                        "catia_close_sketch, then delete it by the name "
+                        "catia_list_features prints.",
+                        code="CLOSE_FIRST_NOT_FOUND", stage="execute",
+                        modified=False)
+                sketch_obj.CloseEdition()
+                try:
+                    part_obj.UpdateObject(sketch_obj)
+                except Exception:                  # noqa: BLE001 - still closed
+                    pass
+                self.conn.open_sketch = None
+                closed_first = (f" '{target}' was CLOSED first (it was the sketch "
+                                "this session was editing, and CATIA will not "
+                                "delete an open one) - anything drawn into it since "
+                                "the last save is now closed into the model.")
         if kind == "sketch":
             open_sketch = getattr(self.conn, "open_sketch", None)
             if open_sketch and str(open_sketch) == str(target):
@@ -10462,7 +10906,8 @@ class PartDesignTools:
                     part.Update()
                 except Exception:  # noqa: BLE001 - the caller's own update reports
                     pass
-            return self._deleted_message(kind, target, before, args)
+            message = self._deleted_message(kind, target, before, args)
+            return (message + closed_first) if closed_first else message
         try:
             part.Update()
         except Exception as e:
@@ -10504,6 +10949,10 @@ class PartDesignTools:
             message += self._cleanup_after_sketch(
                 target, args.get("cleanup_frame_datum", "auto"),
                 datum=self._deleted_sketch_datums.pop(target, None))
+        if closed_first:
+            # Said LAST and in full: a caller that had more to draw has to learn
+            # that the editing session ended, and that is not a footnote.
+            message += closed_first
         return message
 
     def _cleanup_after_sketch(self, sketch_name: str, mode: Any,
@@ -14606,6 +15055,238 @@ class PartDesignTools:
         return cells, len(cells)
 
     @staticmethod
+    def _face_kind(entry: dict[str, Any]) -> tuple[str, str]:
+        """The analytic kind of a face, and the evidence it was read from.
+
+        ``Face.Type`` is only honest for two of the four kinds: it answers
+        "PlanarFace" and "CylindricalFace", and plain "Face" for everything else
+        (``catFaceTypeOther``). The 2026-12-11 report's acceptance list needed
+        planar 11 / cylindrical 16 / conical 18 / toroidal 17 and got
+        ``{"other": {"Face": 2}}`` instead, which is not a count of anything.
+
+        MEASURED on B30 2026-12-11, one document per kind, via
+        `Measurable` on the face's own reference:
+
+        ==========  ==========  =======  =======
+        kind        Face.Type   Radius   Angle
+        ==========  ==========  =======  =======
+        planar      PlanarFace  raises   raises
+        cylindrical Cylindrical 20.0     raises
+        conical     Face        RAISES   360.0
+        toroidal    Face        raises   raises   (fillet on a rim)
+        spherical   Face        20.0     raises   (shaft of a semicircle)
+        ==========  ==========  =======  =======
+
+        So a "Face" that answers Angle is conical, one that answers Radius is
+        spherical, and one that answers neither is the torus a fillet leaves.
+        The last two are INFERRED, not typed by CATIA: a full torus might answer
+        Angle the way a cone does, which is why the census labels these buckets
+        and prints the evidence instead of asserting the word "torus".
+        """
+        raw = str(entry.get("type") or "Face")
+        word = raw[:-4].lower() if raw.lower().endswith("face") else raw.lower()
+        if word == "planar":
+            return "planar", "Face.Type"
+        if word == "cylindrical":
+            return "cylindrical", "Face.Type"
+        if word in ("conical", "toroidal", "spherical"):
+            return word, "Face.Type"
+        if entry.get("angle_deg") is not None:
+            return "conical", "Measurable.Angle"
+        if entry.get("radius_mm") is not None:
+            return "spherical", "Measurable.Radius"
+        return "toroidal", "Face.Type=Face, neither Radius nor Angle reads"
+
+    #: What a selector's "type" word means in this file's vocabulary.
+    _SELECTOR_KINDS = {
+        "plane": "planar", "planar": "planar", "flat": "planar",
+        "cylinder": "cylindrical", "cylindrical": "cylindrical",
+        "cone": "conical", "conical": "conical",
+        "torus": "toroidal", "toroidal": "toroidal",
+        "sphere": "spherical", "spherical": "spherical",
+    }
+
+    @staticmethod
+    def _selector_facts(selectors: list[Any]) -> dict[str, bool]:
+        """Which face facts the selectors actually need read."""
+        need = {"kind": False, "radius": False, "angle": False,
+                "position": False, "area": False}
+        for selector in selectors:
+            if not isinstance(selector, dict):
+                continue
+            if selector.get("type"):
+                need["kind"] = True
+            if selector.get("radius") is not None:
+                need["radius"] = True
+            if selector.get("area_mm2") is not None:
+                need["area"] = True
+            if (selector.get("axis") is not None or selector.get("normal")
+                    or selector.get("offset") is not None):
+                need["position"] = True
+        # A conical / toroidal / spherical selector can only be answered from
+        # Radius and Angle, because Face.Type calls all three "Face".
+        for selector in selectors:
+            if not isinstance(selector, dict):
+                continue
+            if PartDesignTools._SELECTOR_KINDS.get(
+                    str(selector.get("type") or "").lower()) in (
+                        "conical", "toroidal", "spherical"):
+                need["radius"] = need["angle"] = True
+        return need
+
+    @staticmethod
+    def _selector_hits(selector: dict[str, Any],
+                       facts: dict[str, Any]) -> bool:
+        """Whether one face, as read, is the face this selector names."""
+        kind = PartDesignTools._SELECTOR_KINDS.get(
+            str(selector.get("type") or "").lower())
+        if kind is not None and facts.get("kind") != kind:
+            return False
+        radius = selector.get("radius")
+        if radius is not None:
+            have = facts.get("radius_mm")
+            if have is None:
+                return False
+            tolerance = selector.get("radius_tolerance")
+            if tolerance is None:
+                # Half a percent of the radius, with a 0.01 mm floor - the same
+                # pair catia_sketch_profile uses for a radius that arrives as two
+                # numbers, and for the same reason: an absolute 1e-6 on a 113 mm
+                # radius demands more than the model can hold.
+                tolerance = max(0.01, 0.005 * abs(float(radius)))
+            if abs(float(have) - float(radius)) > float(tolerance):
+                return False
+        area = selector.get("area_mm2")
+        if area is not None:
+            have = facts.get("area_mm2")
+            if have is None:
+                return False
+            tolerance = float(selector.get("area_tolerance") or 0.5)
+            if abs(float(have) - float(area)) > tolerance:
+                return False
+        normal = selector.get("normal")
+        if normal is not None:
+            have = facts.get("normal")
+            if have is None:
+                return False
+            dot = sum(float(a) * float(b) for a, b in zip(normal, have))
+            length = (math.sqrt(sum(float(a) ** 2 for a in normal))
+                      * math.sqrt(sum(float(b) ** 2 for b in have)))
+            # A face normal's SIGN is not guaranteed outward (measured: the
+            # bottom face of a plain block pointed inward), so the selector
+            # compares the LINE the face lies in, not the arrow.
+            if length <= 0 or abs(dot) / length < 0.999:
+                return False
+        axis = str(selector.get("axis") or "").lower()
+        offset = selector.get("offset")
+        if offset is not None:
+            if axis not in ("x", "y", "z"):
+                raise ArgumentRejected(
+                    "A face selector with 'offset' also needs 'axis' ('x', 'y' "
+                    "or 'z'): the plane x=5.35 and the plane y=5.35 are different "
+                    "faces. Nothing was created.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            centre = facts.get("centroid")
+            if centre is None or len(centre) < 3:
+                return False
+            tolerance = float(selector.get("position_tolerance") or 0.01)
+            position = float(centre["xyz".index(axis)])
+            if abs(position - float(offset)) > tolerance:
+                return False
+        return True
+
+    def _select_faces(self, spa: Any, cells: list[Any],
+                      selectors: list[Any]) -> tuple[list[str], list[dict]]:
+        """Turn names AND geometric selectors into Face.N names.
+
+        The 2026-12-11 report's Q3: a plan that carries "Face.3" is not
+        reproducible, because the same part answered Face.3 on one build path and
+        Face.8 on another (measured by the reporter), and the wrong face opens
+        silently. A selector is a statement about the geometry, so it survives -
+        and it FAILS LOUDLY when it stops describing anything, which is the whole
+        point: zero matches and (unless match='all') more than one are refusals.
+        """
+        need = self._selector_facts(selectors)
+        if not any(need.values()) and all(isinstance(item, str)
+                                          for item in selectors):
+            return [str(item) for item in selectors], []
+
+        names: list[str] = []
+        report: list[dict] = []
+        for selector in selectors:
+            if isinstance(selector, str):
+                names.append(selector)
+                report.append({"selector": selector, "resolved": [selector],
+                               "matched": 1, "by": "name"})
+                continue
+            if not isinstance(selector, dict):
+                raise ArgumentRejected(
+                    f"faces_to_remove entry {selector!r} is neither a face name "
+                    "('Face.N') nor a selector object. Nothing was created.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            hits: list[str] = []
+            for index, cell in enumerate(cells, start=1):
+                try:
+                    facts: dict[str, Any] = {"type": str(cell.Type)}
+                except Exception:              # noqa: BLE001 - unreadable: skip
+                    continue
+                if need["kind"] or need["radius"] or need["angle"]:
+                    try:
+                        measurable = spa.GetMeasurable(cell.Reference)
+                    except Exception:          # noqa: BLE001
+                        measurable = None
+                    if need["radius"]:
+                        try:
+                            facts["radius_mm"] = float(measurable.Radius)
+                        except Exception:      # noqa: BLE001 - no radius here
+                            pass
+                    if need["angle"] and "radius_mm" not in facts:
+                        try:
+                            facts["angle_deg"] = float(measurable.Angle)
+                        except Exception:      # noqa: BLE001
+                            pass
+                    facts["kind"] = self._face_kind(facts)[0]
+                if need["position"] or need["area"]:
+                    if need["area"]:
+                        area = self._cell_measure(spa, cell, "Area")
+                        if area is not None:
+                            facts["area_mm2"] = round(float(area), 6)
+                    if need["position"]:
+                        facts.update(self._face_geometry(spa, cell))
+                if self._selector_hits(selector, facts):
+                    hits.append(f"Face.{index}")
+            if not hits:
+                raise ArgumentRejected(
+                    f"No face matches this selector: {json.dumps(selector, ensure_ascii=False)}. "
+                    f"The body has {len(cells)} face(s); catia_list_faces lists "
+                    "each one's type, radius_mm, area_mm2 and centroid, and its "
+                    "group_by='radius' gives the buckets in one call. Nothing was "
+                    "created - a selector that stops matching must stop the plan, "
+                    "not open a different face.",
+                    code="SELECTOR_NO_MATCH", stage="validate", modified=False,
+                    data={"selector": selector, "faces": len(cells)},
+                    next_actions=[
+                        "catia_list_faces(group_by='radius') prints the buckets "
+                        "the selector has to be written against",
+                        "An index ('Face.N') is accepted too, but it is the thing "
+                        "that does not survive a rebuild on another machine",
+                    ])
+            if len(hits) > 1 and not selector.get("match") == "all":
+                raise ArgumentRejected(
+                    f"This selector matches {len(hits)} faces "
+                    f"({', '.join(hits[:8])}"
+                    + (f" and {len(hits) - 8} more" if len(hits) > 8 else "")
+                    + f"). Add 'match': 'all' if every one of them is meant, or "
+                    "tighten it (radius / area_mm2 / offset). Nothing was created.",
+                    code="SELECTOR_AMBIGUOUS", stage="validate", modified=False,
+                    data={"selector": selector, "matches": hits})
+            chosen = hits if selector.get("match") == "all" else hits[:1]
+            names.extend(chosen)
+            report.append({"selector": selector, "resolved": chosen,
+                           "matched": len(hits), "by": "geometry"})
+        return names, report
+
+    @staticmethod
     def _face_census(faces: list[dict[str, Any]],
                      raw_total: int | None = None) -> dict[str, Any]:
         """Faces grouped by analytic type, with count and area per bucket.
@@ -14621,24 +15302,23 @@ class PartDesignTools:
         buckets: dict[str, dict[str, Any]] = {}
         total_area = 0.0
         for entry in faces:
-            raw = str(entry.get("type") or "Face")
-            word = raw[:-4].lower() if raw.lower().endswith("face") else raw.lower()
+            kind, evidence = PartDesignTools._face_kind(entry)
             radius = entry.get("radius_mm")
-            if word == "planar":
+            if kind == "planar":
                 key = "planar"
-            elif word == "cylindrical" and radius is not None:
+            elif kind == "cylindrical" and radius is not None:
                 # radius is the thing that identifies a cylinder: the report's own
                 # census is "r=17: 4 faces, r=3: 14", and two different cylinders
                 # in one bucket would hide a missing one.
                 key = f"cylindrical r={float(radius):g}"
-            elif word in ("cylindrical", "toroidal", "spherical", "conical"):
+            else:
                 # A torus's .Radius is its tube radius, not a size that identifies
                 # the face, so these group by TYPE: the report compares them as
                 # one bucket ("环面及其他 21"), and that is the comparable unit.
-                key = word
-            else:
-                key = f"other {raw}"
-            bucket = buckets.setdefault(key, {"faces": 0, "area_mm2": 0.0})
+                key = kind
+            bucket = buckets.setdefault(
+                key, {"faces": 0, "area_mm2": 0.0, "evidence": evidence,
+                      "inferred": evidence != "Face.Type"})
             bucket["faces"] += 1
             area = float(entry.get("area_mm2") or 0.0)
             bucket["area_mm2"] = round(bucket["area_mm2"] + area, 3)
@@ -14658,6 +15338,15 @@ class PartDesignTools:
                 "sat in the toroidal bucket). Compare the buckets, not the total, "
                 "and treat a bucket's AREA as the check that the merge kept the "
                 "surface."),
+            "kind_note": (
+                "planar and cylindrical are Face.Type's own answer. conical, "
+                "spherical and toroidal are READ OFF the face's Measurable, "
+                "because Face.Type says plain 'Face' for all three: on B30 "
+                "2026-12-11 a cone answers Angle 360.0 with Radius raising, a "
+                "sphere answers Radius 20.0 with Angle raising, and a fillet's "
+                "torus raises on both. Each bucket carries 'evidence' and "
+                "'inferred'; treat the inferred ones as 'this face bends both "
+                "ways', not as a proof of the word."),
         }
 
     @staticmethod
@@ -15308,6 +15997,20 @@ class PartDesignTools:
                 out["radius_mm"] = round(float(measurable.Radius), 4)
             except Exception:                   # noqa: BLE001 - torus/other
                 pass
+            # ... AND A REVOLVED FACE HAS AN ANGLE (2026-12-11 report, Q4).
+            # Face.Type answers plain "Face" for a cone, a torus and a sphere,
+            # and Radius does not separate them: measured on B30 2026-12-11, a
+            # cone's Radius RAISES while its Angle answers 360.0, a fillet's
+            # torus raises on both, and a sphere (shaft of a semicircle) answers
+            # Radius 20.0 with Angle raising. Reading Angle here is what lets the
+            # census name the cone; it is read only when the face is curved and
+            # only kept when it answers, so a cylinder (Angle raises) costs one
+            # failed property read and nothing else.
+            if "radius_mm" not in out:
+                try:
+                    out["angle_deg"] = round(float(measurable.Angle), 4)
+                except Exception:               # noqa: BLE001 - torus/sphere
+                    pass
             return out
         plane = values[3:12]
         if not any(abs(v) > 0 for v in plane):

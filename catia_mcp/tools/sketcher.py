@@ -3827,6 +3827,21 @@ class SketcherTools:
             # The cached handle does not survive a server restart while CATIA
             # keeps the sketch open in edition. Re-adopt the document's
             # in-work object when it looks like a sketch instead of failing.
+            #
+            # 0.3.180: `conn.open_sketch` is asked FIRST. It is the handle the
+            # connection recorded when the sketch was created, it survives a
+            # second tool instance, and it is what catia_delete_feature reads -
+            # so a delete that closes the sketch and then a sketcher call cannot
+            # disagree about which sketch is open. Measured 2026-12-11: without
+            # this, closing an open sketch from another tool class answered "No
+            # active sketch" while conn.open_sketch still held it.
+            candidate = getattr(self.conn, "open_sketch", None)
+            # It is usually the NAME (a str), not the object: the connection
+            # records what is open so catia_delete_feature can compare names.
+            # Only an object with CloseEdition may be adopted.
+            if candidate is not None and hasattr(candidate, "CloseEdition"):
+                self._active_sketch = candidate
+        if self._active_sketch is None:
             try:
                 part = self.conn.get_active_part()
                 candidate = part.InWorkObject
@@ -4135,9 +4150,7 @@ class SketcherTools:
         # at the end of a seven-line reply is the same "it is documented" failure
         # this package keeps paying for, so the refusal is the default and the
         # short arc is the opt-in.
-        cannot_draw_as_asked = [
-            (index, segment) for index, segment in enumerate(plan, start=1)
-            if segment["kind"] == "arc" and segment.get("reversed_direction")]
+        cannot_draw_as_asked = self._reversed_arcs(plan)
         if cannot_draw_as_asked and not allow_reversed_arcs:
             named = "; ".join(
                 f"segment {index}: direction='{segment['direction']}' across these "
@@ -4656,7 +4669,38 @@ class SketcherTools:
                 "apex": apex,
                 "chosen_ccw": chosen_ccw,
                 # Asked one way, drawn the other: the short way won.
-                "reversed_direction": chosen_ccw == (direction == "cw")}
+                "reversed_direction": chosen_ccw == (direction == "cw"),
+                # WHETHER THE DIRECTION WAS ASKED FOR AT ALL (2026-12-11 report,
+                # Q5). The default is ccw, so "not reversed" and "no direction
+                # given" are different facts: a source table that gives
+                # centre + ends + a dir symbol and omits `direction` was being
+                # refused for a direction it never stated, while the rule it hit
+                # was the one that would have drawn the short arc anyway.
+                "direction_given": raw.get("direction") is not None}
+
+    @staticmethod
+    def _reversed_arcs(plan: list[dict[str, Any]]) -> list[tuple[int, dict]]:
+        """Arcs whose STATED direction cannot be the one drawn.
+
+        Split out of `_draw_profile` so the rule can be tested without CATIA, and
+        so the one question it answers is written in one place:
+
+        * `reversed_direction` - the short-arc rule drew the other way round;
+        * `direction_given` - the caller actually stated a direction.
+
+        Both are needed (2026-12-11 report, Q5). Without the first there is
+        nothing to complain about; without the second the complaint is about a
+        default the caller never wrote. A segment list that gives centre + ends
+        and no `direction` was being refused for asking ccw, while the rule it
+        hit would have drawn the short arc anyway - 5 of 18 segments in the
+        report's S06, a whole profile not drawn, and the direction recomputed by
+        hand to get past it.
+        """
+        return [
+            (index, segment) for index, segment in enumerate(plan, start=1)
+            if segment.get("kind") == "arc"
+            and segment.get("reversed_direction")
+            and segment.get("direction_given")]
 
     def _draw_text(self, args: dict[str, Any]) -> str:
         """Text as strokes, from a font that is in the box rather than in CATIA.

@@ -2,6 +2,93 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.180] — 2026-12-11 · the refusal that had no control group
+
+0.3.179 said a pad has no up-to-last on this build, and refused `through_all`
+with a measured distance instead. That conclusion was WRONG, and the probe that
+produced it is the reason: it padded toward AIR (a sketch on a plate's bottom
+face, sweeping away from the material), where every limit mode builds nothing.
+The 2026-12-11 report supplied the missing cell — a pad in air pointing at a
+CURVED face — and that cell answers:
+
+    R20 cylinder 40 mm long; 10x10 profile 40 mm away on PlaneYZ; pad reverse
+      LimitMode 0 (blind)        +100.0000   (the 1 mm dimension)
+      LimitMode 1 (up_to_next)   +2021.0331  analytic 2021.0337 - the prism
+                                             TRIMMED by the cylinder's surface
+      LimitMode 2 (up_to_last)   +2021.0331  the same; through would be 5978.9669
+      LimitMode 5 (up_thru_next) +2021.0331  the same
+      the same sketch the other way round (material behind it): +2021.0331 -
+        the mode goes to the FACE, not to the direction sign.
+
+So `catia_pad(through_all=true)` is now an alias of
+`limit_mode="up_to_next"`: one node, an end face that follows a curved wall,
+no second body and no boolean. Measured through the product path
+(`scripts/b30_v0535`, 9/9): +2021.0331 on the cylinder, +100.0000 for the blind
+control, and the 2026-12-06 rod case (pad pointed at air) still refused with
+`THROUGH_ALL_NO_MATERIAL` and both distances printed, volume unchanged.
+
+**`limit_mode="up_to_plane"`** stops on a main datum plane through
+`Limit.LimitingElement` — the member is NOT `Support` (PartTypeLib.tlb's Limit
+holds LimitMode / Dimension / LimitingElement, and `.Support` raises). Measured:
+a pad from z=40 to PlaneXY added exactly +3000.0000, crossing a plate that ends
+at z=10. `up_to_surface` is refused by name: the same property accepts a face
+reference and then fails the update. `up_to_last` / `up_thru_next` are refused
+with the three numbers above, because they answer the first face too.
+
+**The face census no longer has an "other" bucket** (report Q4). `Face.Type`
+says plain "Face" for a cone, a torus and a sphere, and the Measurable splits
+them: a cone answers `Angle 360.0` with Radius raising, a sphere answers
+`Radius 20.0` with Angle raising, a fillet's torus raises on both. `catia_list_
+faces(group_by="radius")` now buckets planar / cylindrical r=… / conical /
+spherical / toroidal, each with `evidence` and `inferred` — the last three are
+INFERRED, and the note says so. Measured on a filleted rim: `{planar: 2,
+cylindrical r=20: 1, toroidal: 1}` with the torus carrying
+"Face.Type=Face, neither Radius nor Angle reads".
+
+**`catia_shell(faces_to_remove=…)` takes geometric selectors** (report Q3):
+`{"type": "cylinder", "radius": 113.85}`, `{"type": "plane", "axis": "y",
+"offset": 5.35}`, `{"type": "cone"}`, `"match": "all"`, tolerances that scale
+with the radius. An index is what the report's own part answered differently on
+two build paths (Face.3 then Face.8), and a wrong index opens a different face
+with no error. Measured: `{"type":"cylinder","radius":5.0}` resolved to Face.8
+and the shell removed it (23137.35 -> 11520.31 mm3); `{"type":"planar"}` refused
+as SELECTOR_AMBIGUOUS naming 12 matches; r=99 refused as SELECTOR_NO_MATCH.
+
+**An arc's direction is refused only when the caller stated one** (report Q5).
+0.3.179 refused any arc whose short-arc rule reversed it, including the ones
+where `direction` was omitted and the default (ccw) was the only thing being
+contradicted — 5 of 18 segments in the report's S06, and not one element drawn.
+`direction_given` now gates the refusal; the short arc is drawn silently when no
+direction was given, and a STATED direction that cannot be drawn still fails
+with `ARC_DIRECTION_REVERSED`.
+
+**`catia_circ_pattern(feature_names=[…])`** patterns several seeds in one call
+(report Q6). One node per seed, said out loud: CATIA's single-node form
+(`AddNewCircPatternofList`) takes a Knowledgeware `List`, and this build exposes
+no way to create one — the List interface is in KweTypeLib with Add/Item/Count
+and no co-class, `Dispatch("List")` fails, and a Python tuple is rejected with
+"The Python instance can not be converted to a COM object". Measured: two seeds
+-> 2 nodes, volume 16848.23 -> 19392.92.
+
+**Two dead ends got answers** (report Q7): `catia_get_bounding_box(
+method="vertices")` on a fully curved solid now falls back to the mesh with
+`bounds_code="vertices_unavailable_mesh_used"` and says it in the first
+sentence, instead of UNSUPPORTED_CAPABILITY; `catia_get_extreme_point(
+axis="all")` keeps the axes that answered and names the ones that did not
+(measured on a body 500 mm off the datum: +z/-z answered, +x/-x/+y/-y did not,
+and no box is claimed).
+
+**`catia_delete_feature(close_first=true)`** closes the sketch this session is
+editing and deletes it in one call (report Q8), and the reply says the editing
+session ended.
+
+NOT done, and why: the curve offset / thin-walled revolve (report Q2). An
+offset of a closed profile with arcs needs arc-arc intersection, mitered joins
+and the degenerate case (r <= t) handled, and a wrong offset builds a wrong
+solid without any error — it needs its own version with volume checks against
+the report's own 563 238.2 / 563 200 mm3 (+0.007 %) arithmetic, not a paragraph
+at the end of this one.
+
 ## [0.3.179] — 2026-12-06 · the arc that was reported too late, and the height that was left to be guessed
 
 Two routes from the 2026-12-06 report that ended in wrong geometry without an

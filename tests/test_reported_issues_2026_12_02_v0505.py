@@ -91,17 +91,28 @@ def test_the_census_groups_by_type_and_radius_with_areas():
         {"type": "CylindricalFace", "radius_mm": 3.0, "area_mm2": 47.124},
         {"type": "ToroidalFace", "radius_mm": 15.0, "area_mm2": 659.734},
         {"type": "CylindricalFace", "area_mm2": 1.0},
-        {"type": "Face", "area_mm2": 2.0},
+        # 0.3.180: a "Face" that answers Angle is conical, one that answers
+        # Radius is spherical, and one that answers neither is the torus a fillet
+        # leaves - there is no "other" bucket left to put it in.
+        {"type": "Face", "angle_deg": 90.0, "area_mm2": 2.0},
     ]
     census = _tools()._face_census(faces, raw_total=8)
     buckets = census["buckets"]
-    assert buckets["planar"] == {"faces": 1, "area_mm2": 100.0}
-    assert buckets["cylindrical r=17"] == {"faces": 2, "area_mm2": 753.526}
-    assert buckets["cylindrical r=3"] == {"faces": 1, "area_mm2": 47.124}
-    assert buckets["toroidal"] == {"faces": 1, "area_mm2": 659.734}
+    assert buckets["planar"] == {"faces": 1, "area_mm2": 100.0,
+                                 "evidence": "Face.Type", "inferred": False}
+    assert buckets["cylindrical r=17"] == {"faces": 2, "area_mm2": 753.526,
+                                           "evidence": "Face.Type",
+                                           "inferred": False}
+    assert buckets["cylindrical r=3"] == {"faces": 1, "area_mm2": 47.124,
+                                          "evidence": "Face.Type",
+                                          "inferred": False}
+    assert buckets["toroidal"] == {"faces": 1, "area_mm2": 659.734,
+                                   "evidence": "Face.Type", "inferred": False}
     assert buckets["cylindrical"]["faces"] == 1, \
         "a cylinder whose radius could not be read still counts"
-    assert buckets["other Face"]["faces"] == 1
+    assert buckets["conical"] == {"faces": 1, "area_mm2": 2.0,
+                                  "evidence": "Measurable.Angle",
+                                  "inferred": True}
     assert census["count"] == 7
     # 100 + 2 x 376.763 + 47.124 + 659.734 + 1 + 2
     assert census["total_area_mm2"] == pytest.approx(1563.384, abs=1e-3)

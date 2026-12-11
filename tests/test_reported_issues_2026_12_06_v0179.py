@@ -21,6 +21,7 @@ import json
 
 import pytest
 
+from catia_mcp.results import ArgumentRejected
 from catia_mcp.tools.part_design import PartDesignTools
 from catia_mcp.tools.sketcher import SketcherTools
 
@@ -90,18 +91,32 @@ def test_allow_reversed_arcs_is_an_argument_the_schema_declares() -> None:
 
 
 def test_pad_through_all_defers_to_the_model_side() -> None:
-    # The argument layer no longer decides what through_all means: it hands the
-    # call on to _pad, which can read the body and MEASURE the distance. A number
-    # beside the keyword is not a separate error - nothing is created either way,
-    # so the refusal that names the measured millimetres is the answer.
+    # The argument layer does not decide what through_all means: it hands the
+    # call on to _pad, which reads the body and finds the face. 0.3.180 turned
+    # 0.3.179's refusal into a real mode (LimitMode=1, measured), so a height
+    # BESIDE the keyword is now two answers to one question rather than a moot
+    # duplicate - see test_pad_through_all_answers_with_a_mode below.
     two_sided, first, second, height, direction, symmetric = \
         PartDesignTools._pad_extents({"through_all": True})
     assert (two_sided, first, second, height) == (False, 0.0, 0.0, None)
     assert (direction, symmetric) == ("normal", False)
     assert PartDesignTools._pad_extents(
         {"through_all": True, "direction": "reverse"})[4] == "reverse"
-    assert PartDesignTools._pad_extents(
-        {"through_all": True, "height": 5.0})[3] is None
+    with pytest.raises(ArgumentRejected):
+        PartDesignTools._pad_extents({"through_all": True, "height": 5.0})
+
+
+def test_pad_through_all_answers_with_a_mode() -> None:
+    # 0.3.180: the keyword is an alias of limit_mode='up_to_next'. Measured on
+    # B30 2026-12-11 (scripts/b30_v0535): 10x10 profile 40 mm off an R20
+    # cylinder, padded toward it, +2021.0331 mm3 - the trimmed prism - against
+    # +100.0000 for the blind 1 mm and 5978.9669 for going through.
+    assert PartDesignTools._pad_extents({"through_all": True})[3] is None
+    schema = [entry for entry in PartDesignTools(connection=None)
+              .get_tool_definitions() if entry["name"] == "catia_pad"][0]
+    text = schema["inputSchema"]["properties"]["through_all"]["description"]
+    assert "Alias of limit_mode='up_to_next'" in text
+    assert "2021.0331" in text
 
 
 def test_the_through_all_distance_is_a_projection_on_the_normal() -> None:
@@ -125,15 +140,13 @@ def test_pad_through_all_reports_the_measurement_it_would_need() -> None:
     schema = [entry for entry in PartDesignTools(connection=None)
               .get_tool_definitions() if entry["name"] == "catia_pad"][0]
     text = schema["inputSchema"]["properties"]["through_all"]["description"]
-    # The keyword is still refused - and now says why the measurement is not
-    # enough on a stepped body, with the two measurements that show it.
-    assert "THROUGH_ALL_UNAVAILABLE" in text
-    assert "1e-6" in text and "measured" in text.lower()
-    assert "LimitMode=2" in text and "+1000.0000" in text
+    # 0.3.180 replaced the refusal with a mode, and kept the evidence that says
+    # what the mode does and does not do on this build.
+    assert "up_to_next" in text
+    assert "5978.9669" in text           # what going THROUGH would have added
+    assert "THROUGH_ALL_NO_MATERIAL" in text
     assert "200 mm rod" in text
-    # And no longer describes building it.
-    assert "REFUSED ON PURPOSE" not in text
-    assert "the pad's height" not in text
+    assert "REFUSED" not in text
 
 
 def test_a_failed_placement_is_named_in_the_first_line() -> None:
