@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.180
+# MCP_CATIA_MechDog 0.3.181
 
-![version](https://img.shields.io/badge/version-0.3.180-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.181-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.179**——2026-12-06 报告里两条「静默错几何」的路线，都改成当场拒绝。**P0 弧反向不再是回执末尾一句话**：从 p1 到 p2 的 `cw` 若超过半圈，规则取短弧（与 `catia_sketch_arc` 同一条），0.3.178 把它写在回执最后，报告方 7 条 270° 弧照样画成短弧——轮廓 654.6 → 458 mm²、整件 1512.6 → 1024 mm³（−34%），直到后面两个切除无料才被发现。现在**画之前**就拒绝（`ARC_DIRECTION_REVERSED`），逐段点名并给出 `"major": true` 的写法；确要短弧就 `allow_reversed_arcs=true`，回执仍逐弧报扫掠角与 apex。B30 实测：拒绝时草图元素 1→1（只剩绝对轴），`major=true` 画出的弧 1 mm pad = **285.6194**（长弧解析 285.6194，短弧 28.5398）。**P1 凸台 `through_all`：仍然拒绝，但把该猜的数替你量了**——pad 在这个 build 上没有 up-to-last（`LimitMode=2` 任何维度都不出料、属性读回 2），而「实体最远点」不等于「这个轮廓下的最后一面」：台阶体上按最远点建就是一根杆（报告那次 200 mm、3631 对 1228）。0.3.179 先做过「实测高度 + 建后极值校验」，那个校验**永远不会触发**——高度取的就是极值，pad 的端点正好落在上面，极值不可能变大；本机又量不到局部面，所以改成拒绝 + 报出测得的数。B30 实测 30×30×10 板：z=0 的面 → **10.000000**（`data.measured_mm`）、z=5 → 5.000000、z=20 → `THROUGH_ALL_NO_MATERIAL` 并把两侧距离（−10 / 30）都印出来；对照 `direction=reverse, height=10` → +1000.0000，拒绝前后体积 10000.0000 → 10000.0000。**`placements` 失败首行点名**：有实例没动就在第一句写出名字，不再只在第 16 行。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.181**——2026-12-11 报告里最后一条「必须在 MCP 之外手算」的东西补上了：**曲线偏移 / 薄壁旋转**。`catia_sketch_profile(offset={"distance": t, "side": "left"})` 把一条开口轮廓变成闭合壁板（n 段进、2n+2 段出），规则全是算术而不是近似：弧**同心**偏移（R→R∓t、圆心不动——平移弧只在一点相切、其余处处偏），角点在**朝偏移侧转**处斜接、在**背离**处用 R=t 的过渡弧包圆（腐蚀的角是尖的、膨胀的角是圆的，弄反一个 90° 角就差 t²(1−π/4)），R−t≤0 的弧**塌掉**、相邻两段在弧心求交（正是报告那条 R3 弧配 3 mm 壁）。B30 实测：直线截面 1 段 → 4 段、面积 180.0000，绕 V 轴回转 **22619.4671 = π·30·(23²−17²)** 逐位相同；L 截面 2 → 7 段、面积 **118.0686 = 2tL − t²(1−π/4)**、回转 16580.5197 对 Pappus 16580.5197；R3 弧那条 3 → 7 段（一侧塌掉、另一侧留下 R6）、回转 21729.2006 同数。三种偏不了的情况**当场拒绝、一段都不画**：壁比槽还宽（`OFFSET_OVERRUNS_PROFILE`，实测点名 (17.7639, 0.0000)、草图元素 1→1）、弧要穿过自己的圆心（`OFFSET_ARC_COLLAPSES`）、轮廓本来就闭合（`OFFSET_CLOSED_PROFILE`）。回执还给出壁板包围盒和**两条轴的 Pappus 体积**，所以回转件的实测体积可以对算术，不用对源文件。顺带把 0.3.180 只写在变更日志里的那句话补测了：**几何选择器确实能进 `catia_run_plan`**（8/8，抽壳 7214.6018 → 4229.8407；选择器打不中或歧义都让该步 `STEP_FAILED`、体积一字不动）。  · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -27,7 +27,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**2828** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**2840** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 
@@ -192,6 +192,9 @@ executable = <同一个目录>\python.exe
 - **「拒绝」也要有控制组，而且控制组要对着料（0.3.180）**：0.3.178/0.3.179 判 pad 没有 up-to-last，依据是一次「10 mm 板底面 height=10 给 +1000、`LimitMode=2` 给 0」。那次的 pad 是朝**没有料的方向**建的——任何模式都建不出东西。换个格子（pad 在空气里、正对圆柱面），`LimitMode=1/2/5` 全部给出 2021.0331。**「某模式不出料」只有在料在该方向上时才说明模式坏了**。
 - **类型名不是唯一的类型证据（0.3.180）**：`Face.Type` 对锥面/环面/球面一律回 "Face"；`Measurable.Radius/ Angle` 才是可判的（锥面 Angle=360、球面 Radius=20、环面两个都 raise）。这三桶因此是 `inferred`，回执带 `evidence`，不假装是 CATIA 断言的。
 - **成员名要从类型库读，不是从记忆（0.3.180）**：`Limit` 的限位对象成员是 `LimitingElement`，`Support` 不存在（`PartTypeLib.tlb` 里 Limit 只有 LimitMode/Dimension/LimitingElement）。猜 `Support` 会得到「这个 build 不支持至平面」的错误结论——而它其实支持，实测 +3000.0000。
+- **相切链的壁板面积就是 2tL，一个乘法验全链（0.3.181）**：偏移、斜接、圆角、两个端盖加起来的面积，在相切连续时恰好等于 2·t·L（曲率项两侧相消）。所以「3 mm 壁 + 10/17 + 半圈 R3」的壁板面积必然是 190.2743，L 截面必然是 2·3·20 − 3²(1−π/4) = 118.0686——一个数就把整条链路验完，不用建特征。
+- **自交检查看不见「一侧自己穿出轮廓」（0.3.181）**：2 mm 窄槽配 3 mm 壁，两个内侧偏移互相穿过对方，但拼接回来的闭合轮廓仍是个简单多边形，`crossings` 判它不自交。要判的是**偏移曲线与原轮廓求交**（实测在 (17.7639, 0.0000) 命中）。
+- **草图在顶面时 pocket 的默认方向就是进料（0.3.181）**：z=0..10 的板、草图在 z=10，`{"depth": 10}` 切掉 785.398，而 `direction:"reverse"` 一点不切（报 NO_MATERIAL）。这不是工具错，是探针把方向写反了——「没料」先怀疑自己的构造。
 - **面环数只能重建（0.3.177）**：`catia_face_loops(axis='z', side='max')` 数外环/内环；闭合圆棱用 measurable 的 Radius/GetCenter 精确给 πR²，开放曲线按 0.5 mm 采样（面积约低 0.2%）；平面不在实体上时 `NO_PLANAR_FACE` 拒答，而不是回 0 环。
 - **闭合校验要看整张草图（0.3.176）**：`catia_sketch_profile` 现在与草图中已有的线/弧/样条配对；曲线后画时传 `pending_curves=n`（n 条最多补 2n 个端点），否则"这里画线与弧、下一步画样条"会收到假的 NOT CLOSED（报告三件 8 of 168 之类，随后都闭合成功）。
 - **重建零件会让引用它的装配断链（0.3.175）**：`.CATProduct` 记的是文档内部 id，不是路径，所以 `new_part(overwrite=true)` 之后实例回「part not loaded」。回执会点名同目录里引用了它的已保存装配；修法是开装配后一次 `catia_replace_component(component_name=[...], file_path=..., keep_name=true)`。

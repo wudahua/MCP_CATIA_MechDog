@@ -2,6 +2,83 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.181] — 2026-12-11 · the wall around a profile, and a plan that carries a selector
+
+The last item of the 2026-12-11 report that still had to be computed OUTSIDE this
+server. Its `RevolutionThin` rim was an open 17-segment section with a 3 mm wall,
+and the wall came from a Python script (`build/offset_s01.py`) that re-derived
+every arc's endpoint along its radius, inserted R3 transitions at the convex
+corners, and deleted the one R3 arc that degenerated at exactly R = t.
+
+**`catia_sketch_profile(offset={"distance": t, "side": "left"|"right"})`** does
+that in one call, before drawing anything, and every rule is arithmetic:
+
+* an arc stays CONCENTRIC — R becomes R -/+ t about the SAME centre. A translated
+  arc touches the original at one point and drifts everywhere else, so a wall
+  built from it is thin at the ends and thick in the middle;
+* a corner is MITRED where the wall turns toward the offset side and ROUNDED with
+  an arc of radius t about the corner where it turns away. Erosion of a corner is
+  sharp and dilation is round; the wrong one of the two moves the area by
+  t^2(1 - pi/4) per 90 degree corner, which is 1.9314 mm2 at t = 3;
+* an arc with R - t <= 0 COLLAPSES, and its two neighbours are intersected —
+  their offsets both pass through the arc's own centre, so the intersection is
+  exactly where the sharp corner belongs. That is the report's R3 in a 3 mm wall;
+* the open chain becomes one closed outline: +t forward, cap, -t backward, cap.
+  n in gives 2n+2 out before degeneracy; with one arc collapsed on one side, 7.
+
+Measured on B30 2026-12-11 (`scripts/b30_v0539`, 18/18), and the first case is
+the anchor because its solid has a closed form and no corners at all:
+
+    wall around the vertical line x=20, y=0..30, 3 mm, revolved about the V axis
+      1 segment in, 4 out, area 180.0000 mm2
+      measured 22619.4671 mm3  =  pi * 30 * (23^2 - 17^2)  = 22619.4671  (0.0000 %)
+
+    an L section (20,0)-(20,10)-(30,10): 2 segments in, 7 out
+      area 118.0686 = 2*3*20 - 9*(1 - pi/4)     (the round corner, to the digit)
+      revolved 16580.5197 mm3, Pappus 16580.5197  (0.0000 %)
+
+    the same with an R3 arc tangent at both ends (the report's degeneracy)
+      3 segments in, 7 out — the arc survives on one side as R6 and vanishes on
+      the other; segment 2 is NAMED in the reply as the one that collapsed
+      area 148.2743 = 2*3*24.712, revolved 21729.2006 = its Pappus (0.0000 %)
+
+Every reply also prints the band's bounding box and the Pappus volume about BOTH
+sketch axes (2*pi*first moment of the area), so a revolve is checked against
+arithmetic instead of against the source file. A band that straddles an axis says
+so - the number there is arithmetic on a region the axis cuts.
+
+REFUSED, before the first element is drawn, with the sketch left empty (measured
+1 -> 1 element):
+
+* `OFFSET_OVERRUNS_PROFILE` — the wall is thicker than the space it has. Measured
+  on a 2 mm slot with a 3 mm wall: the two inner offsets run out through each
+  other and the rejoined outline is still a simple polygon, so the self-crossing
+  check cannot see it. The check that can is offset-versus-profile, and it names
+  the point: (17.7639, 0.0000);
+* `OFFSET_ARC_COLLAPSES` — an R3 arc asked for a 5 mm offset would pass through
+  its own centre (offset radius -2). Refuses with both radii;
+* `OFFSET_CLOSED_PROFILE` — a closed profile would give two loops with no caps,
+  and where the inner one runs out of room the offset has to be trimmed against
+  itself, which is a planar boolean this build has not got.
+
+**A geometric selector really does survive `catia_run_plan`** (the claim 0.3.180
+put in its notes without a plan to back it). The plan validator only checks
+TOP-LEVEL argument names, so a selector inside an array is never inspected -
+"should pass" was not "passes". Measured (`scripts/b30_v0540`, 8/8) on a 40x20x10
+plate with a D10 through hole (7214.6018 mm3):
+
+    plan: shell, faces_to_remove = [{"type": "cylindrical", "radius": 5.0}]
+      PLAN_OK, 7214.6018 -> 4229.8407, "Selected by geometry" in the reply
+    same plan with radius 99   -> step STEP_FAILED / SELECTOR_NO_MATCH, volume
+                                 7214.6018 unchanged
+    same plan with {"type": "planar"} -> STEP_FAILED / SELECTOR_AMBIGUOUS,
+                                 volume unchanged
+
+NOT done: a `thin` keyword on `catia_shaft`. A shaft CONSUMES the sketch it is
+given, so building the wall inside it would have to create a second sketch, draw
+into it and leave the section nobody wants in the tree. The schema says so and
+names the two-call route, which keeps one sketch and one volume check.
+
 ## [0.3.180] — 2026-12-11 · the refusal that had no control group
 
 0.3.179 said a pad has no up-to-last on this build, and refused `through_all`

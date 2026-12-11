@@ -15,6 +15,7 @@ from catia_mcp import nurbs
 from catia_mcp.fonts import has_glyph
 from catia_mcp.fonts import supported as font_charset
 from catia_mcp.fonts import text_to_outlines, text_to_strokes
+from catia_mcp import offset as offset_geometry
 from catia_mcp.geometry2d import crossings, describe, segments_of
 from catia_mcp.results import (
     ArgumentOutOfRange,
@@ -1594,6 +1595,70 @@ class SketcherTools:
                                 "surfaced later as 0.22 mm3 of volume difference."
                             ),
                         },
+                        "offset": {
+                            "type": "object",
+                            "description": (
+                                "Turn this OPEN profile into a closed WALL of the "
+                                "given thickness - the 'thin-walled revolve' the "
+                                "2026-12-11 report (Q2) had to compute outside this "
+                                "server, 17 segments in and 35 out. Everything is "
+                                "arithmetic and runs before the first element is "
+                                "drawn. RULES, each measured rather than assumed: "
+                                "an arc stays CONCENTRIC (R becomes R -/+ distance "
+                                "about the SAME centre; a translated arc touches "
+                                "the original at one point and drifts everywhere "
+                                "else); a corner is MITRED where the wall turns "
+                                "toward the offset side and ROUNDED with an arc of "
+                                "radius = distance about the corner where it turns "
+                                "away - erosion of a corner is sharp and dilation "
+                                "is round, and using one where the other belongs "
+                                "shifts the area by distance^2(1 - pi/4) per 90 deg "
+                                "corner; an arc with R - distance <= 0 COLLAPSES and "
+                                "its neighbours are intersected directly, which is "
+                                "the report's R3 arc in a 3 mm wall. "
+                                "The reply prints the band's segment count, its "
+                                "exact area, its bounding box and the volume "
+                                "Pappus predicts about each sketch axis, so a "
+                                "revolve can be checked against 2*pi*rbar*A "
+                                "instead of against the source file. "
+                                "REFUSED, because a wrong wall builds without an "
+                                "error: a distance larger than a slot it has to "
+                                "pass (the offsets cross the profile - "
+                                "OFFSET_OVERRUNS_PROFILE, with the point named), a "
+                                "band that folds over itself "
+                                "(OFFSET_SELF_INTERSECTION), an arc that would pass "
+                                "through its own centre (OFFSET_ARC_COLLAPSES), and "
+                                "a profile that is already closed "
+                                "(OFFSET_CLOSED_PROFILE - two loops with no caps "
+                                "and, where the inner one runs out of room, "
+                                "self-trimming this build has not got)."
+                            ),
+                            "properties": {
+                                "distance": {
+                                    "type": "number",
+                                    "description": (
+                                        "Wall thickness in mm, greater than zero. "
+                                        "The band covers BOTH sides, so this is "
+                                        "the full thickness, not half of it."
+                                    ),
+                                },
+                                "side": {
+                                    "type": "string",
+                                    "enum": ["left", "right"],
+                                    "default": "left",
+                                    "description": (
+                                        "Which side the outline starts on, "
+                                        "relative to the direction the segments "
+                                        "run. The band has both sides anyway; this "
+                                        "decides whether it is traversed one way "
+                                        "or the other, which shows up only as the "
+                                        "SIGN of the reported area. 'left' is the "
+                                        "left of travel at the first segment."
+                                    ),
+                                },
+                            },
+                            "required": ["distance"],
+                        },
                         "allow_reversed_arcs": {
                             "type": "boolean",
                             "default": False,
@@ -1885,7 +1950,8 @@ class SketcherTools:
                     float(arguments.get("tolerance", 0.05)),
                     bool(arguments.get("strict_arc", False)),
                     int(arguments.get("pending_curves", 0) or 0),
-                    bool(arguments.get("allow_reversed_arcs", False)))
+                    bool(arguments.get("allow_reversed_arcs", False)),
+                    arguments.get("offset"))
             case "catia_text_strokes":
                 return self._draw_text(arguments)
             case _:
@@ -4080,7 +4146,8 @@ class SketcherTools:
     def _draw_profile(self, segments: list[dict], tolerance: float = 0.05,
                       strict_arc: bool = False,
                       pending_curves: int = 0,
-                      allow_reversed_arcs: bool = False) -> str:
+                      allow_reversed_arcs: bool = False,
+                      offset: dict | None = None) -> str:
         """Draw a MIXED profile - straight runs and arcs - in one call.
 
         The gap this fills, from the 2026-11-11 eighth report §2.1: "a profile
@@ -4141,6 +4208,16 @@ class SketcherTools:
         # to be probed to validate.
         plan = [self._plan_segment(index, raw, strict_arc)
                 for index, raw in enumerate(segments, start=1)]
+
+        # THE WALL AROUND THIS PROFILE (0.3.181; 2026-12-11 report, Q2).
+        # Everything here is arithmetic and it runs BEFORE the first element is
+        # drawn, so a distance that does not fit refuses with the sketch still
+        # empty. The band replaces the profile outright - it is a different
+        # outline, not an addition to this one - and the reply says which
+        # segments came in and which went out.
+        offset_note = ""
+        if offset is not None:
+            plan, offset_note = self._offset_profile(plan, offset)
 
         # AN ARC THIS CALL CANNOT DRAW AS ASKED ENDS THE CALL (2026-12-06 report,
         # P0-1). 0.3.178 REPORTED every reversal and that changed nothing the
@@ -4292,8 +4369,109 @@ class SketcherTools:
         else:
             head += (f" Every segment end meets another one within {widest:.4f} "
                      "mm, so the elements form a closed loop." + seam_text)
-        return (head + adjust_text + arc_text
+        return (head + offset_note + adjust_text + arc_text
                 + " NEXT: catia_close_sketch, then catia_pad.")
+
+    def _offset_profile(self, plan: list[dict[str, Any]],
+                        spec: Any) -> tuple[list[dict[str, Any]], str]:
+        """Replace an OPEN profile with the closed WALL around it.
+
+        The 2026-12-11 report's Q2 in one method: its ``RevolutionThin`` rim had
+        an open 17-segment section and a 3 mm wall, and the wall had to be
+        computed outside this server. The arithmetic lives in
+        ``catia_mcp.offset`` so every rule (concentric arcs, miter vs round
+        corners, a collapsed R3) is a unit test; what happens here is the two
+        things that need the tool: turning the segments back into a plan, and
+        putting the numbers in the reply.
+
+        Nothing is drawn on refusal - this runs before the first element - so
+        ``modified`` is false on every error path.
+        """
+        if not isinstance(spec, dict):
+            raise ArgumentRejected(
+                "offset has to be an object with a 'distance' in mm and an "
+                f"optional 'side' of 'left' or 'right'; got {spec!r}. Nothing "
+                "was drawn.",
+                code="BAD_ARGUMENT", stage="validate", modified=False)
+        try:
+            distance = float(spec.get("distance"))
+        except (TypeError, ValueError) as exc:
+            raise ArgumentRejected(
+                "offset.distance is the wall thickness in mm and has to be a "
+                f"number; got {spec.get('distance')!r}. Nothing was drawn.",
+                code="BAD_ARGUMENT", stage="validate", modified=False) from exc
+        if distance <= 0:
+            raise ArgumentOutOfRange(
+                "offset.distance is the wall THICKNESS, so it has to be greater "
+                f"than zero; got {distance:g}. The band covers both sides, so "
+                "this is the full thickness, not half of it. Nothing was drawn.",
+                code="OFFSET_DISTANCE_OUT_OF_RANGE", stage="validate")
+        side = str(spec.get("side") or "left").strip().lower()
+        if side not in ("left", "right"):
+            raise ArgumentRejected(
+                f"offset.side is 'left' or 'right' (the side of the outline's "
+                f"own direction the band starts on); got {spec.get('side')!r}. "
+                "Nothing was drawn.",
+                code="BAD_ARGUMENT", stage="validate", modified=False)
+
+        try:
+            elements = offset_geometry.from_plan(plan)
+            shape = offset_geometry.band(elements, distance, side)
+            segments = offset_geometry.to_segments(shape["elements"])
+        except offset_geometry.OffsetRefused as refusal:
+            raise ArgumentRejected(
+                f"catia_sketch_profile(offset=...) refused before drawing "
+                f"anything: {refusal}",
+                code=refusal.code, stage="validate", modified=False,
+                data=refusal.data) from refusal
+
+        band_plan = [self._plan_segment(index, raw, False)
+                     for index, raw in enumerate(segments, start=1)]
+        lines = sum(1 for segment in band_plan if segment["kind"] == "line")
+        arcs = len(band_plan) - lines
+        area = abs(offset_geometry.area(shape["elements"]))
+        box = offset_geometry.bbox(shape["elements"])
+        kinds = ", ".join(part for part in (
+            f"{lines} line(s)" if lines else "",
+            f"{arcs} arc(s)" if arcs else "") if part)
+        note = (
+            f" OFFSET: this is the WALL around the profile, not the profile - "
+            f"{len(plan)} segment(s) in, {len(band_plan)} out ({kinds}), "
+            f"{distance:.6f} mm thick, run to the {shape['side']} of the first "
+            f"segment and closed at both free ends "
+            f"({shape['cap_mm'][0]:.6f} / {shape['cap_mm'][1]:.6f} mm across). "
+            f"Its exact area is {area:.4f} mm2, spanning x "
+            f"{box['x_min']:.4f}..{box['x_max']:.4f} and y "
+            f"{box['y_min']:.4f}..{box['y_max']:.4f} mm.")
+        for which, indices in shape["collapsed"].items():
+            if not indices:
+                continue
+            note += (
+                f" Segment(s) {', '.join(str(index) for index in indices)} are "
+                f"arcs that COLLAPSED on the {which} side (R - "
+                f"{distance:.6f} <= 0): their neighbours were intersected at the "
+                "arc's own centre, which is the sharp corner a wall as thick as "
+                "the arc's radius leaves behind.")
+        for axis, label, low, high in (
+                ("vertical", "the sketch's V axis (x = 0)",
+                 box["x_min"], box["x_max"]),
+                ("horizontal", "the sketch's H axis (y = 0)",
+                 box["y_min"], box["y_max"])):
+            volume = offset_geometry.volume_by_pappus(shape["elements"], axis)
+            if low < -1e-9 and high > 1e-9:
+                note += (f" About {label} this wall STRADDLES the axis, so the "
+                         f"Pappus volume ({volume:.4f} mm3) is arithmetic on a "
+                         "region the axis cuts - a revolve there sweeps the same "
+                         "space twice and is not a solid.")
+            else:
+                note += (f" Revolved 360 deg about {label}: {volume:.4f} mm3 "
+                         "(Pappus, 2*pi x the first moment of the area - exact "
+                         "for this outline, so a shaft's measured volume can be "
+                         "checked against it).")
+        if shape["collapsed"]["first"] or shape["collapsed"]["second"]:
+            note += (" The segment numbers above are the ones in `segments`, so "
+                     "they can be compared with what was sent.")
+        return band_plan, note
 
     def _plan_segment(self, number: int, raw: Any,
                       strict_arc: bool = False) -> dict[str, Any]:

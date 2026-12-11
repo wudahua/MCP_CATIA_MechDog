@@ -822,7 +822,18 @@ class PartDesignTools:
                     "The profile must be a closed contour; it is revolved about one "
                     "of the sketch's axes (see `axis`). Use this for stepped shafts, "
                     "pistons, covers - anything whose cross-section is a polygon "
-                    "turned 360 degrees, which Pad cannot produce."
+                    "turned 360 degrees, which Pad cannot produce. "
+                    "THIN-WALLED REVOLVE (a rim, a cup, a ``RevolutionThin``): draw "
+                    "the WALL first with catia_sketch_profile(offset={\"distance\": t, "
+                    "\"side\": ...}) and revolve that closed outline here. Its reply "
+                    "carries the Pappus volume (2*pi*first moment of the area), so "
+                    "the shaft's measured volume can be checked against arithmetic "
+                    "rather than against the source file. There is no 'thin' "
+                    "keyword on this tool on purpose: a shaft CONSUMES the sketch "
+                    "it is given, so building the wall inside this call would have "
+                    "to create a second sketch, draw into it and leave the section "
+                    "nobody wants in the tree - two calls do the same job with one "
+                    "sketch and a volume check in between."
                 ),
                 "inputSchema": {
                     "type": "object",
