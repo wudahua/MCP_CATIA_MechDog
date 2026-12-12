@@ -93,6 +93,61 @@ def _point_gap(first: Sequence[float], second: Sequence[float]) -> float:
     return math.dist(first, second)
 
 
+#: How far the two ends may sit from R around a MIRRORED centre and still count
+#: as "the same arc, written in the other sign convention". 1e-3 mm, the same
+#: order as a seam: the nail-clipper table fits to 1.2e-4 mm, which is what a
+#: table whose coordinates are rounded to 0.001 mm can do.
+CENTRE_MIRROR_TOL_MM = 1e-3
+
+
+def _centre_mirrors(center: Sequence[float],
+                    radius: float,
+                    p1: Sequence[float],
+                    p2: Sequence[float]) -> dict[str, Any] | None:
+    """The same radius DOES fit both ends around the centre with one sign flipped.
+
+    Measured on the 2026-12-12 nail-clipper spec (TXT v2.6, appendix B): 8 of
+    its arc rows carry a centre that is not the stated radius from their own
+    two ends, and every one of the 8 fits once ONE coordinate's sign is flipped
+    (to 1.2e-4 mm on a table rounded to 0.001) - 6 rows in P02.S2 on v, 2 in
+    P02.S3 on u. One table written in the
+    other sign convention from the points printed beside it, not eight typos,
+    and invisible in the numbers until somebody checks the radius. Before this,
+    the reply offered only "pass radius=<what one end says>" and "move the
+    ends", both of which change the shape; the flip keeps centre, radius and
+    both ends and is a different reading of the same row.
+    """
+    found: list[tuple[float, str, list[float]]] = []
+    for label, candidate in (("v", [center[0], -center[1]]),
+                             ("u", [-center[0], center[1]]),
+                             ("u and v", [-center[0], -center[1]])):
+        if _point_gap(candidate, center) < 1e-12:
+            continue
+        gap = max(abs(_point_gap(candidate, p1) - radius),
+                  abs(_point_gap(candidate, p2) - radius))
+        if gap <= CENTRE_MIRROR_TOL_MM:
+            found.append((gap, label, candidate))
+    if not found:
+        return None
+    found.sort(key=lambda row: row[0])
+    gap, label, candidate = found[0]
+    return {"centre": candidate, "flip": label, "gap_mm": gap}
+
+
+def _centre_mirror_hint(mirror: dict[str, Any], number: int, radius: float,
+                        center: Sequence[float]) -> str:
+    """The sentence a refusal appends when a mirrored centre would have fitted."""
+    return (
+        f" ONE MORE READING FITS, and it changes nothing but the sign: "
+        f"R{radius:.6f} passes through BOTH ends around "
+        f"{_fmt_point(mirror['centre'])} - this centre with its {mirror['flip']} "
+        f"sign flipped, off by {_fmt_gap(mirror['gap_mm'])} mm - so the row reads "
+        "as the other sign convention from the points beside it. Add "
+        f"\"repair_centre\": true to segment {number} to draw it there, or use "
+        f"{_fmt_point(mirror['centre'])} as the centre yourself; the radius, both "
+        "ends and the sweep are then exactly what was written.")
+
+
 def _seam_report(plan: Sequence[dict[str, Any]],
                  tolerance: float,
                  prior_ends: Sequence[tuple[str, Sequence[float]]] = (),
@@ -1560,6 +1615,30 @@ class SketcherTools:
                                                   "enum": ["ccw", "cw"]},
                                     "major": {"type": "boolean"},
                                     "radius_tolerance_mm": {"type": "number"},
+                                    "repair_centre": {
+                                        "type": "boolean",
+                                        "description": (
+                                            "Read this arc's centre in the OTHER "
+                                            "sign convention when the one given "
+                                            "does not fit - i.e. when R does not "
+                                            "reach both ends from it, but DOES "
+                                            "reach both from (u,-v), (-u,v) or "
+                                            "(-u,-v). Measured on the "
+                                            "2026-12-12 nail-clipper table: 8 of "
+                                            "its arc rows are exactly that, and "
+                                            "every one fits to 1e-6 mm with one "
+                                            "sign flipped, which is a row "
+                                            "written against the other sign "
+                                            "from the points beside it. Only "
+                                            "applies when the given centre is "
+                                            "already off by more than this build "
+                                            "calls rounding, so a well-formed row "
+                                            "is never moved, and the reply names "
+                                            "the centre it used. Without this "
+                                            "flag such a row is REFUSED, and the "
+                                            "refusal now names the fitting mirror "
+                                            "centre."),
+                                    },
                                 },
                                 "required": ["type"],
                             },
@@ -4254,7 +4333,9 @@ class SketcherTools:
                 f"two ends is the {360.0 - float(segment['sweep_deg']):.4f} deg way "
                 f"round, i.e. the MAJOR arc - the one inside half a circle is "
                 f"{float(segment['sweep_deg']):.4f} deg, bulging to "
-                f"{_fmt_point(segment.get('apex') or [0.0, 0.0])}"
+                f"{_fmt_point(segment.get('apex') or [0.0, 0.0])}, and it is the "
+                "same two ends with direction='"
+                + ("ccw" if segment['direction'] == 'cw' else "cw") + "'"
                 for index, segment in cannot_draw_as_asked[:5])
             extra = (f" (and {len(cannot_draw_as_asked) - 5} more)"
                      if len(cannot_draw_as_asked) > 5 else "")
@@ -4269,9 +4350,15 @@ class SketcherTools:
                 "two ends are ordered. The two arcs are different geometry, not one "
                 "arc named twice: the 2026-12-06 report's 7 such arcs turned a "
                 "654.6 mm2 profile into 458 mm2 and its 1512.6 mm3 part into 1024. "
-                "Pass \"major\": true on the segment(s) above - nothing else "
-                "changes - or pass allow_reversed_arcs=true to draw the short arcs "
-                "deliberately; that reply names every arc that was reversed.",
+                "WHAT THIS USUALLY IS: one row of a spec table written with the "
+                "other sign of direction from the points beside it (the "
+                "2026-12-12 nail-clipper table had exactly one such row), and the "
+                "repair is the direction named above - same centre, same radius, "
+                "same two ends, the other 51 deg. \"major\": true is the OTHER "
+                "answer and draws the long arc, so send it only when the long way "
+                "is what you meant. allow_reversed_arcs=true draws the short arcs "
+                "deliberately and lists every arc it reversed, with its sweep and "
+                "apex.",
                 code="ARC_DIRECTION_REVERSED", stage="validate", modified=False,
                 data={"segments": [index for index, _ in cannot_draw_as_asked],
                       "directions": {str(index): segment["direction"]
@@ -4675,6 +4762,26 @@ class SketcherTools:
             # and the centre moves by the minimum that puts both ends on it.
             radials = (_point_gap(first, center), _point_gap(second, center))
             deviation = max(abs(radials[0] - radius), abs(radials[1] - radius))
+            # A DELIBERATE SIGN FLIP, ON REQUEST (2026-12-12 nail-clipper spec).
+            # Only when the ends already disagree with the centre by more than
+            # this build calls rounding, so a well-formed row can never be
+            # "repaired" onto a different circle by accident.
+            mirror = (_centre_mirrors(center, radius, first, second)
+                      if deviation > max(1e-9, 1e-9 * abs(radius)) else None)
+            if mirror is not None and raw.get("repair_centre"):
+                adjust.append(
+                    f"arc {number}: the centre was read as "
+                    f"{_fmt_point(mirror['centre'])}, i.e. the given "
+                    f"{_fmt_point(center)} with its {mirror['flip']} sign flipped "
+                    f"(R{radius:.6f} then passes through both ends to "
+                    f"{_fmt_gap(mirror['gap_mm'])} mm) - repair_centre was asked "
+                    "for. Radius, both ends and the sweep are unchanged")
+                center = mirror["centre"]
+                first = _project_to_circle(first, center, radius)
+                second = _project_to_circle(second, center, radius)
+                radials = (_point_gap(first, center), _point_gap(second, center))
+                deviation = max(abs(radials[0] - radius),
+                                abs(radials[1] - radius))
             # THE TOLERANCE SCALES WITH THE RADIUS. A flat 1e-9 mm asked for
             # 2.5e-11 of RELATIVE accuracy on the report's R40 arc - the edge of
             # what a double holds, so a p1/p2 computed outside CATIA failed on
@@ -4715,7 +4822,9 @@ class SketcherTools:
                     "radii), or\n"
                     "  · pass strict_arc=false (the default) and this call moves "
                     f"the CENTRE by {_fmt_gap(deviation)} mm instead, keeping the "
-                    "radius - which is what happens without strict mode.",
+                    "radius - which is what happens without strict mode."
+                    + (_centre_mirror_hint(mirror, number, radius, center)
+                       if mirror else ""),
                     code="ARC_ENDPOINT_OFF_CIRCLE", stage="validate",
                     modified=False,
                     next_actions=[
@@ -4808,7 +4917,9 @@ class SketcherTools:
                         "them: that is the half circle through the two ends, and "
                         "it would turn this corner into a 180-degree one. Every "
                         "arc of the profile is checked this way, so the message "
-                        "names the first one that disagrees.",
+                        "names the first one that disagrees."
+                        + (_centre_mirror_hint(mirror, number, radius, center)
+                           if mirror else ""),
                         code="ARC_RADIUS_MISMATCH", stage="validate",
                         modified=False,
                         data={"segment": number,

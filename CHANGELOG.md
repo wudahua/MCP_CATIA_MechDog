@@ -2,6 +2,75 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.187] — 2026-12-12 · eight arc rows that fit a circle only after one sign flips
+
+The 2026-12-12 nail-clipper spec (TXT v2.6) was built end to end on B30 - five
+parts, then the assembly at its five poses - and every arc row of its section
+tables was checked against its own two ends and its own radius. Eight rows do not
+fit any circle around the centre they print; all eight fit the printed radius
+EXACTLY (to 1.2e-4 mm, the table's 0.001 mm rounding) once ONE coordinate's sign
+is flipped: six in P02.S2 on v, two in P02.S3 on u. One table written against the
+other sign from the points printed beside it, invisible until somebody does that
+arithmetic.
+
+### What the tool used to answer
+
+`catia_sketch_profile` refuses such a row (`ARC_RADIUS_MISMATCH`) with two fixes:
+"pass radius=<what one end says>" or "move the ends". Both change the shape. A
+third reading keeps centre, radius, both ends AND the sweep - the mirrored centre
+- and it was not named, so a caller working from a spec table had to find it by
+hand eight times.
+
+### What is added
+
+- The refusal now tests the three mirrored centres and, when one fits, names it:
+  `R40.000000 passes through BOTH ends around (-32.376, 41.140) - this centre
+  with its v sign flipped, off by 0.000018 mm`. It is a different reading of the
+  row, not a new shape.
+- Segment-level `repair_centre: true` draws THAT arc, and the reply publishes the
+  centre it used. It only has an effect when the given centre is already off by
+  more than this build calls rounding, so a well-formed row can never be moved
+  onto another circle by accident.
+- The direction refusal (`ARC_DIRECTION_REVERSED`) now names, per segment, the
+  direction that gives the minor arc, and says plainly that `"major": true` is
+  the OTHER answer. The nail-clipper table had exactly one such row (P02.S1,
+  segment 9, written `cw` where the 51 deg arc is `ccw`); the old text led with
+  `"major": true`, which draws the 309 deg arc - the opposite repair.
+
+Measured on B30: the P02 plan contour sent with its six printed centres and
+`repair_centre: true` pads to 30547.81 mm3, section **763.6953 mm2**, against
+763.69 from the same contour repaired outside the tool. Different route, same
+number.
+
+### The build that found it (numbers)
+
+| | source | built on B30 | delta |
+|---|---|---|---|
+| P01 rivet | 380.954 / 382.054 | 381.010 / 382.143 | +0.015 % / +0.02 % |
+| P02 lever | 629.411 / 1584.040 | 630.657 / 1588.020 | +0.20 % / +0.25 % |
+| P03 lower board | 1170.350 / 2237.180 | 1166.796 / 2236.408 | -0.30 % / -0.03 % |
+| P04 upper board | 1157.580 / 2227.030 | 1159.244 / 2227.959 | +0.14 % / +0.04 % |
+| P05 nail file | 61.271 / 253.042 | 60.651 / 252.877 | -1.01 % / -0.07 % |
+| P06 assembly | 3399.566, COG (-49.510,-35.613,122.841) | 3398.358, COG (-49.504,-35.616,122.912) | -0.04 %, COG 0.071 mm |
+
+The assembly's five poses were fed as appendix D's row-major 13-tuples through
+`rotation_rows` (convention 'matrix', translation in mm): read back
+`max_deviation` **4.97e-10 mm**, tight box 18.7076 x 55.3232 x 74.9025 mm against
+18.708 x 55.311 x 74.912. P05 is 1 % light because the source's 61.271 mm3 carries
+a 1 mm2 residual r=4 cylinder - its own face census calls it a degenerate
+cylinder - which an exact R1.2 full radius does not have; the round is R1.2 in
+both.
+
+Two more spec defects are pinned here rather than papered over: P02.S2 lists 12
+rows for 13 points (the closing edge R13->R1 is missing, and the outline stops
+3.576 mm short without it), and the P02 lever's R0.5-on-every-edge fillet is
+refused by the over-cut guard on a 1 mm plate because a named edge's fillet
+propagates along the whole tangent chain; `allow_overcut: true` (or
+`overcut_budget_mm3`) is the parameter for it, and the fillets it left behind
+brought the lever to +0.20 % of the source.
+
+Tool count unchanged at 161. Tests: 2886 (6 new, offline).
+
 ## [0.3.186] — 2026-12-12 · the placements were fine; the unit was not readable
 
 The 2026-12-12 report says the assembly centre of gravity and the assembly box
