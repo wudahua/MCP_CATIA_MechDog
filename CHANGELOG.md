@@ -2,6 +2,79 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.190] — 2026-12-12 · the offline tool needed a session, and success had no `ok`
+
+0.3.189 added `catia_relative_placement` with "literal poses need no CATIA" in
+its schema and its release note, and twelve offline tests. All twelve passed.
+On a machine with no CATIA the call still answered
+
+    {"ok": false, "code": "COM_ERROR", "data": {"failure_stage": "connect"}}
+
+because `CATIAMCPServer._execute_tool` runs `ensure_connected()` for every tool
+that has not declared `NO_SESSION` — and every one of those twelve tests calls
+`AssemblyTools.execute` directly, so none of them ever crossed that line. The
+tests proved the algebra and said nothing about the server (2026-12-12 report,
+P1). A capability advertised as session-free is only session-free if the gate
+lets it through.
+
+The same report's P2: the success reply was a bare json string, so
+`structuredContent` was None and there was no `ok`, while every refusal arrived
+as `{ok: false, code, message, data}`. `catia_face_loops` had exactly this
+defect and 0.3.178 fixed it — but its guard names one tool, so the next new
+tool repeated the mistake.
+
+### Fixed
+
+- **`AssemblyTools.NO_SESSION = {"catia_relative_placement"}`** — the literal
+  path no longer crosses the gate at all. The component path (`basis`/`target`)
+  has something to read from CATIA, so the tool connects **for itself** at that
+  point, and a failure there is re-staged as `failure_stage: "connect"` rather
+  than inheriting `execute` ("CATIA ran and the result was not what was asked"
+  about a session that never opened).
+- **`catia_relative_placement` answers in the operation envelope** —
+  `{ok, code, tool, message, modified, data}`, the numbers under `data` exactly
+  where a refusal puts them.
+- A **server-level** test now calls `CATIAMCPServer._execute_tool` with a
+  connection that refuses, so the literal path is proven to reach CATIA zero
+  times and the success reply is proven to carry `ok` and `structuredContent`.
+  A shared guard scans every module's `execute` for a bare `return json.dumps(`
+  — the shape both defects shipped in — and exempts only `catia_run_plan`,
+  which assembles its own envelope (a second test pins that it is one).
+
+### Also from the same report (B32, §2.4 and §4)
+
+- `catia_set_component_transform` now carries **`parameterised: false`** and a
+  one-line reason in every single-component write. The delivered assembly is
+  placed, not constrained: the instance moves and its neighbours do not.
+  Discoverable before only from a separate refusal, and the reader had treated
+  the assembly as parametric until then.
+- A `transform_13` write now reports **`transpose_risk.differs_by_deg`** when
+  the nine numbers would land differently read row-major — measured from the
+  caller's own numbers. I03 comes out **9.25 deg** (it is near 180 deg about Y,
+  and an exact 180 deg turn is its own transpose, so this is the weakest case
+  in the table; the 0.242 deg quoted earlier is a different measurement — how
+  far the local-Y image moves, not the rotation).
+
+### Not fixed, and why
+
+The report's two capability gaps are CATIA limits this server cannot lift:
+
+- **assembly constraints** — `AddMonoEltCst` answers E_FAIL on every route this
+  server can reach, fourth measurement round (last 2026-12-03, with `force`).
+  The same call on a sketch succeeds, so the collection is what refuses; the
+  tools already say UNAVAILABLE and `catia_new_product` says it on creation.
+- **a half-thickness fillet in one feature** — CATIA's whole-feature fillet call
+  does not build on B30 (measured on a 2-edge cylinder, a 12-edge rectangle and
+  two polylines), so `catia_fillet` builds one feature per edge, and R = half
+  the plate cannot be solved edge-by-edge. The report's own evidence agrees:
+  `selected_count=50 / required_count=50` and FEATURE_CREATION_FAILED at four
+  radii. Adding an `all_edges_in_one_feature: false` warning was considered and
+  not added — the tool description already says "each edge becomes its own
+  feature", and a second statement that cannot change would be noise.
+
+11 new offline tests (1 tool-level on the literal path, 4 server-level through
+the gate, 6 on the write reply). **2926 passed**.
+
 ## [0.3.189] — 2026-12-12 · where is this point in the *other* part's coordinates?
 
 Fixing P05's assembly position took three rounds. In every round the instance

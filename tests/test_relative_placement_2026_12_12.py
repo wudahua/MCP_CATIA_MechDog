@@ -112,8 +112,10 @@ def test_transpose_still_looks_like_a_pose_so_it_must_be_named() -> None:
     checked = relative.validate_pose(I03)
     assert checked["determinant"] == pytest.approx(1.0, abs=1e-6)
 
-    # I03 is near-symmetric about Y, so its own transpose only moves local Y
-    # by 0.24 deg — a real instance that cannot decide the convention.
+    # I03 is near-symmetric about Y, so its own transpose only moves the local-Y
+    # image by 0.24 deg. That makes it a real instance that cannot decide the
+    # convention from one axis. (The rotation AS A WHOLE differs by 9.25 deg —
+    # a different measurement, pinned in test_transform_reply_warnings.)
     near_y = relative.mat_vec(I03["rotation_rows"], [0.0, 1.0, 0.0])
     near_y_t = relative.mat_vec(
         [[I03["rotation_rows"][j][i] for j in range(3)] for i in range(3)],
@@ -157,7 +159,6 @@ def test_local_vector_ignores_translation() -> None:
 
 def test_tool_reports_relative_placement_without_catia() -> None:
     """The tool must work on literal poses — no COM, no open document."""
-    import json
     from catia_mcp.tools.assembly import AssemblyTools
 
     tools = AssemblyTools(None)
@@ -168,7 +169,13 @@ def test_tool_reports_relative_placement_without_catia() -> None:
             {"label": "disc centre", "point": [0, 0, 0], "frame": "target"},
         ],
     }
-    report = json.loads(tools.execute("catia_relative_placement", args))
+    envelope = tools.execute("catia_relative_placement", args)
+    # P2 (2026-12-12 report): success is the operation envelope, not bare text.
+    assert envelope["ok"] is True
+    assert envelope["code"] == "OK"
+    assert envelope["tool"] == "catia_relative_placement"
+    assert envelope["modified"] is False
+    report = envelope["data"]
     assert report["basis"] == "literal pose"
     assert report["target"] == "literal pose"
     # The target's origin in the lower jaw's frame decides the seat.
@@ -180,7 +187,6 @@ def test_tool_reports_relative_placement_without_catia() -> None:
 
 
 def test_tool_converts_metre_pose_to_mm() -> None:
-    import json
     from catia_mcp.tools.assembly import AssemblyTools
 
     tools = AssemblyTools(None)
@@ -189,9 +195,40 @@ def test_tool_converts_metre_pose_to_mm() -> None:
         "translation": [-0.052726064, -0.037757300, 0.085536247],
         "translation_unit": "m",
     }
-    report = json.loads(tools.execute("catia_relative_placement", {
+    envelope = tools.execute("catia_relative_placement", {
         "reference_pose": I03,
         "target_pose": in_metres,
-    }))
-    assert report["relative"]["origin_of_target_in_basis_mm"] == pytest.approx(
+    })
+    assert envelope["data"]["relative"]["origin_of_target_in_basis_mm"] == pytest.approx(
         [0.0000, 0.1999, -5.3969], abs=1e-3)
+
+
+def test_literal_path_never_touches_the_connection() -> None:
+    """P1 (2026-12-12 report): a literal-pose call must not connect at all.
+
+    The 12 offline tests above prove the algebra; they all call the tool
+    directly and never cross the server's `ensure_connected()` gate, which is
+    why the release shipped with the literal path answering COM_ERROR on a
+    machine with no CATIA. This test pins the tool-level half: even an
+    AssemblyTools whose connection raises is fine on the literal path, and
+    still asks for the connection when a component name is given.
+    """
+    from catia_mcp.tools.assembly import AssemblyTools
+
+    class RefusingConnection:
+        asked = 0
+
+        def ensure_connected(self) -> None:
+            RefusingConnection.asked += 1
+            raise RuntimeError("ENSURE_CONNECTED_CALLED")
+
+    tools = AssemblyTools(RefusingConnection())
+    envelope = tools.execute("catia_relative_placement", {
+        "reference_pose": I03, "target_pose": I05_OPTION_B})
+    assert envelope["ok"] is True
+    assert RefusingConnection.asked == 0        # literal path never connects
+
+    with pytest.raises(RuntimeError, match="ENSURE_CONNECTED_CALLED"):
+        tools.execute("catia_relative_placement", {
+            "basis": "P03_lower", "target": "P05_file"})
+    assert RefusingConnection.asked == 1        # component path does

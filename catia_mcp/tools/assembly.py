@@ -164,6 +164,17 @@ def assemblies_referencing(path: str, documents: Any) -> list[dict[str, Any]]:
 class AssemblyTools:
     """Tools for assembly (Product) operations in CATIA V5."""
 
+    #: Tools that must run with no CATIA session. `catia_relative_placement`
+    #: with TWO LITERAL POSES is pure algebra — it advertises "no CATIA needed"
+    #: and a spec table is exactly what a machine with no session has. But the
+    #: component path (`basis` / `target`) reads placements from CATIA and does
+    #: need one, so the tool connects for itself at that point instead of
+    #: letting the server gate connect for everything (2026-12-12 report, P1:
+    #: the literal path answered COM_ERROR/failure_stage=connect on a machine
+    #: with no CATIA, while all 12 offline tests passed because they called the
+    #: tool method directly and never crossed `_execute_tool`'s gate).
+    NO_SESSION = frozenset({"catia_relative_placement"})
+
     def __init__(self, connection: CATIAConnection) -> None:
         self.conn = connection
 
@@ -737,8 +748,12 @@ class AssemblyTools:
                     "catia_get_component_transform accepts. Returns the target's origin "
                     "in the reference frame, the relative rotation, and for every point "
                     "in `points` its coordinates in the reference frame, in the target "
-                    "frame and in world. Also accepts literal poses (no CATIA needed) "
-                    "via `reference_pose`/`target_pose`, each {rotation_rows, translation, "
+                    "frame and in world. Also accepts literal poses via "
+                    "`reference_pose`/`target_pose` — that path needs NO CATIA and "
+                    "NO open document, so a spec table can be checked on a machine "
+                    "with no session; naming components instead (`basis`/`target`) "
+                    "does need one, and says `failure_stage: connect` if it cannot "
+                    "open it. Each literal pose is {rotation_rows, translation, "
                     "translation_unit}; use `translation_unit: 'm'` for source tables "
                     "that write metres. The convention is always P_world = A·P_local + t "
                     "with A = rotation_rows (row-major, columns = local axes in world). "
@@ -1853,6 +1868,28 @@ class AssemblyTools:
             raise ArgumentRejected(
                 "give both components (basis + target), or both literal poses "
                 "(reference_pose + target_pose)")
+        # NO_SESSION spares the literal-pose path from the server's gate; a
+        # component name has to be read from CATIA, so connect here, now that
+        # there is something to read. Nothing below this line runs on the
+        # literal path, which is what keeps that path exportable to a machine
+        # with no CATIA at all.
+        #
+        # The server's gate is skipped for this tool, so a failure HERE is the
+        # tool's own first contact with CATIA — declare stage="connect", or the
+        # envelope says `execute` and a caller reads "CATIA ran and the result
+        # was not what was asked" about a session that never opened (the same
+        # mis-reporting the server's own gate avoids by setting the stage before
+        # the call).
+        try:
+            self.conn.ensure_connected()
+        except Exception as error:  # noqa: BLE001 - re-staged, not swallowed
+            raise CodedError(
+                f"catia_relative_placement needs a CATIA session to read the "
+                f"placement of '{name_arg}': {error}. Pass literal poses "
+                f"(reference_pose / target_pose) to work with no session at all.",
+                stage="connect",
+                modified=False,
+            ) from error
         product = self.conn.get_active_product()
         component = self._resolve_component(product, name_arg)
         values = self._position_components(component.Position)
@@ -1872,7 +1909,7 @@ class AssemblyTools:
             "translation_unit": "mm",
         }, component.Name
 
-    def _relative_placement(self, args: dict[str, Any]) -> str:
+    def _relative_placement(self, args: dict[str, Any]) -> dict[str, Any]:
         """Points and placements of one component in another's local frame."""
         from catia_mcp import relative as rel
 
@@ -1942,7 +1979,25 @@ class AssemblyTools:
             "a transposed basis would still pass the orthonormality checks, so "
             "the convention is stated, never inferred."
         )
-        return json.dumps(report, indent=2, ensure_ascii=False)
+        # ONE SHAPE, SUCCESS OR FAILURE. A bare json string reaches the client
+        # as text with structuredContent=None and no `ok`, while every refusal
+        # arrives as {ok:false, code, message, data} — the same defect 0.3.178
+        # fixed for catia_face_loops (2026-12-05 report, P2), which this tool
+        # then repeated (2026-12-12 report, P2). The numbers go under `data`
+        # exactly where a refusal puts them.
+        origin = report["relative"]["origin_of_target_in_basis_mm"]
+        return {
+            "ok": True,
+            "code": "OK",
+            "tool": "catia_relative_placement",
+            "message": (
+                f"{tgt_name} in the frame of {ref_name}: origin at "
+                f"({origin[0]:.4f}, {origin[1]:.4f}, {origin[2]:.4f}) mm; "
+                + (f"{len(report['points'])} point(s) converted"
+                   if points else "no points converted")),
+            "modified": False,
+            "data": report,
+        }
 
     #: How far a read-back placement may sit from the request, in mm, before it
     #: counts as "CATIA stored something else". 1 micron: below anything a
@@ -2022,6 +2077,8 @@ class AssemblyTools:
                 "rotation_convention must be 'matrix' (P_asm = A·P_local + T, the "
                 "default) or 'basis' (row i = where local axis i points in global)"
             )
+        # Only the transform_13 branch sets this; None means "not a 13-tuple".
+        transform_spread: float | None = None
         placements = args.get("placements")
         tolerance = self._placement_tolerance(args.get("tolerance"))
         if placements:
@@ -2085,6 +2142,15 @@ class AssemblyTools:
                 "columns of R, i.e. CATIA's own order - where local x, y and z "
                 "point; 9-11 the translation in "
                 f"{args.get('translation_unit') or 'mm'}; 12 the scale)")
+            # A 13-tuple written ROW-major is a transpose of what this entry
+            # point expects, and the result is self-consistent: positions
+            # right, orientations wrong. The TXT nail-clipper table is written
+            # row-major (R's columns are the local axes), so a reader feeding
+            # it verbatim lands here (2026-12-12 report, §4). Measure the gap
+            # now; the report below carries it BEFORE the caller trusts the
+            # pose, not only in `verified.if_read_transposed` afterwards.
+            transform_spread = self._transposed_reading_deg(
+                [float(v) for v in args["transform_13"]][:9])
         elif rows is not None:
             if len(rows) != 3 or any(len(row) != 3 for row in rows):
                 raise ArgumentRejected("rotation_rows must be a 3x3 array")
@@ -2114,6 +2180,19 @@ class AssemblyTools:
         report: dict[str, Any] = {
             "component": component.Name,
             "source": source,
+            # 0.3.190: the assembly this tool delivers is placed, not
+            # constrained. AddMonoEltCst answers E_FAIL on every route this
+            # server can reach (four measurement rounds, the last 2026-12-03),
+            # so a dragged instance does not carry its neighbours. Stated here,
+            # in every write reply, because the 2026-12-12 report had to
+            # discover it from a separate refusal and read the delivered
+            # assembly as parametric until then.
+            "parameterised": False,
+            "parameterised_because": (
+                "assembly constraints are unavailable on this build: the write "
+                "is an absolute placement, and moving this instance will not "
+                "move the parts mated to it"
+            ),
             "requested": {
                 "position_components": [round(v, 9) for v in values],
                 "translation": [round(v, 6) for v in translation],
@@ -2125,6 +2204,18 @@ class AssemblyTools:
                 "translation_unit_factor": factor,
             },
         }
+        if transform_spread is not None and transform_spread > 1e-6:
+            report["transpose_risk"] = {
+                "differs_by_deg": round(transform_spread, 6),
+                "verdict": (
+                    "reading these nine numbers as ROW-major instead of "
+                    "column-major would put the orientation this many degrees "
+                    "away. If the table you copied from writes R's rows as "
+                    "(local-x image | local-y image | local-z image), it is "
+                    "row-major and must be transposed before it reaches this "
+                    "tool - the positions will look right and the orientations "
+                    "will not."),
+            }
         # A pose that is 1000x out is self-consistent, so `matches_request` cannot
         # see it: the report's step 2 wrote mm numbers under translation_unit='m'
         # and got `matches_request: true` on an instance parked 147 m away. The

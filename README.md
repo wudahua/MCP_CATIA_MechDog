@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.189
+# MCP_CATIA_MechDog 0.3.190
 
-![version](https://img.shields.io/badge/version-0.3.189-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.190-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.189**——新增 `catia_relative_placement`：把一个实例的原点、质心或任意点换算到另一个实例的**局部坐标系**，并给出两实例之间的相对位姿。指甲刀 P05 的装配位置错了三轮，每一轮实例位姿本身都忠实（回读 2.9e-10 mm）、体积面积质心全对，唯独“盘心在下夹局部的 Y”读不出来：+0.1999 mm 埋在板里，−0.2788 mm 才卡在两夹之间。这个数此前靠手写脚本算了五遍，转置、单位、世界/零件坐标三种错都真实发生过；TXT 作者最后把它定为唯一验收判据。新工具支持字面位姿与 `translation_unit`（源表写米也能读），并明确声明 `P_world = rotation_rows · P_local + t`——转置的正交矩阵仍是正交矩阵，单行CHECK抓不到，只能靠点名约定。新模块 `catia_mcp/relative.py`；`tests` **2915**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.190**——修复 0.3.189 自身引入的两个回归：`catia_relative_placement` 宣称“字面位姿无需 CATIA”，但服务端在派发前仍无条件 `ensure_connected()`，无 CATIA 的机器拿到的是 `COM_ERROR | connect`；现已声明 `NO_SESSION`，字面位姿完全不碰连接，组件路径（`basis`/`target`）才由工具自己连接，且失败如实报 `failure_stage: connect`。第二个：该工具成功时返回裸文本（无 `ok`、`structuredContent=None`）、失败才是标准信封——0.3.178 刚为 `catia_face_loops` 修过同类问题；现统一返回操作信封，并新增**服务端层**回归测试（此前 12 个离线测试只调工具方法、绕过了闸门）与一条扫描所有 `execute` 的共享守卫。另采纳同轮反馈：`catia_set_component_transform` 每次写入都带 `parameterised: false`（交付的是绝对位姿、拖动不带动邻件）；`transform_13` 写入前给 `transpose_risk.differs_by_deg`（按调用者自己的数算，I03 为 9.25°）。装配约束不可用与半板厚全周圆角无法单特征建成，确认是 CATIA 内核限制，未在此版宣称修复。`tests` **2926**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
