@@ -2898,7 +2898,14 @@ class AssemblyTools:
         "CATIA, every later one floats - and there is no call here that can "
         "change that, because a fixed component is a constraint and "
         "catia_fix_constraint refuses on this environment (AddMonoEltCst "
-        "E_FAIL on 14 codes). Put the instance that must be fixed FIRST.")
+        "E_FAIL on 14 codes). Measured again on B30 2026-12-12 for the 2026-12-11 "
+        "report's P2-1: Product.Connections('CATIAConstraints') raises "
+        "'方法 Connections 失败' as well, so the constraint collection that IS the "
+        "fix cannot even be reached - which is the same missing capability, and "
+        "means the default above is stated by CATIA's documentation and NOT "
+        "confirmed by this tool. `fixed_evidence` carries what can be read: the "
+        "first child's index and name. Put the instance that must be fixed "
+        "FIRST.")
 
     def _list_components(self, part_number: str | None = None,
                          names_only: bool = False,
@@ -3065,6 +3072,25 @@ class AssemblyTools:
         for entry in components:
             entry["fixed"] = None
         payload["fixed_state"] = self.FIXED_STATE_NOTE
+        # THE TREE POSITION IS THE ONLY EVIDENCE THIS BUILD CAN GIVE (2026-12-11
+        # report, P2-1). The reporter rebuilt a whole assembly to control which
+        # instance is fixed and then had no way to check the result. `fixed` stays
+        # null because nothing reads it, but WHICH instance sits first IS
+        # readable, and that is the term the rule is stated in - so it is
+        # published rather than left for the caller to count.
+        first = components[0]
+        payload["fixed_evidence"] = {
+            "first_child_index": first.get("index"),
+            "first_child_name": first.get("name"),
+            "reading": ("tree position, NOT a reading of the fix state"),
+            "why": ("CATIA's documented default is that the first inserted "
+                    "instance is fixed; this build cannot confirm it (IsFixed "
+                    "raises, and Product.Connections('CATIAConstraints') raises, "
+                    "measured 2026-12-12). Compare the name above with the "
+                    "instance you inserted first - that comparison is the "
+                    "verification this build allows, and it is the one the "
+                    "2026-12-11 report had to do by rebuilding the assembly."),
+        }
         if broken:
             # The repair is ONE call per part, not one per instance (2026-11-21
             # report P1-11: 8 broken instances meant 8 calls, each of which then

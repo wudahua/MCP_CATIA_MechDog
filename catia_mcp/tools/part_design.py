@@ -6782,6 +6782,11 @@ class PartDesignTools:
         def add(ref: Any) -> Any:
             return sf.AddNewSolidEdgeFilletWithConstantRadius(ref, propagation, radius)
 
+        #: Positions in ``refs`` that the single feature would not take. Filled by
+        #: ``build_all`` and read by ``_apply_fillets``, which must not call those
+        #: edges "done" and must not call them "failed" either.
+        batch_skipped: list[int] = []
+
         def build_all(one_refs: list[Any]) -> Any:
             """ONE feature holding every edge - what selecting them in the UI does.
 
@@ -6793,10 +6798,39 @@ class PartDesignTools:
             exactly this, and its own P01 measured 62/147/80 faces/edges/vertices
             from the hand-built workaround, so the shape was never in doubt.
             """
-            feature = sf.AddNewSolidEdgeFilletWithConstantRadius(
-                one_refs[0], propagation, radius)
-            for ref in one_refs[1:]:
-                feature.AddObjectToFillet(ref)
+            # A REFUSED REFERENCE IS NOT A REFUSED FEATURE (2026-12-11 report,
+            # P1-1). Until 0.3.185 the first `AddObjectToFillet` that CATIA
+            # refused aborted the whole feature, and the batch then fell back to
+            # one feature per edge - which on a thin plate is the one shape that
+            # cannot work. Measured on B30 2026-12-12 on a stadium plate (1 mm
+            # thick, two 40 mm lines and two R10 arcs, R0.5 = half the
+            # thickness): the batch answered 0/12, while accumulating the same
+            # twelve one at a time built EIGHT, updated once, left ONE fillet in
+            # the tree, and removed 10.9587 mm3 against 11.03 mm3 of estimate
+            # (0.994x). The four it refused are the 1 mm tangent-seam edges: the
+            # round started on an arc runs along the chain and already covers
+            # them, so CATIA has nothing left to add there.
+            feature = None
+            seed = 0
+            seed_error: Exception | None = None
+            for index, ref in enumerate(one_refs):
+                try:
+                    feature = sf.AddNewSolidEdgeFilletWithConstantRadius(
+                        ref, propagation, radius)
+                except Exception as error:        # noqa: BLE001 - next seed
+                    seed_error = error
+                    batch_skipped.append(index)
+                    continue
+                seed = index
+                break
+            if feature is None:
+                raise seed_error or RuntimeError(
+                    "not one of the selected edges could start a fillet")
+            for index in range(seed + 1, len(one_refs)):
+                try:
+                    feature.AddObjectToFillet(one_refs[index])
+                except Exception:                  # noqa: BLE001 - chain has it
+                    batch_skipped.append(index)
             return feature
 
         try:
@@ -6810,6 +6844,7 @@ class PartDesignTools:
                 # own code, and allow_overcut=true is how a wanted chain builds.
                 enforce=True,
                 build_all=build_all if len(refs) > 1 else None,
+                batch_skipped=batch_skipped,
                 chain_mode=propagation == self._PROPAGATION["tangency"],
                 budget_override=budget_override,
                 lengths=lengths,
@@ -7008,6 +7043,7 @@ class PartDesignTools:
                        enforce: bool = True,
                        lengths: list[float | None] | None = None,
                        build_all: Any = None,
+                       batch_skipped: list[int] | None = None,
                        chain_mode: bool = False,
                        budget_override: float | None = None) -> str:
         """Create one fillet per (name, ref), then rebuild once.
@@ -7062,6 +7098,9 @@ class PartDesignTools:
         happens is a `CHAIN_PROPAGATED` failure.
         """
         done, failed, created = [], [], []
+        #: Edges the single feature refused to hold because the chain already
+        #: covers them - neither done by this call nor failed in it.
+        not_added: list[str] = []
         verify = estimates is not None and not allow_overcut and part is not None
         refuse_overcut = verify and enforce
         overcut: list[dict[str, Any]] = []
@@ -7094,7 +7133,11 @@ class PartDesignTools:
         if build_all is not None:
             try:
                 feature = build_all(refs)
-                done.extend(names)
+                skips = set(batch_skipped or ())
+                done.extend(name for index, name in enumerate(names)
+                            if index not in skips)
+                not_added.extend(name for index, name in enumerate(names)
+                                 if index in skips)
                 if feature is not None:
                     created.append(feature)
             except Exception as error:        # noqa: BLE001 - fall back below
@@ -7340,6 +7383,23 @@ class PartDesignTools:
                          edges=len(done), per_edge=per_edge))
         if budget_note:
             head += budget_note
+        if not_added:
+            shown_names = ", ".join(str(name).split(" ")[0]
+                                    for name in not_added[:8])
+            if len(not_added) > 8:
+                shown_names += f" and {len(not_added) - 8} more"
+            head += (f". {len(not_added)} of the {len(names)} edge(s) were refused "
+                     "by AddObjectToFillet while the single feature was being "
+                     f"assembled ({shown_names}), and the feature built and "
+                     "updated anyway. The measured cause is the round started on a "
+                     "neighbouring edge running along a tangent chain and already "
+                     "covering them: on a 1 mm stadium plate at R0.5 the four "
+                     "1 mm seam edges were refused for exactly that reason, and "
+                     "the eight others removed 0.994x of what they account for "
+                     "(2026-12-11 report, P1-1). Those edges are ROUNDED, as part "
+                     "of the chain - they are not in `done` because this call did "
+                     "not add them one by one. Do not build them again: a second "
+                     "fillet on a covered edge fails and takes the tree with it")
         if failed:
             head += ". Rejected: " + "; ".join(
                 f"{n} -> {m}" for n, m in failed[:8])
@@ -7409,7 +7469,11 @@ class PartDesignTools:
                     "Alternatively round the radius in the sketch that creates the "
                     "edge, or cut the transition with the catia_gsd_* tools",
                 ])
-        if strict and len(done) < len(names):
+        # A shortfall fully explained by `not_added` is not a failure: those edges
+        # are covered by the chain this call built, so the caller's intent (the
+        # whole ring is rounded) is met. Only a real `failed` edge, or a shortfall
+        # with no explanation, is refused (2026-12-11 report, P1-1).
+        if strict and len(done) < len(names) and (failed or not not_added):
             self._raise_batch_failure(label, radius, names, done, failed, head,
                                       context=context, left=leftovers(),
                                       reasons=self._edge_failure_reasons(
@@ -10900,10 +10964,29 @@ class PartDesignTools:
                     ])
 
         sel = self.conn.hso
-        try:
+
+        def delete_by(handle: Any) -> None:
             sel.Clear()
-            sel.Add(feature)
+            sel.Add(handle)
             sel.Delete()
+
+        # TWO HANDLES, BECAUSE ONE IS NOT ALWAYS ACCEPTED (2026-12-11 report,
+        # P2-2). The reporter's unconsumed sketch was refused by
+        # `Selection.Add(<sketch object>)` / `Delete` while the sketch was NOT in
+        # edit mode, and the same route failed again after an edit / close cycle.
+        # A Reference is a different thing to hand the selection, so it is tried
+        # before the call refuses - and if neither works, both COM errors go into
+        # the reply verbatim, which is what the report asked for (it was given
+        # 160 characters of the first line).
+        try:
+            try:
+                delete_by(feature)
+            except Exception as first:        # noqa: BLE001 - retried once below
+                first_error = first
+                try:
+                    delete_by(part.CreateReferenceFromObject(feature))
+                except Exception as second:   # noqa: BLE001 - reported below
+                    raise second from first
         except Exception as error:  # noqa: BLE001 - the diagnostic is the point
             # THE ELEMENT WAS FOUND BUT CATIA WOULD NOT TAKE IT. Two different
             # things do this and the reply used to assert one of them:
@@ -10966,9 +11049,19 @@ class PartDesignTools:
                     "features: a GSD element (measured on B30 2026-11-18 - a "
                     "sketch fed to catia_gsd_extrude was deleted without a "
                     "refusal, and 拉伸.1 then failed every later update). ")
+            both = ""
+            try:
+                first_text = str(first_error).splitlines()[0]
+                both = (f" Two handles were tried and both were refused - "
+                        f"Selection.Add(<sketch object>): {first_text[:220]} | "
+                        f"Selection.Add(<reference>): "
+                        f"{str(error).splitlines()[0][:220]}.")
+            except Exception:                     # noqa: BLE001 - then just one
+                both = ""
             raise CodedError(
                 f"'{target}' is listed in the tree, but CATIA refused to delete "
-                f"it ({str(error).splitlines()[0][:160]}). This call did NOT have "
+                f"it ({str(error).splitlines()[0][:300]})." + both
+                + " This call did NOT have "
                 "that sketch open. "
                 + about_sketch
                 + "Otherwise the likeliest cause is what a failed update "

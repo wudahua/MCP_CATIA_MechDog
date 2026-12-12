@@ -2,6 +2,82 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.185] — 2026-12-12 · one refused edge was throwing away the whole fillet
+
+0.3.184 closed the 2026-12-11 report's P1-1 with a measurement of the wrong
+sample: it built the eight LONG rim edges of a 1 mm plate and called the case
+done. The report's part has short edges and a tangent seam, and the sample had
+neither. Re-measured here, and the answer is not "CATIA cannot".
+
+### The reproducer 0.3.184 was missing
+
+A stadium plate (two 40 mm lines, two R10 arcs) 1 mm thick, R0.5 = half the
+thickness, on all twelve edges, answered **0/12**:
+
+    AddObjectToFillet failed on CATIAConstRadEdgeFillet
+    倒圆角.1 left in the tree, effects.modified true
+
+With the guard OFF it still answered 0/12, so the over-cut check was not the
+cause. Building the same twelve BY HAND, adding one reference at a time and
+recording each answer:
+
+    Edge.2 accepted  Edge.3 accepted  Edge.4 REFUSED  Edge.5 accepted
+    Edge.6 accepted  Edge.7 REFUSED   Edge.8 accepted  Edge.9 accepted
+    Edge.10 REFUSED  Edge.11 accepted  Edge.12 REFUSED
+    -> 8 accepted, UpdateObject ok, volume 714.1593 -> 703.2006, 10 faces
+
+The four refused are the 1 mm tangent-seam edges - the round started on an arc
+runs along the chain and already covers them, so there is nothing left to add.
+**One refused reference was aborting the whole feature**, and the batch then fell
+back to one feature per edge - which on a thin plate is the one shape the report
+already proved cannot work.
+
+### The fix
+
+`build_all` now accumulates tolerantly: a reference CATIA refuses is skipped and
+recorded, the feature still updates with the rest, and the reply says how many
+edges were covered that way and which ones. `strict` no longer refuses a
+shortfall that is fully explained by those: the ring IS rounded, so re-sending the
+call is the one thing a caller must not do (a second fillet on a covered edge
+fails and takes the tree with it).
+
+Measured on B30 2026-12-12 (`scripts/b30_v0562`, 18/18):
+
+    stadium, 1 mm, R0.5, 12 edges    0/12 before  ->  8/12, 703.2006 mm3
+    the removal against the estimate 10.9587 vs 11.0340 = 0.99x
+    box, 1 mm, R0.5, 12 edges        787.2198, unchanged
+    84-edge comb, 1 mm, R0.5         759.4578, unchanged
+    30 mm block, R3, four edges      10 faces, one feature, unchanged
+    R2.0 on a 1 mm plate             still REFUSED (PARTIAL_EDGES_FAILED)
+
+The 0.99x is the point: the geometry never accepted the 3.29x/17.06x the report's
+per-edge retry reported, because those compared a chain's removal against one
+edge's own allowance. One feature is measured against the sum.
+
+### P2-1 · "fixed" is unreadable, and now says so with evidence
+
+Measured again: `Product.IsFixed`, `Move.IsFixed`, `Move.Movable`, `Move.Pose`
+all raise, and so does `Product.Connections("CATIAConstraints")` (方法 Connections
+失败) - the constraint collection that IS the fix cannot be reached, which is the
+same missing capability as `AddMonoEltCst` E_FAIL. `fixed` therefore stays null.
+What is now published is the evidence the report asked for instead:
+`fixed_evidence.first_child_index/name`, with the sentence that this is the tree
+position and not a reading of the fix state. That comparison - the name against
+the instance you inserted first - is the verification this build allows, and it is
+the one the reporter had to do by rebuilding the assembly.
+
+### P2-2 · a sketch delete tries two handles and quotes both errors
+
+The shipped route is `Selection.Add(<sketch object>)` then `Delete`. The
+reporter's unconsumed sketch refused it with the sketch NOT in edit mode, and
+every retry of that route failed the same way. A `Reference` is a different thing
+to hand the selection, so that is tried before refusing, and both COM errors go
+into the reply in full instead of the first 160 characters. Measured on B30: an
+unconsumed sketch still deletes in one call, and the retry is invisible when the
+first handle works.
+
+Tests: 2871 (5 new, offline, on a fake feature). Tool count unchanged at 161.
+
 ## [0.3.184] — 2026-12-12 · four things that were true only when nobody checked
 
 The 2026-12-11 report (0.3.177) sent nine items. Two of them - the assembly
