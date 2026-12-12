@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.191
+# MCP_CATIA_MechDog 0.3.192
 
-![version](https://img.shields.io/badge/version-0.3.191-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.192-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.191**——又清掉两处 0.3.190 没做扎实的地方：① 0.3.190 那个“共享守卫”其实**永远不会失败**——它只扫 `execute` 里的字面 `return json.dumps(`，而全仓 76/162 个工具是通过 `self._x()` 间接返回字符串，扫描只命中 planner 一行还被豁免；现改为沿分派表追到方法本体读返回形态，把既有 76 个钉成基线，新工具无基线可用、一旦裸文本就失败（已用注入假工具验证它会失败）。② `catia_list_constraints` 在 B32 上 `Connections` 抛错、以裸 COM_ERROR 逃出，读起来像“名字写错”；现返回 `readable:false` / `count:null`（不是 0）并说明原因，真正读到的空集合仍报 `readable:true, count:0`。`tests` **2927**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.192**——把“未修清单”重新过了一遍，三处其实有价值：① 批量写入（`placements=[...]`，也是规格表实际用的调用形状）没带 `parameterised:false`，逐条也没有 `transpose_risk`，现已补上并在顶层汇总转置风险；② 半板厚圆角：我先按边长 `edge≤2R` 写预警，用反馈自己的零件一测——那 1 mm 板的边没有一条短于 2R=1.0 mm（短边是 2–10 mm），预警永远不会在它自己的用例上触发，已删除并记下原因；真实可说的是 `allow_overcut` 能拿到**部分**：本仓 1 mm/R0.5 板上逐边成立 12/50 条边、体积回到 +0.20%，但仍拿不到整圈，这条已写进该参数描述；③ 诊断侧（workbench/licensing）确认已在 `catia_diagnose`。`tests` **2933**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 

@@ -81,3 +81,25 @@ def test_a_symmetric_rotation_gets_no_warning() -> None:
     a = [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]
     flat = [v for row in a for v in row]
     assert AssemblyTools._transposed_reading_deg(flat) < 1e-6
+
+
+def test_batch_reply_carries_parameterised_false() -> None:
+    """The batch is how a table is applied; it must state the same fact.
+
+    0.3.190 added `parameterised: false` to the single-component reply only.
+    The 2026-12-12 B32 report wrote all five instances through
+    placements=[...], so the reply it actually read said nothing about the
+    delivery being placed rather than constrained.
+    """
+    source = SOURCE
+    block = source[source.index("def _apply_placements"):]
+    assert '"parameterised": False' in block
+    assert '"parameterised_because"' in block
+
+
+def test_batch_lifts_the_transpose_risk_to_the_top() -> None:
+    """A 70-row reply hides a per-entry field; the top must name it."""
+    source = SOURCE
+    block = source[source.index("def _apply_placements"):]
+    assert "transpose_risk" in block
+    assert "max_differs_by_deg" in block

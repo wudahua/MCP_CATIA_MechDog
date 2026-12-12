@@ -1075,7 +1075,19 @@ class PartDesignTools:
                                 "2026-12-02 reporter only found it by subtracting "
                                 "volumes by hand. Pass true when the chain is what you "
                                 "actually want, or when the edge is on a body whose "
-                                "volume cannot be read."
+                                "volume cannot be read. "
+                                "ON A HALF-THICKNESS RIM (R = plate/2, the walls become "
+                                "semicircles) this is the one parameter that gets PART "
+                                "of the rim built: measured 2026-12-12 on a 1 mm plate "
+                                "at R0.5, edge-by-edge retry built 12 of its 50 edges "
+                                "(the >=10 mm ones) and restored the volume to "
+                                "+0.20 %, while the 2-10 mm edges still refused. It "
+                                "does NOT give the whole rim in one feature - no "
+                                "parameter here does, because CATIA's whole-feature "
+                                "fillet call does not build on B30. Lowering R to slip "
+                                "past the guard does not help either: the same report "
+                                "measured R0.499 / 0.49 / 0.4 with 50 of 50 edges "
+                                "selected and every one refused."
                             ),
                         },
                         "overcut_budget_mm3": {
@@ -6512,6 +6524,27 @@ class PartDesignTools:
                      "the radius comes down or the outline loses corners. "
                      f"Shortest edge {lengths[0]:.4f} mm, longest "
                      f"{lengths[-1]:.4f} mm. ")
+        # HALF-THICKNESS: R at half the plate makes each side wall a semicircle,
+        # so one named edge rounds the WHOLE tangent chain and the overcut guard
+        # refuses - unless the caller says the chain is wanted. Measured on this
+        # repo's own 1 mm / R0.5 nail-clipper plate (2026-12-12): with
+        # allow_overcut, edge-by-edge retry built 12 of its 50 edges (the >=10 mm
+        # ones) and restored the volume to +0.20 %; the 2-10 mm edges still
+        # refused. The 2026-12-12 B32 report got FEATURE_CREATION_FAILED on all
+        # 50 at R 0.5/0.499/0.49/0.4 and never saw that partial path. So this
+        # paragraph names BOTH facts: the parameter that unblocks some of the
+        # rim, and the truth that it does not close it.
+        # Half-thickness (R = plate/2) is NOT detectable from edge lengths: the
+        # 1 mm plate of the 2026-12-12 B32 report has no edge shorter than
+        # 2R = 1.0 mm (its short edges are 2-10 mm), so every length-based rule
+        # above is silent on exactly the case that failed. The real signature is
+        # the WALL THICKNESS, which needs a bounding-box read this method does
+        # not make - `too_short` is about edge length, not wall thickness, and
+        # conflating them would print a warning about the wrong quantity. What
+        # this method can say honestly is what the last paragraph already says:
+        # one feature per edge, and which edges took. The parameter that unblocks
+        # a partial rim (`allow_overcut`) and the fact it does not close the rim
+        # are in the tool description and in `<edge>`'s next_actions.
         if not sequential:
             head += (
                 f"More than max_edges={limit}, so ONE batch attempt was made and "

@@ -2340,6 +2340,13 @@ class AssemblyTools:
                 "source": data.get("source"),
                 "max_deviation": verified.get("max_deviation"),
                 "matches_request": verified.get("matches_request"),
+                # Carried up from the entry: a table written row-major into a
+                # column-major entry is self-consistent (positions right,
+                # orientations wrong), so `matches_request` cannot see it. The
+                # batch used to drop this field, so the one call shape a spec
+                # table actually uses was the one that stayed silent about it.
+                **({"transpose_risk": data["transpose_risk"]}
+                   if data.get("transpose_risk") else {}),
             })
         self.conn.refresh_display()
         placed = [r for r in results if r["ok"]]
@@ -2354,6 +2361,17 @@ class AssemblyTools:
             "placed": len(placed),
             "failed": len(failed),
             "worst_max_deviation": worst,
+            # The single-component path carries this since 0.3.190; the batch
+            # did not, and the batch is how a table is actually applied (the
+            # 2026-12-12 report wrote all five instances through
+            # placements=[...]). A caller reading only the batch reply was told
+            # nothing about the delivery being placed rather than constrained.
+            "parameterised": False,
+            "parameterised_because": (
+                "assembly constraints are unavailable on this build: these are "
+                "absolute placements, and moving one instance will not move the "
+                "parts mated to it"
+            ),
         }
         if convention is not None:
             reply["rotation_convention"] = {
@@ -2404,6 +2422,27 @@ class AssemblyTools:
                 f" The top-level {', '.join(ignored)} conflicted with the batch and "
                 "was not used; put per-component arguments inside the entry."
             )
+        # A row-major table written into column-major entries is self-consistent,
+        # so `matches_request` passes on every row while every orientation is
+        # wrong - and the per-entry field is easy to read past in a 70-row reply.
+        # Name it at the top when any entry saw a meaningful gap.
+        risks = [entry for entry in placed if entry.get("transpose_risk")]
+        if risks:
+            worst_deg = max(float(entry["transpose_risk"]["differs_by_deg"])
+                            for entry in risks)
+            reply["transpose_risk"] = {
+                "entries": len(risks),
+                "of": len(placed),
+                "max_differs_by_deg": round(worst_deg, 6),
+                "verdict": (
+                    f"{len(risks)} of {len(placed)} placement(s) would land up to "
+                    f"{worst_deg:.3f} deg away if the nine numbers were read "
+                    "row-major rather than column-major. If your table writes R's "
+                    "rows as (local-x image | local-y image | local-z image) it is "
+                    "row-major and needs transposing before it reaches "
+                    "transform_13 - the read-back will agree either way, because "
+                    "both readings are self-consistent."),
+            }
         return json.dumps(reply, indent=2, ensure_ascii=False)
 
     #: What a pose file says it is. Read back before anything is applied, because

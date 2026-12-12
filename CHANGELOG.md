@@ -2,6 +2,47 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.192] — 2026-12-12 · the batch reply was the one that stayed silent
+
+Three things the "not fixed" list from 0.3.191 turned out to contain, found by
+asking what value each of them actually had rather than accepting the label.
+
+### The batch write never said `parameterised: false`
+
+0.3.190 added it to the single-component reply. The 2026-12-12 B32 report wrote
+all five instances through `placements=[...]` — the batch — so the reply it
+actually read carried nothing about the delivery being placed rather than
+constrained. Same for `transpose_risk`: the per-entry field was dropped by
+`_apply_placements`, so the one call shape a spec table uses was the one that
+stayed silent about a transposed table. Both are now on the batch: the flag at
+the top, and a `transpose_risk` summary naming how many entries and the worst
+gap, because a per-entry field in a 70-row reply is easy to read past.
+
+### The half-thickness rim: what can and cannot be said
+
+§3.4-2 asked for `all_edges_in_one_feature: false` and a half-thickness warning.
+I first built a warning keyed on edge length (`edge <= 2R`) — then tested it
+against the report's own part: its 1 mm plate has **no edge shorter than
+2R = 1.0 mm** (the short ones are 2-10 mm), so the warning would never have
+fired on the case that asked for it. A predicate that cannot fire on its own
+example is the same defect as the 0.3.190 guard. It is removed, and the reason
+is recorded in the code so it is not re-added.
+
+What is real and now written down: `allow_overcut` is the parameter that gets
+**part** of a half-thickness rim built — measured on this repo's own 1 mm / R0.5
+plate, edge-by-edge retry built **12 of 50** edges (the >=10 mm ones) and
+restored the volume to +0.20 %, while the 2-10 mm edges refused. It does not
+close the rim in one feature, and lowering R does not help (the report measured
+0.499 / 0.49 / 0.4 with 50 of 50 selected, all refused). That is now in
+`allow_overcut`'s description, which previously said nothing about a rim at all.
+
+`all_edges_in_one_feature` is still not added: the reply already says "one
+feature per edge" in its first sentence and the description says CATIA's
+whole-feature call does not build on B30. A third statement of the same fact
+would give a boolean to check that cannot change.
+
+6 new tests. **2933 passed**.
+
 ## [0.3.191] — 2026-12-12 · the guard that could not fail, and constraints that read as zero
 
 Two things 0.3.190 either got wrong or left undone, both found by re-reading the
