@@ -2,6 +2,80 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.186] — 2026-12-12 · the placements were fine; the unit was not readable
+
+The 2026-12-12 report says the assembly centre of gravity and the assembly box
+lose each instance's translation and rotation, with numbers from five instances. It
+does not reproduce on 0.3.185, and the measurement says why.
+
+### What was measured
+
+A 20 x 10 x 4 block, local COG (10, 5, 2), placed at O = (-50, -40, 140) with a
+30 degree rotation about Z - the report's own recipe, minus its particular part
+shapes:
+
+    instance COG    (-43.8397, -30.6699, 142.0)   = O + R*g, to 1e-4
+    instance box    (-55.0000, -40.0000, 140.0)
+                 .. (-32.6795, -21.3397, 144.0)
+    spans           22.3205 x 18.6603 x 4.0       = 20cos30+10sin30, 20sin30+10cos30
+    assembly COG    (-16.9199, -12.8349, 72.0)     = the volume-weighted mean
+    assembly box    (-55, -40, 0) .. (20, 10, 144) = the union of both instances
+
+0.3.184's verification could not have found either defect even if it were there:
+it used an IDENTITY rotation, where `R*g + O`, `R*g` and `g + O` are the same
+number. That is stated here because it is the same mistake as 0.3.184's wrong
+sample for the fillet: a test that cannot distinguish the answers.
+
+### What the report's numbers do say
+
+Its P05 instance has a local COG of (0, 0, 0) and came back at
+(-0.0527, -0.0378, 0.0855) - its own origin divided by 1000, exactly. Every other
+number in that report follows from the same factor, including the "1 mm
+resolution" of `catia_list_components.position` (three decimals of a
+metre-valued number). So its `Position` was in METRES: CATIA expresses Position in
+the session's length unit, a global option.
+
+On B30 the same read gives millimetres: writing (-50, -40, 140) into a
+component's Position and reading the twelve components back returns exactly
+(-50, -40, 140).
+
+### What can and cannot be done about it
+
+The option is NOT readable: `app.SettingControllers.Count` answers 84 but
+`Item(i)` raises for every index, and `Document` / `Part` / `Product` /
+`Application` expose no unit attribute (probed 2026-12-12). So the unit is a
+caller statement, and this release gives it one:
+
+* `catia_get_inertia(position_unit="mm"|"cm"|"m")` and the same on
+  `catia_get_bounding_box`. One table (`catia_mcp/units.py`), applied once per
+  row to that row's own translation - never to the inherited one, which would
+  compound it down a nested assembly.
+* every instance now publishes `placement_mm`, so a caller can check the
+  composition itself instead of trusting the COG: `center_of_gravity_mm - this`
+  is the rotated local offset and cannot be longer than the part's own
+  half-diagonal.
+* `placement_scale` with `verdict: "SUSPECT_UNIT"` when every instance sits
+  within 5 % of the largest part's size of the origin while their placements
+  differ - the shape of a unit mix, and not of an assembly. Measured: the
+  report's proportions (0.152 mm placements against 9.28 mm parts) trip it; a
+  legitimate 1.5 mm spacing on the same parts does not. The number is never
+  withheld on the strength of the warning.
+* `catia_list_components.position` now prints NINE decimals instead of three,
+  and the reply says which unit the numbers are in (report §6.2 - 4-decimal
+  metre readings are 0.1 mm readings).
+
+Measured on B30 2026-12-12 (`scripts/b30_v0565`, 9/9): the default path is
+unchanged and exact; `position_unit='m'` multiplies every placement by 1000
+(-50, -40, 140 becomes -50000, -40000, 140000) on both routes, with the geometry
+left in millimetres as it is; the unit-shaped assembly answers `SUSPECT_UNIT`
+with the remedy in the sentence; a 1.5 mm-spaced assembly gets no warning.
+
+Report §6.1 (two transform paths disagreeing by 1000) was closed in 0.3.184 and
+is re-checked here: both routes land at 147.2638 mm, and the reply publishes
+`translation_mm` and `translation_unit_used` rather than the old wording.
+
+Tests: 2880 (9 new, offline). Tool count unchanged at 161.
+
 ## [0.3.185] — 2026-12-12 · one refused edge was throwing away the whole fillet
 
 0.3.184 closed the 2026-12-11 report's P1-1 with a measurement of the wrong

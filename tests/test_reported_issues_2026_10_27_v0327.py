@@ -60,7 +60,10 @@ def _box_tools(open_docs, holds, active="P26A.CATPart"):
     tools._components_doc = components_doc
     tools._document_kind = lambda: "part"
 
-    def assembly_box(doc, method, only, include_curved):
+    def assembly_box(doc, method, only, include_curved, **kwargs):
+        # **kwargs: the real method takes position_unit= since 0.3.186, and a stub
+        # that refuses an argument the caller always passes is testing the stub.
+
         return json.dumps({"document": str(doc.Name), "component": only,
                            "dimensions": {"length_x": 1.0}, "complete": True})
 

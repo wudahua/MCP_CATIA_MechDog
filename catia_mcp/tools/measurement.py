@@ -15,7 +15,7 @@ import time
 import uuid
 from typing import Any
 
-from catia_mcp import envelope, peak
+from catia_mcp import envelope, peak, units
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.regime import (
     BOOK_MASS,
@@ -2102,6 +2102,58 @@ def _pick(arguments: dict[str, Any], *names: str) -> str:
     )
 
 
+def _placement_scale_check(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """A one-sided check that the placements were read in the unit they claim.
+
+    Every instance's `placement_mm` is already in millimetres, so this cannot
+    validate the factor - what it CAN see is the shape of a unit mix: an assembly
+    whose instances all sit within a tenth of a millimetre of the origin while
+    the parts they carry are millimetres to centimetres across, with more than one
+    distinct placement (an assembly genuinely centred on its origin has one).
+
+    Nothing is refused on it: the number may still be right, and the caller may
+    know why. It is reported so the 1000x cannot be silent - which is the whole
+    defect in the 2026-12-12 report, whose only visible symptom was a centre of
+    gravity that read as the part's origin divided by 1000.
+    """
+    magnitudes = []
+    for row in rows:
+        placement = row.get("placement_mm")
+        if not isinstance(placement, dict):
+            continue
+        try:
+            magnitudes.append(math.sqrt(sum(float(placement[k]) ** 2
+                                            for k in ("x", "y", "z"))))
+        except Exception:                    # noqa: BLE001 - one row, not the rest
+            continue
+    sizes = []
+    for row in rows:
+        volume = row.get("volume_mm3")
+        if isinstance(volume, (int, float)) and volume > 0:
+            sizes.append(float(volume) ** (1.0 / 3.0))
+            continue
+        dimensions = row.get("dimensions")
+        if isinstance(dimensions, dict):
+            values = [abs(float(v)) for v in dimensions.values()
+                      if isinstance(v, (int, float))]
+            if values:
+                sizes.append(max(values))
+    if units.suspect_metres(magnitudes, sizes):
+        return {"placement_scale": {
+            "verdict": "SUSPECT_UNIT",
+            "largest_placement_mm": round(max(magnitudes), 6),
+            "largest_part_mm": round(max(sizes), 4),
+            "why": ("every instance sits within 5% of the largest part's size of "
+                    "the assembly origin, and their placements differ - which is "
+                    "the shape of a 1000x unit mix, not of an assembly. CATIA's "
+                    "Position is in the session's length unit; if that unit is "
+                    "metres on this session, every world value above is 1000x too "
+                    "small. Send the same call with position_unit='m' and compare "
+                    "- the number itself is NOT withheld."),
+        }}
+    return {}
+
+
 class MeasurementTools:
     """Tools for measurement and analysis in CATIA V5."""
 
@@ -2190,6 +2242,28 @@ class MeasurementTools:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        "position_unit": {
+                            "type": "string",
+                            "enum": ["mm", "cm", "m"],
+                            "description": (
+                                "The unit CATIA's `Position` values are in for THIS "
+                                "session, because it is a global option and no API "
+                                "reads it on this build: `app.SettingControllers` "
+                                "answers Count=84 but Item(i) raises for every "
+                                "index, and Document/Part/Product/Application "
+                                "expose no unit attribute (measured 2026-12-12). "
+                                "mm is what B30 returns - writing (-50,-40,140) and "
+                                "reading the twelve components back gives exactly "
+                                "that. 'm' is what the 2026-12-12 report's machine "
+                                "returned: its instance with a local COG of "
+                                "(0,0,0) came back at its own origin divided by "
+                                "1000, and every other number in that report "
+                                "follows from the same factor. Send 'm' and every "
+                                "placement below is multiplied by 1000 before it "
+                                "is composed. Default: mm."
+                            ),
+                        },
+
                         "density": {
                             "type": "number",
                             "description": "Material density in kg/m3 (optional, for mass calculation)",
@@ -2367,6 +2441,28 @@ class MeasurementTools:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        "position_unit": {
+                            "type": "string",
+                            "enum": ["mm", "cm", "m"],
+                            "description": (
+                                "The unit CATIA's `Position` values are in for THIS "
+                                "session, because it is a global option and no API "
+                                "reads it on this build: `app.SettingControllers` "
+                                "answers Count=84 but Item(i) raises for every "
+                                "index, and Document/Part/Product/Application "
+                                "expose no unit attribute (measured 2026-12-12). "
+                                "mm is what B30 returns - writing (-50,-40,140) and "
+                                "reading the twelve components back gives exactly "
+                                "that. 'm' is what the 2026-12-12 report's machine "
+                                "returned: its instance with a local COG of "
+                                "(0,0,0) came back at its own origin divided by "
+                                "1000, and every other number in that report "
+                                "follows from the same factor. Send 'm' and every "
+                                "placement below is multiplied by 1000 before it "
+                                "is composed. Default: mm."
+                            ),
+                        },
+
                         "method": {
                             "type": "string",
                             "enum": ["auto", "vertices", "mesh"],
@@ -2949,7 +3045,8 @@ class MeasurementTools:
                 return self._get_inertia(arguments.get("density"),
                                          arguments.get("document")
                                          or arguments.get("document_name"),
-                                         arguments.get("scope"))
+                                         arguments.get("scope"),
+                                         arguments.get("position_unit"))
             case "catia_get_bounding_box":
                 reply = self._get_bounding_box(
                     arguments.get("method", "auto"),
@@ -2957,7 +3054,8 @@ class MeasurementTools:
                     arguments.get("document") or arguments.get("document_name"),
                     bool(arguments.get("include_curved", True)),
                     arguments.get("body"),
-                    bool(arguments.get("allow_truncated", False)))
+                    bool(arguments.get("allow_truncated", False)),
+                    arguments.get("position_unit"))
                 # warm_up runs the same measurement and throws the geometry away:
                 # the point is to make CATIA pay its first-read cost now rather
                 # than inside the call that needs the answer (reported 2026-10-27).
@@ -3691,7 +3789,8 @@ class MeasurementTools:
 
     def _get_inertia(self, density: float | None = None,
                      document: str | None = None,
-                     scope: str | None = None) -> str:
+                     scope: str | None = None,
+                     position_unit: Any = None) -> str:
         # The schema restricts scope to the two words the reply itself uses;
         # this repeats it because a caller reaching the tool through a path that
         # skips validation should get the reason, not a silently ignored
@@ -3719,7 +3818,7 @@ class MeasurementTools:
                 # change ActiveDocument between two calls). Reaching for `.Part`
                 # here produced "Active document 'X' exposes no 'Part'" about a
                 # document the caller had just NAMED (reported 2026-10-27).
-                return self._assembly_inertia(density, doc)
+                return self._assembly_inertia(density, doc, position_unit)
             try:
                 part = self.conn.part_of(doc)
             except Exception as exc:  # noqa: BLE001
@@ -3738,7 +3837,7 @@ class MeasurementTools:
                 return json.dumps(payload, indent=2)
             return reply
         if self._document_kind() == "assembly":
-            return self._assembly_inertia(density)
+            return self._assembly_inertia(density, position_unit=position_unit)
         spa = self._spa_workbench()
         part = self.conn.get_active_part()
         body = self.conn.get_active_part_body()
@@ -4350,8 +4449,13 @@ class MeasurementTools:
     def _assembly_box(self, doc: Any, method: str,
                       only: str | None = None,
                       include_curved: bool = True,
-                      allow_truncated: bool = False) -> str:
+                      allow_truncated: bool = False,
+                      position_unit: Any = None) -> str:
         started = time.perf_counter()
+        # Millimetres per Position unit, for EVERY instance below. CATIA returns
+        # Position in the session's length unit and the option cannot be read
+        # (measured 2026-12-12), so the caller states it - see catia_mcp/units.py.
+        pose_scale = units.factor_for(position_unit)
         self._poses_route = None
         self._lookup_ms = None
         rows = self._components_doc(doc, only)
@@ -4402,6 +4506,9 @@ class MeasurementTools:
             # a parameter would have to be threaded through every level for a
             # flag that comes from one tool argument.
             "allow_truncated": allow_truncated,
+            # Millimetres per Position unit, decided ONCE from the tool argument
+            # and applied at every level of the walk (see catia_mcp/units.py).
+            "pose_scale": pose_scale,
         }
         self._box_walk(rows, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                        [0.0, 0.0, 0.0], 1, "", ctx)
@@ -4894,6 +5001,8 @@ class MeasurementTools:
         # A sub-assembly is ONE entry in 'instances' until it is expanded, and two
         # of them can hide twenty parts - so say which counting rule produced the
         # numbers, instead of letting 2 mean "two parts" (reported 2026-10-27).
+        payload["position_unit_used"] = units.label_for(position_unit)
+        payload.update(_placement_scale_check(entries))
         payload["instances_note"] = (
             "counts COMPONENTS at any level: a nested part's instance is one entry "
             "(it carries 'path' and 'depth'), and a sub-assembly that could NOT be "
@@ -4969,8 +5078,14 @@ class MeasurementTools:
                 continue
             # A sub-assembly's own placement goes ON TOP of the accumulated one.
             world_matrix = self._mat_mul(matrix, row["matrix"])
+            # `pose_scale` converts THIS row's translation into millimetres and
+            # nothing else: the inherited `translation` was already scaled when it
+            # was read, so applying the factor at every level would compound it.
+            # It is not a preference - CATIA's Position is in the session's length
+            # unit, and on the 2026-12-12 report's machine that unit was metres,
+            # which is exactly why every one of its numbers is O/1000.
             world_t = [sum(matrix[i][k] * row["translation"][k] for k in range(3))
-                       + translation[i] for i in range(3)]
+                       * ctx["pose_scale"] + translation[i] for i in range(3)]
             if row.get("kind") == "sub_assembly":
                 nested = row.get("nested_doc")
                 if nested is None:
@@ -5074,6 +5189,10 @@ class MeasurementTools:
                 "name": name,
                 "path": path,
                 "depth": depth,
+                # The placement this instance's geometry was moved by, in mm - the
+                # same field the inertia route publishes, so the two replies can be
+                # compared instance by instance (2026-12-12 report).
+                "placement_mm": {k: round(v, 4) for k, v in zip("xyz", world_t)},
                 "min": {k: round(v, 4) for k, v in zip("xyz", entry_min)},
                 "max": {k: round(v, 4) for k, v in zip("xyz", entry_max)},
                 "dimensions": {f"length_{k}": round(mx - mn, 4)
@@ -5231,7 +5350,8 @@ class MeasurementTools:
             return "other"
 
     def _assembly_inertia(self, density: float | None = None,
-                          doc: Any | None = None) -> str:
+                          doc: Any | None = None,
+                          position_unit: Any = None) -> str:
         """Volume, area and centre of gravity of an assembly, per component.
 
         Each component's own volume / area / COG are read from its part
@@ -5255,6 +5375,9 @@ class MeasurementTools:
         """
         started = time.perf_counter()
         doc = doc if doc is not None else self.conn.active_document
+        # Millimetres per Position unit - the same rule as the box route, from
+        # the same table, so the two aggregators cannot disagree on one assembly.
+        pose_scale = units.factor_for(position_unit)
         leaves: list[dict[str, Any]] = []
         skipped: list[dict[str, Any]] = []
         part_cache: dict[Any, Any] = {}
@@ -5274,7 +5397,7 @@ class MeasurementTools:
         self._inertia_collect(doc, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
                                     [0.0, 0.0, 1.0]], [0.0, 0.0, 0.0],
                               1, "", leaves, skipped, part_cache, cost,
-                              parts_detail)
+                              parts_detail, pose_scale)
         poses_route = self._poses_route
         t_walk = time.perf_counter()
         total = sum(entry["volume_mm3"] for entry in leaves)
@@ -5428,6 +5551,13 @@ class MeasurementTools:
                 scope=("", instances["total"]),
             ),
             "components": leaves,
+            # WHICH UNIT THE PLACEMENTS WERE READ IN (2026-12-12 report). CATIA's
+            # Position is in the session's length unit and the option cannot be
+            # read on this build (`SettingControllers.Count` answers 84 but
+            # `Item(i)` raises for every index, measured 2026-12-12), so the caller
+            # states it and this field says which statement produced the numbers.
+            "position_unit_used": units.label_for(position_unit),
+            **_placement_scale_check(leaves),
             "note": ("volume-weighted aggregation of the components' own volumes "
                      "and centres of gravity, moved into world space by each "
                      "component's placement. Surface area is summed (it is "
@@ -5463,7 +5593,8 @@ class MeasurementTools:
                          skipped: list[dict[str, Any]],
                          part_cache: dict[Any, Any],
                          cost: dict[str, float] | None = None,
-                         parts_detail: dict[Any, dict[str, Any]] | None = None
+                         parts_detail: dict[Any, dict[str, Any]] | None = None,
+                         pose_scale: float = 1.0
                          ) -> None:
         """Flatten an assembly into world-space leaves, recursing into sub-assemblies.
 
@@ -5496,8 +5627,14 @@ class MeasurementTools:
                                          or "its placement could not be read"})
                 continue
             world_matrix = self._mat_mul(matrix, row["matrix"])
+            # `pose_scale` converts THIS row's translation into millimetres and
+            # nothing else: the inherited `translation` was scaled when it was
+            # read, so applying the factor at every level would compound it. It is
+            # not a preference - CATIA's Position is in the session's length unit,
+            # and on the 2026-12-12 report's machine that unit was metres, which is
+            # exactly why every one of its numbers is O/1000.
             world_t = [sum(matrix[i][k] * row["translation"][k] for k in range(3))
-                       + translation[i] for i in range(3)]
+                       * pose_scale + translation[i] for i in range(3)]
             if row.get("kind") == "sub_assembly":
                 nested = row.get("nested_doc")
                 if nested is None:
@@ -5516,7 +5653,7 @@ class MeasurementTools:
                     continue
                 self._inertia_collect(nested, world_matrix, world_t, depth + 1,
                                       path, leaves, skipped, part_cache, cost,
-                                      parts_detail)
+                                      parts_detail, pose_scale)
                 continue
             if row["part"] is None:
                 skipped.append({"component": label, "path": path, "depth": depth,
@@ -5545,6 +5682,12 @@ class MeasurementTools:
                 "area_mm2": round(props["area"], 4),
                 "center_of_gravity_mm": {k: round(v, 4)
                                          for k, v in zip("xyz", world)},
+                # THE PLACEMENT THIS INSTANCE WAS MOVED BY, in mm. Published so a
+                # caller can check the composition itself instead of trusting the
+                # COG: `center_of_gravity_mm - this` is the rotated local offset,
+                # and its length cannot exceed the part's own half-diagonal
+                # (2026-12-12 report, §4.5 asked for exactly this check).
+                "placement_mm": {k: round(v, 4) for k, v in zip("xyz", world_t)},
             })
 
     def _mass_property_regime(self, part: Any, *, route: str,
@@ -6904,7 +7047,8 @@ class MeasurementTools:
 
     def _assembly_box_checked(self, doc: Any, method: str, component: str | None,
                               include_curved: bool,
-                              allow_truncated: bool = False) -> str:
+                              allow_truncated: bool = False,
+                              position_unit: Any = None) -> str:
         """`_assembly_box` with the one refusal that belongs to every caller."""
         # This used to refuse method='mesh' outright, on the reasoning that a
         # world box needs every component's own mesh and the aggregated path only
@@ -6916,9 +7060,11 @@ class MeasurementTools:
         # acceptance criterion was measured (reported 2026-11-01, P5). A mesh per
         # PART (not per instance) is what it costs now.
         return (self._assembly_box(doc, method, component, include_curved,
-                                   allow_truncated=True)
+                                   allow_truncated=True,
+                                   position_unit=position_unit)
                 if allow_truncated else
-                self._assembly_box(doc, method, component, include_curved))
+                self._assembly_box(doc, method, component, include_curved,
+                                   position_unit=position_unit))
 
     def _assemblies_with_component(self, component: str) -> list[Any]:
         """Open assemblies that hold a component with that name (or part number)."""
@@ -7369,7 +7515,8 @@ class MeasurementTools:
                           document: str | None = None,
                           include_curved: bool = True,
                           body_name: str | None = None,
-                          allow_truncated: bool = False) -> str:
+                          allow_truncated: bool = False,
+                          position_unit: Any = None) -> str:
         # Measurable has no bounding-box method in any V5 release. Two sources
         # are available instead: the final shape's vertices (exact for
         # planar-faced solids) and an exported STL mesh (the only thing that
@@ -7389,7 +7536,8 @@ class MeasurementTools:
                 # 2026-10-26, twice).
                 return self._assembly_box(doc, method, component,
                                           include_curved,
-                                          allow_truncated=allow_truncated)
+                                          allow_truncated=allow_truncated,
+                                          position_unit=position_unit)
             try:
                 part = self.conn.part_of(doc)
             except Exception as exc:  # noqa: BLE001
@@ -7410,7 +7558,8 @@ class MeasurementTools:
         if self._document_kind() == "assembly":
             return self._assembly_box_checked(self.conn.active_document, method,
                                               component, include_curved,
-                                              allow_truncated=allow_truncated)
+                                              allow_truncated=allow_truncated,
+                                              position_unit=position_unit)
         if component:
             # `component` used to be accepted and IGNORED here: the call returned
             # the active part's box, with no error, no warning and no mention of
@@ -7422,7 +7571,8 @@ class MeasurementTools:
             if len(candidates) == 1:
                 reply = self._assembly_box_checked(candidates[0], method,
                                                    component, include_curved,
-                                                   allow_truncated=allow_truncated)
+                                                   allow_truncated=allow_truncated,
+                                                   position_unit=position_unit)
                 payload = json.loads(reply)
                 payload["measured_in"] = (
                     f"'{candidates[0].Name}' - the active document is not an "

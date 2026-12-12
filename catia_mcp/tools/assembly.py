@@ -2962,10 +2962,16 @@ class AssemblyTools:
             if not names_only:
                 try:
                     matrix = self._position_components(comp.Position)
+                    # NINE decimals, not three (2026-12-12 report, §6.2). Three
+                    # decimals of a value that CATIA holds in the session's length
+                    # unit is 1 mm of resolution when that unit is metres - the
+                    # reporter's instance at (-47.809, -39.580, 147.313) mm read
+                    # back as (-0.048, -0.05, 0.147), useless for a 1e-6 mm check.
+                    # The number was always a double; only the rounding was lossy.
                     entry["position"] = {
-                        "x": round(matrix[9], 3),
-                        "y": round(matrix[10], 3),
-                        "z": round(matrix[11], 3),
+                        "x": round(matrix[9], 9),
+                        "y": round(matrix[10], 9),
+                        "z": round(matrix[11], 9),
                     }
                     # A = the three axis images: columns 0/3/6, 1/4/7, 2/5/8.
                     entry["rotation"] = [
@@ -3060,6 +3066,20 @@ class AssemblyTools:
         # "matrix" describes something.
         payload: dict[str, Any] = {"components": components, "count": len(components),
                                    "occurrence_scope": "per_part"}
+        # WHAT UNIT 'position' IS IN. It is CATIA's own Position, which is
+        # expressed in the SESSION's length unit - a global option that no API
+        # reads on this build (measured 2026-12-12: SettingControllers.Count=84
+        # but Item(i) raises, and no Document/Part/Product attribute names it).
+        # B30 returns millimetres; the 2026-12-12 report's machine returned
+        # metres, which is why its positions looked 1000x small and had 1 mm of
+        # resolution. Saying which is what stops the next caller reading a
+        # metre-valued number as a millimetre one.
+        payload["position_unit"] = (
+            "CATIA's Position, in this session's length unit - mm on B30 (writing "
+            "(-50,-40,140) reads back exactly that), and metres on the machine "
+            "behind the 2026-12-12 report (its 20 mm-wide instance read 0.02). It "
+            "cannot be detected: the option is not exposed to automation. The "
+            "measurement tools take position_unit= so a caller who knows can say.")
         # "IS THIS INSTANCE FIXED?" CANNOT BE ANSWERED ON THIS BUILD, and saying
         # so once is better than a field that is silently missing. Measured on B30
         # 2026-11-23: Product.Visibility, Product.IsFixed, Product.IsInactive,
