@@ -728,6 +728,79 @@ class AssemblyTools:
                 },
             },
             {
+                "name": "catia_relative_placement",
+                "description": (
+                    "Express one component's placement and points in another component's "
+                    "LOCAL coordinates — the reading an insert/fit/seat check needs and "
+                    "that no other tool returns. `basis` is the reference component, "
+                    "`target` the one being checked; both are resolved like "
+                    "catia_get_component_transform accepts. Returns the target's origin "
+                    "in the reference frame, the relative rotation, and for every point "
+                    "in `points` its coordinates in the reference frame, in the target "
+                    "frame and in world. Also accepts literal poses (no CATIA needed) "
+                    "via `reference_pose`/`target_pose`, each {rotation_rows, translation, "
+                    "translation_unit}; use `translation_unit: 'm'` for source tables "
+                    "that write metres. The convention is always P_world = A·P_local + t "
+                    "with A = rotation_rows (row-major, columns = local axes in world). "
+                    "A transposed rotation is itself orthogonal, so it passes every "
+                    "orthonormality check — the two readings are only told apart by "
+                    "naming the convention here, never inferred from one matrix."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "basis": {
+                            "type": ["string", "object"],
+                            "description": (
+                                "Reference component (its frame the answers are in), "
+                                "as a name, 1-based index string or "
+                                '{"part_number": ..., "occurrence": ...}. '
+                                "Not needed if reference_pose is given."
+                            ),
+                        },
+                        "target": {
+                            "type": ["string", "object"],
+                            "description": (
+                                "Component being located. Not needed if target_pose "
+                                "is given."
+                            ),
+                        },
+                        "reference_pose": {
+                            "type": "object",
+                            "description": (
+                                "Literal reference pose instead of reading CATIA: "
+                                "{rotation_rows: 3x3, translation: [x,y,z], "
+                                "translation_unit: 'mm'|'cm'|'m'}."
+                            ),
+                        },
+                        "target_pose": {
+                            "type": "object",
+                            "description": "Literal target pose, same shape as reference_pose.",
+                        },
+                        "points": {
+                            "type": "array",
+                            "description": (
+                                "Points to convert. Each {label, point:[x,y,z], "
+                                "frame:'world'|'basis'|'target', unit:'mm'|'cm'|'m'}. "
+                                "frame says which coordinate system the point is "
+                                "written in; the reply gives it in all three."
+                            ),
+                            "items": {"type": "object"},
+                        },
+                        "position_unit": {
+                            "type": "string",
+                            "enum": ["mm", "cm", "m"],
+                            "default": "mm",
+                            "description": (
+                                "Unit of CATIA's Position values for THIS session, "
+                                "as in catia_get_inertia; applies to component poses "
+                                "read from CATIA, not to literal poses."
+                            ),
+                        },
+                    },
+                },
+            },
+            {
                 "name": "catia_set_component_transform",
                 "description": (
                     "Set a component's absolute placement from a rotation matrix and a "
@@ -970,6 +1043,8 @@ class AssemblyTools:
                 return self._list_constraints()
             case "catia_get_component_transform":
                 return self._get_component_transform(arguments["component_name"])
+            case "catia_relative_placement":
+                return self._relative_placement(arguments)
             case "catia_set_component_transform":
                 return self._set_component_transform(arguments)
             case "catia_freeze_assembly":
@@ -1755,6 +1830,118 @@ class AssemblyTools:
                 "P_asm = A·P_local + T (the default convention), i.e. basis_rowsᵀ."
             ),
         }
+        return json.dumps(report, indent=2, ensure_ascii=False)
+
+    def _pose_from_args(self, pose_arg: Any, name_arg: Any,
+                        position_unit: str) -> tuple[dict[str, Any], str]:
+        """Build a relative-module pose from a literal pose or a CATIA component."""
+        from catia_mcp import relative as rel
+
+        if pose_arg is not None:
+            if not isinstance(pose_arg, dict):
+                raise ArgumentRejected(
+                    "reference_pose/target_pose must be an object with "
+                    "rotation_rows and translation")
+            checked = rel.validate_pose(pose_arg)
+            return {
+                "rotation_rows": checked["rotation_rows"],
+                "translation": checked["translation"],
+                "translation_unit": "mm",
+            }, "literal pose"
+
+        if name_arg is None:
+            raise ArgumentRejected(
+                "give both components (basis + target), or both literal poses "
+                "(reference_pose + target_pose)")
+        product = self.conn.get_active_product()
+        component = self._resolve_component(product, name_arg)
+        values = self._position_components(component.Position)
+        # CATIA's nine values are the three basis vectors: columns of the maths
+        # matrix A in P_world = A·P_local + t. `values[0:3]` is where local X
+        # points, so basis rows are Aᵀ; A is their transpose.
+        basis_rows = [values[0:3], values[3:6], values[6:9]]
+        rows = [[basis_rows[c][r] for c in range(3)] for r in range(3)]
+        checked = rel.validate_pose({
+            "rotation_rows": rows,
+            "translation": values[9:12],
+            "translation_unit": position_unit,
+        })
+        return {
+            "rotation_rows": checked["rotation_rows"],
+            "translation": checked["translation"],
+            "translation_unit": "mm",
+        }, component.Name
+
+    def _relative_placement(self, args: dict[str, Any]) -> str:
+        """Points and placements of one component in another's local frame."""
+        from catia_mcp import relative as rel
+
+        position_unit = str(args.get("position_unit", "mm") or "mm")
+        reference, ref_name = self._pose_from_args(
+            args.get("reference_pose"), args.get("basis"), position_unit)
+        target, tgt_name = self._pose_from_args(
+            args.get("target_pose"), args.get("target"), position_unit)
+
+        rel_pose = rel.relative_pose(reference, target)
+        report: dict[str, Any] = {
+            "basis": ref_name,
+            "target": tgt_name,
+            "convention": (
+                "P_world = rotation_rows · P_local + translation, in mm; "
+                "rotation_rows columns are where local X/Y/Z point in world"),
+            "relative": {
+                "origin_of_target_in_basis_mm": [
+                    round(v, 6) for v in rel_pose["origin_of_target_in_reference_mm"]],
+                "rotation_rows": [
+                    [round(v, 9) for v in row] for row in rel_pose["rotation_rows"]],
+            },
+            "pose_checks": {
+                "basis": {
+                    "orthogonality_error": rel.validate_pose(reference)["orthogonality_error"],
+                    "determinant": rel.validate_pose(reference)["determinant"]},
+                "target": {
+                    "orthogonality_error": rel.validate_pose(target)["orthogonality_error"],
+                    "determinant": rel.validate_pose(target)["determinant"]},
+            },
+        }
+
+        points = args.get("points")
+        if points:
+            converted = []
+            for item in points:
+                if not isinstance(item, dict) or "point" not in item:
+                    raise ArgumentRejected(
+                        "each point needs {point: [x,y,z], frame: ..., label: ...}")
+                coords = item["point"]
+                if not isinstance(coords, (list, tuple)) or len(coords) != 3:
+                    raise ArgumentRejected("point must hold exactly three numbers")
+                frame = str(item.get("frame", "world") or "world")
+                if frame not in ("world", "basis", "target"):
+                    raise ArgumentRejected(
+                        f"point frame must be 'world', 'basis' or 'target', got {frame!r}")
+                unit = str(item.get("unit", "mm") or "mm")
+                factor = rel.unit_factor(unit)
+                in_world = [float(c) * factor for c in coords]
+                if frame == "basis":
+                    in_world = rel.world_point(reference, in_world)
+                elif frame == "target":
+                    in_world = rel.world_point(target, in_world)
+                converted.append({
+                    "label": str(item.get("label", "")),
+                    "given_in": frame,
+                    "world_mm": [round(v, 6) for v in in_world],
+                    "in_basis_mm": [round(v, 6) for v in rel.local_point(reference, in_world)],
+                    "in_target_mm": [round(v, 6) for v in rel.local_point(target, in_world)],
+                })
+            report["points"] = converted
+
+        report["note"] = (
+            "in_basis_mm is the point in the reference's local coordinates — "
+            "compare it directly with a spec table drawn in that part's frame. "
+            "Use axis/centre readings from catia_get_inertia or a literal point; "
+            "a transposed basis would still pass the orthonormality checks, so "
+            "the convention is stated, never inferred."
+        )
         return json.dumps(report, indent=2, ensure_ascii=False)
 
     #: How far a read-back placement may sit from the request, in mm, before it

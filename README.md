@@ -1,12 +1,12 @@
-# MCP_CATIA_MechDog 0.3.188
+# MCP_CATIA_MechDog 0.3.189
 
-![version](https://img.shields.io/badge/version-0.3.188-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.189-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.188**——指甲刀的 P05（Ø8×5、Ø6.1 内孔）上一版被建错了轴向：轮廓画在 `zx` 上、绕“垂直轴”回转，而 `zx` 的 V 轴是 **+X**，于是内孔落在 X 上——体积 60.6507、面积 252.8765、质心 (0,0,0) 与源件逐位相同，装配位姿也是表里给的，**在整机里它却是一个横躺的圆盘**，孔轴指向板宽方向。凡是“拿位姿比方向”的检查都看不见它，因为位姿正是它被要求的方向；只有实体自己知道它朝哪边长，而实体是通过惯量张量说话的。本版：`catia_get_inertia` 直接给 `principal_moments_kg_m2`、**`axis_of_revolution`** 与一句话说明——两个主惯量相等就是回转体，第三个主轴就是轴（B30 实测 P05 报 (0,1,0)、差 0.000 %；P01 铆钉报 (0,0,1)、差 0.276 %，那是月牙缺口；两片夹板报 null、差 3.99 %；`null` 是答案，说明里分清“三个都相等”与“三个不成对”）。`catia_shaft`/`catia_groove` 的回执同时点名**全局轴向**，由草图自身绝对轴系实时读出（“草图.1 的垂直轴，在零件坐标里是过 (0,0,0) 沿 (+0, +1, +0)”），读不到就不写方向、不按平面名猜。同一件还暴露了文本 I05 自身的错误：它把圆盘该贴合的那一面放到 I03 斜面的**下方 3.778 mm**（盘体整段穿过 1.607 mm 的板，约 15 mm³、24 % 埋在板料里），与 Ø6.054 孔轴差 6.016°、与铆钉轴差 3.008°，而它写的“同轴 0.0004 mm”是两条**无限长直线**的最近距离（夹角 3° 的两轴在 1.2 m 外相交，这个数对几乎任何一对都≈0）；本版沿面法向外移 **3.7795 mm** 落到文本自己要求的 0.001 mm（旋转不动），装配体积/面积/包络一位不变，质心因此离源件 0.068 mm——那正是源件数字里带着的同一个位移。新模块 `catia_mcp/tensor.py`（Jacobi 特征分解 + 回转轴判定）；`tests` **2903**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.189**——新增 `catia_relative_placement`：把一个实例的原点、质心或任意点换算到另一个实例的**局部坐标系**，并给出两实例之间的相对位姿。指甲刀 P05 的装配位置错了三轮，每一轮实例位姿本身都忠实（回读 2.9e-10 mm）、体积面积质心全对，唯独“盘心在下夹局部的 Y”读不出来：+0.1999 mm 埋在板里，−0.2788 mm 才卡在两夹之间。这个数此前靠手写脚本算了五遍，转置、单位、世界/零件坐标三种错都真实发生过；TXT 作者最后把它定为唯一验收判据。新工具支持字面位姿与 `translation_unit`（源表写米也能读），并明确声明 `P_world = rotation_rows · P_local + t`——转置的正交矩阵仍是正交矩阵，单行CHECK抓不到，只能靠点名约定。新模块 `catia_mcp/relative.py`；`tests` **2915**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
-MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 的 **COM Automation** 封装成 **161 个工具**（14 组），供 WorkBuddy、Claude Desktop、Cursor 等支持 MCP 的客户端调用：从一句需求出发，生成带草图、拉伸、切除、圆角、曲面与装配关系的 `.CATPart` / `.CATProduct`，保存到磁盘，再把体积、面积、面/边/顶点数读回来核对。
+MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 的 **COM Automation** 封装成 **162 个工具**（14 组），供 WorkBuddy、Claude Desktop、Cursor 等支持 MCP 的客户端调用：从一句需求出发，生成带草图、拉伸、切除、圆角、曲面与装配关系的 `.CATPart` / `.CATProduct`，保存到磁盘，再把体积、面积、面/边/顶点数读回来核对。
 
 本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层。上游注释里那些实机验证过的坑，是本项目最大的资产。
 
@@ -146,7 +146,7 @@ executable = <同一个目录>\python.exe
 | Sketcher | 19 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；重开已关闭的草图、删单个元素；`catia_sketch_copy` 把轮廓复述到另一个平面；`catia_sketch_strokes` 一次画完整个字形轮廓 |
 | Part Design | 30 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；圆角/倒角漏掉具名边时返回 `PARTIAL_EDGES_FAILED` 并列出成功与拒绝两组 |
 | Generative Shape Design | 41 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向平面、角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`（半径表扫掠，站点可为椭圆）、`catia_measure_deviation`、`catia_surface_probe`（沿给定方向求曲面高度，先自校准再出数） |
-| Assembly | 15 | 新建、加件、列举、约束（本机不可用，见下）、组件位姿读写（两种矩阵约定互报偏差与正交性）、**位姿快照/回填**（`catia_freeze_assembly`，Fix 约束做不到时的「冻结」）、重命名、复制、替换 |
+| Assembly | 16 | 新建、加件、列举、约束（本机不可用，见下）、组件位姿读写（两种矩阵约定互报偏差与正交性）、**跨实例坐标换算**（`catia_relative_placement`：把点换算到另一零件局部坐标、给出相对位姿）、**位姿快照/回填**（`catia_freeze_assembly`，Fix 约束做不到时的「冻结」）、重命名、复制、替换 |
 | Appearance | 3 | 装配按实例、零件按节点上色；写颜色会 flush 零件（不 `Update()` 不上屏） |
 | Measurement | 9 | 惯性、距离、包围盒（顶点盒装不下实体时改走网格并说明）、**精确极值**（`catia_get_extreme_point`，平面间隙相减，不靠网格）、参数、曲面检查、形状审计 |
 | Export | 4 | STEP / STL / IGES 交付 |

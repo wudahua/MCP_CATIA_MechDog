@@ -2,6 +2,54 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.189] — 2026-12-12 · where is this point in the *other* part's coordinates?
+
+Fixing P05's assembly position took three rounds. In every round the instance
+transform was faithful (read-back 2.9e-10 mm) and every shape number agreed:
+volume, area, centre of gravity, even the revolution axis after 0.3.188. What
+nobody could read was the one number that decided the outcome — **the disc
+centre expressed in the lower jaw's local frame**. At Y = +0.1999 mm it is
+buried in the board; at Y = -0.2788 mm it sits between the jaws. Both poses
+report the same 13-tuple rotation and the same part geometry.
+
+So that number was computed by hand, five times, in five throwaway scripts —
+and every one was free to get it wrong in one of the three ways that were live
+in those scripts: feeding CATIA's basis vectors as the maths matrix (a
+transpose away), reading a metre translation as millimetres, or mixing up world
+and part coordinates. The TXT author finally adopted exactly this reading as
+the sole acceptance gate, which made it a permanent requirement, not a one-off.
+
+### What is added
+
+- New tool **`catia_relative_placement`**: the placement of one component in
+  another's local frame, plus any point converted between world / basis /
+  target coordinates. `basis` is the frame the answer is in, `target` the part
+  being checked; the reply gives the target's origin in the basis frame, the
+  relative rotation, and each point in all three frames. Both sides can also be
+  literal poses (`reference_pose` / `target_pose`) with an explicit
+  `translation_unit`, so a spec table can be checked without an open document.
+- New module `catia_mcp/relative.py`: the pure algebra — `world_point`,
+  `local_point`, `local_vector`, `relative_pose`, `point_distance_to_axis`,
+  `axis_angle_deg`, and a `validate_pose` that checks orthonormality and
+  determinant. It refuses an unsupported unit rather than guessing, and its
+  docstring records the convention once: `P_world = rotation_rows · P_local + t`.
+- The reply states the convention instead of trying to infer it. A transposed
+  proper rotation is **still orthogonal with determinant +1**, so no check on
+  a single matrix can tell the two readings apart; a test pins that down using
+  I03, whose near-symmetry makes its own transpose differ by only 0.24 deg.
+
+### Why this is not a duplicate of the existing tools
+
+`catia_get_component_transform` reports each instance in **world** coordinates,
+`catia_get_inertia` aggregates mass properties in world coordinates, and
+`catia_measure_distance` returns one minimum distance between two elements.
+None of them expresses a point in another part's frame or composes two poses —
+which is what "is it seated between the jaws?" actually asks.
+
+12 new offline tests, pinned to the B30 readings from the nail-clipper build
+(Y = -0.2788 accepted / +0.1999 buried, 62.093 mm off the rivet axis, metre
+translation conversion). **2915 passed**.
+
 ## [0.3.188] — 2026-12-12 · the part was revolved about the wrong axis, and the reply now says which
 
 The nail clipper's P05 (a Ø8 x 5 ring with a Ø6.1 bore) was built on the zx

@@ -33,8 +33,9 @@ def test_registered_tools_and_schemas_are_unchanged():
     # 0.3.140 surface_probe = 154; 0.3.152 probe_assembly_constraints = 155;
     # 0.3.161 edit_pad = 156; 0.3.162 move_body = 157;
     # 0.3.163 reorder_feature = 158; 0.3.173 freeze_assembly = 159;
-    # 0.3.174 get_extreme_point = 160; 0.3.177 face_loops = 161.
-    assert len(server._tool_router) == 161
+    # 0.3.174 get_extreme_point = 160; 0.3.177 face_loops = 161;
+    # 0.3.189 relative_placement = 162.
+    assert len(server._tool_router) == 162
     assert not any(name.startswith("catia_caa") for name in server._tool_router)
     for schema in server._schemas.values():
         Draft202012Validator.check_schema(schema)
