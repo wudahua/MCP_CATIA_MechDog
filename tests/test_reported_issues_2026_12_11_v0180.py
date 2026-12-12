@@ -337,6 +337,14 @@ def test_a_curved_solid_falls_back_to_the_mesh_instead_of_refusing() -> None:
 
 
 def test_extreme_point_keeps_the_axes_that_answered() -> None:
+    """0.3.180's contract, and 0.3.183 did not relax it.
+
+    Three things are pinned: one failing axis is recorded rather than aborting
+    the call, "all" still says which ones could not be read, and a box is built
+    only when every side answered. The variable that holds the missing axes is
+    now ``still_unavailable`` (0.3.183 retries those axes with the near-field
+    walk), so the third assertion follows the name rather than the old string.
+    """
     import inspect
 
     from catia_mcp.tools import measurement as measurement_module
@@ -344,5 +352,6 @@ def test_extreme_point_keeps_the_axes_that_answered() -> None:
     source = inspect.getsource(measurement_module.MeasurementTools._extreme_point)
     assert "unavailable.append" in source
     assert "None of the six axes" in source
-    # A box is only built when every side answered.
-    assert "and not unavailable" in source
+    # A box is only built when every side answered - after the near-field retry,
+    # which is why the check names the post-retry list.
+    assert "and not still_unavailable" in source

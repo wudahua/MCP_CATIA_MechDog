@@ -2,6 +2,63 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.183] — 2026-12-12 · the 0.195 mm the mesh was hiding
+
+0.3.182 refused the wheel's `+x` and told the caller the part's 644.64 could not
+be proved. That conclusion was wrong, and the error was in the diagnosis, not in
+the refusal: the distance operator is not broken, it is broken FAR AWAY. Both
+measurements that condemned it asked from metres out (a plane 8 mm clear reading
+a 0.0 gap, a point at x=600 reading 200.0). One line in the same log did not fit
+and was not followed up - a point at (322.4, 0, 0) answering 0.090129, a
+near-field distance, and a plausible one.
+
+Measured on B30 2026-12-12 (`scripts/b30_v0548`): within a millimetre of the
+surface the operator is EXACT. Ten probes at 0.1 mm steps along +x, from a point
+0.2 mm inside to 0.8 mm outside, give x - gap constant to 0.0003 mm with slope
+1.000457. The far field answers a surface at 400; the near field answers the
+surface that is there.
+
+So the extreme is reachable after all - by reading near and walking ALONG the
+surface instead of reading far and subtracting:
+
+* the mesh says where to stand (its own extreme vertices are on the surface);
+* a probe stands 0.4 mm outside and moves over the two cross axes, maximising
+  `along - distance`, which is the surface's own coordinate on the meridian under
+  it;
+* a compass search climbs that score with a coarse first step and halves it, and
+  its budget is capped (a probe costs ~110 ms on a 593-face solid).
+
+`catia_get_extreme_point` runs it on every axis the far-field route refuses or
+fails, so a part that used to be refused now answers:
+
+    wheel +x, plane-gap route   400.000000  (refused: 77.875 mm outside the mesh)
+    wheel +x, near-field walk   322.319999  bracket 0.000002  design 322.320000
+    mesh side                   322.125000  -> the tessellation was 0.195 mm short
+    wheel axis='all'            x 644.639999, y 335.920000, z 644.639988
+    block at the origin         20 x 20 x 20, plane route on all six sides
+    R10 cylinder                +x = 10.000000, plane route
+
+The walk costs 214 probes and 27 s per axis on that wheel, and 983 probes /
+127 s for the six-axis call (measured) - which is why the mesh, not the walk,
+decides where to start, and why the reply publishes
+`probes`, `resolution_mm` and the measured `bracket_mm` instead of calling the
+answer exact by assertion. The bracket is the score at the four neighbouring grid
+points: on the wheel that is 0.000002 mm for a 0.02 mm grid, which is what makes a
+coarse walk publishable.
+
+Three corrections to 0.3.182's own release notes, stated here rather than
+quietly dropped:
+
+* "the 644.64 cannot be proved" - false; it is 322.319999 per side, and the walk
+  gets it.
+* "-x answered -322.320000, which is the design value" - that reading was right
+  and its reason was not: same operator, same part, one axis 78 mm out and one
+  axis 0.195 mm out. The check keeps the second because it is inside the chording
+  allowance, not because the route is trustworthy.
+* the refusal itself was correct and stays: 400.000000 must never be published.
+
+Tests: 2859 (9 new, offline, on an analytic peak). Tool count unchanged at 161.
+
 ## [0.3.182] — 2026-12-11 · the extreme that was 78 mm wrong
 
 `catia_get_extreme_point` read an extreme by placing a datum plane outside the

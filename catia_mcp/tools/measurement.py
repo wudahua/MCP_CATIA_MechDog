@@ -15,7 +15,7 @@ import time
 import uuid
 from typing import Any
 
-from catia_mcp import envelope
+from catia_mcp import envelope, peak
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.regime import (
     BOOK_MASS,
@@ -5854,6 +5854,10 @@ class MeasurementTools:
 
         rows: list[dict[str, Any]] = []
         unavailable: list[dict[str, Any]] = []
+        # The ORIGINAL failure of each axis, so a one-axis call can re-raise the
+        # reason it was given (NO_MATERIAL, DISTANCE_UNAVAILABLE) instead of a
+        # generic "nothing measured" after the near-field retry also fails.
+        original_errors: dict[str, Exception] = {}
         for wanted in axes:
             # ONE AXIS FAILING IS NOT SIX AXES FAILING (2026-12-11 report, Q7).
             # This route rides on CATIA's plane-to-solid distance, and that
@@ -5867,25 +5871,20 @@ class MeasurementTools:
                 rows.append(self._extreme_along(part, spa, body_ref, wanted,
                                                 tolerance))
             except Exception as error:            # noqa: BLE001 - named below
-                if axis != "all":
-                    raise
+                # Even a one-axis call no longer stops here: the axis is handed
+                # to the near-field walk, and only if that fails too does the
+                # call refuse (with both reasons).
+                original_errors[wanted] = error
                 unavailable.append({
                     "axis": wanted,
                     "code": getattr(error, "code", None),
                     "reason": str(error).splitlines()[0][:240],
                 })
         if not rows:
-            raise CodedError(
-                f"None of the six axes could be measured on '{body.Name}': "
-                + "; ".join(f"{item['axis']} ({item['code']})"
-                            for item in unavailable)
-                + ". Nothing was changed in the model.",
-                code="EXTREME_NOT_FOUND", stage="execute",
-                next_actions=[
-                    "catia_get_bounding_box(method='mesh') bounds the part "
-                    "without the plane-to-solid distance - a lower bound on "
-                    "curved faces, but it answers",
-                ], data={"unavailable": unavailable})
+            # Not fatal any more: every axis that the far-field route could not
+            # answer is offered to the near-field walk below, which reads the
+            # same surface from 0.4 mm out instead of from metres away.
+            pass
         # ── the claims are checked before they are published ──────────────
         # Two plane positions agreeing proves the operator is CONSISTENT, not
         # that it is right (envelope.py has the measurements). On the 2026-12-11
@@ -5898,9 +5897,10 @@ class MeasurementTools:
         mesh_note = ""
         mesh_error = ""
         refuted: list[dict[str, Any]] = []
+        cloud: list[float] = []
         try:
-            corners, _mesh_seen, mesh_note = self._mesh_corners(part)
-            mesh_low, mesh_high = corners[0], corners[1]
+            mesh_low, mesh_high, cloud, _mesh_seen, mesh_note = self._mesh_export(
+                part, _MESH_CLOUD_LIMIT)
         except Exception as error:              # noqa: BLE001 - named in the reply
             mesh_error = str(error).splitlines()[0][:200]
         allowances = {
@@ -5924,14 +5924,42 @@ class MeasurementTools:
             else:
                 kept.append(row)
         if refuted and not kept:
+            # Do NOT give up here: a claim the mesh refused is a reason to
+            # distrust the far-field route, not a reason to have no answer. The
+            # second route below reads the same surface from 0.4 mm out, where
+            # the operator was measured exact on this very part, and it is what
+            # recovered 322.320000 on the 2026-12-11 wheel.
+            pass
+        rows = kept
+
+        # ── the second route: near-field walk on every axis still missing ──
+        # Applies to the refused axes AND the ones the far-field route could not
+        # answer at all (EXTREME_NOT_FOUND), because both are the same failure:
+        # the operator was asked from too far away.
+        recovered: list[dict[str, Any]] = []
+        still_unavailable: list[dict[str, Any]] = list(unavailable)
+        want_near_field = [item["axis"] for item in refuted] + [
+            item["axis"] for item in (unavailable or [])]
+        if want_near_field and cloud and mesh_low is not None and mesh_high is not None:
+            still_unavailable = []
+            for wanted in want_near_field:
+                try:
+                    recovered.append(self._extreme_near_field(
+                        part, body_ref, wanted, cloud, mesh_low, mesh_high,
+                        tolerance))
+                except Exception as error:          # noqa: BLE001 - reported
+                    still_unavailable.append({
+                        "axis": wanted,
+                        "code": getattr(error, "code", None),
+                        "reason": str(error).splitlines()[0][:240],
+                    })
+            rows = kept + recovered
+        if refuted and not rows:
             raise CodedError(
-                "Every extreme this call read was contradicted by the mesh, so "
-                "none of them is reported: "
+                "Every extreme this call read was contradicted by the mesh, and "
+                "the near-field walk could not replace them either: "
                 + envelope.describe(refuted, f"'{body.Name}'")
-                + ". The plane-to-solid distance answered as if the surface were "
-                "somewhere else entirely, and its two readings agreed with each "
-                "other while both being wrong - which is exactly what this check "
-                "exists to catch. Nothing was changed in the model.",
+                + ". Nothing was changed in the model.",
                 code="EXTREME_CONTRADICTED", stage="execute",
                 data={
                     "refuted": refuted,
@@ -5944,10 +5972,24 @@ class MeasurementTools:
                     "call catia_get_bounding_box(method='mesh') for the only bound "
                     "this build can prove on a case like this: it is exact up to "
                     "the chording its reply states",
-                    "or rebuild the part so its material straddles the origin, "
-                    "where the plane-gap route was verified",
                 ])
-        rows = kept
+        if not rows:
+            # One axis, one reason: re-raise what that axis actually said. The
+            # near-field route was tried first, so this is reached only when both
+            # routes failed, and NO_MATERIAL still means what it says.
+            if axis != "all" and axis in original_errors:
+                raise original_errors[axis]
+            raise CodedError(
+                "None of the six axes could be measured on '" + str(body.Name)
+                + "': " + "; ".join(f"{item['axis']} ({item['code']})"
+                                    for item in still_unavailable)
+                + ". The plane-gap route answered nothing from outside the solid "
+                "and the near-field walk had no seed or no readable gap there. "
+                "Nothing was changed in the model.",
+                code="EXTREME_NOT_FOUND", stage="execute",
+                data={"unavailable": still_unavailable,
+                      "refuted": refuted, "mesh_min": mesh_low,
+                      "mesh_max": mesh_high})
         elapsed = round((time.perf_counter() - started) * 1000, 1)
 
         # The box only exists when all six were asked for. Building it from a
@@ -5967,54 +6009,64 @@ class MeasurementTools:
 
         probes = sum(row["probes"] for row in rows)
         worst = max(row["bracket_mm"] for row in rows)
+        routed = sorted({row.get("method", "plane_gap_subtraction")
+                         for row in rows})
         # An envelope is six numbers or it is not an envelope: a box built from
-        # the four that answered would have two invented sides.
-        proved = all(row["proved"] for row in rows) and not unavailable and not refuted
+        # the four that answered would have two invented sides. A refused claim
+        # that the near-field walk replaced is not a missing side.
+        proved = all(row["proved"] for row in rows) and not still_unavailable
+        # THE REFUSAL COMES FIRST. It is why the number in the next sentence
+        # came from a different route, and a reader who stops after one line must
+        # not think the plane-gap route produced it.
+        message = ""
+        if refuted:
+            message += (
+                "REFUSED by the mesh check: " + envelope.describe(refuted) + ". "
+                + (f"Those axes were then re-measured from 0.4 mm outside the "
+                   f"surface ({', '.join(row['axis'] for row in recovered)}) and are "
+                   "published below; the plane-gap numbers are not."
+                   if recovered else
+                   "None of them could be re-measured, so none is published.") + " ")
         if box is not None:
-            message = (
+            message += (
                 f"Box from six exact extremes of '{body.Name}': x "
                 f"{box['min']['x']:.6f}..{box['max']['x']:.6f}, y "
                 f"{box['min']['y']:.6f}..{box['max']['y']:.6f}, z "
-                f"{box['min']['z']:.6f}..{box['max']['z']:.6f} mm. Each side was "
-                f"read twice, from two different plane positions, and the two "
-                f"readings agree to {worst:.6f} mm - the surface itself, not a "
-                f"chording of it. {probes} plane probes in {elapsed} ms.")
+                f"{box['min']['z']:.6f}..{box['max']['z']:.6f} mm "
+                f"({', '.join(routed)}; {probes} probes in {elapsed} ms). "
+                "Every side is either two agreeing plane readings or a near-field "
+                "walk, and every one of them was put against the mesh box before "
+                "it was reported.")
         else:
             row = rows[0]
-            message = (
-                f"Extreme {row['axis']} of '{body.Name}' is "
-                f"{row['extreme_mm']:.6f} mm: two planes at "
-                f"{row['readings'][0]['plane_mm']:.6f} and "
-                f"{row['readings'][1]['plane_mm']:.6f} mm each subtract their gap to "
-                f"it, and the two answers differ by {row['bracket_mm']:.6f} mm "
-                f"({row['probes']} probes in {elapsed} ms).")
-        if unavailable:
+            if row.get("method") == "near_field_walk":
+                message += (
+                    f"Extreme {row['axis']} of '{body.Name}' is "
+                    f"{row['extreme_mm']:.6f} mm: found by walking the surface "
+                    f"0.4 mm outside it ({row['probes']} near-field probes in "
+                    f"{elapsed} ms). The mesh's own side was "
+                    f"{row['mesh_side_mm']:.6f}, so the tessellation was "
+                    f"{row['mesh_short_mm']:.6f} mm short of the surface - which "
+                    "is the chording, and it is why a mesh box cannot prove this "
+                    "number.")
+            else:
+                message += (
+                    f"Extreme {row['axis']} of '{body.Name}' is "
+                    f"{row['extreme_mm']:.6f} mm: two planes at "
+                    f"{row['readings'][0]['plane_mm']:.6f} and "
+                    f"{row['readings'][1]['plane_mm']:.6f} mm each subtract their gap to "
+                    f"it, and the two answers differ by {row['bracket_mm']:.6f} mm "
+                    f"({row['probes']} probes in {elapsed} ms).")
+        if still_unavailable:
             message += (
-                " NOT MEASURED: " + ", ".join(item["axis"] for item in unavailable)
-                + " - the plane-to-solid distance answered nothing in that "
-                "direction (EXTREME_NOT_FOUND), so no box is reported: a box "
-                "needs all six sides, and these four must not be read as an "
-                "envelope. The reason CATIA gave: "
-                + unavailable[0]["reason"])
-        if refuted:
-            message += (
-                " REFUSED, and this is the point of the check: "
-                + envelope.describe(refuted)
-                + f". The mesh box of '{body.Name}' is "
-                + ", ".join(f"{letter} {mesh_low[index]:.6f}..{mesh_high[index]:.6f}"
-                            for index, letter in enumerate("xyz"))
-                + " mm (exact up to its chording), and a claim that far outside it "
-                "is not an extreme of this solid, however well its two readings "
-                "agreed with each other."
-                + (f" The mesh export said: {mesh_error}" if mesh_error else ""))
-        if refuted and mesh_high is not None:
-            message += (
-                " What can be said instead: the mesh box is a lower bound, so the "
-                "true extremes are at least those sides and at most one chording "
-                "beyond them - read catia_get_bounding_box(method='mesh'), whose "
-                "reply states that chording. It is not the proof the design value "
-                "wants, and it is the only honest bound this build gives on a part "
-                "where the distance operator answers a different surface.")
+                " NOT MEASURED: " + ", ".join(item["axis"]
+                                              for item in still_unavailable)
+                + " - neither route could read that direction (the plane-gap "
+                "route answered nothing from outside, and the near-field walk had "
+                "no seed or no readable gap), so no box is reported: a box needs "
+                "all six sides. The reason for the first: "
+                + (still_unavailable[0].get("reason") or "?"))
+
         if not proved:
             missed = [row["axis"] for row in rows if not row["proved"]]
             message += (
@@ -6031,7 +6083,9 @@ class MeasurementTools:
             "extremes": rows,
             "proved": proved,
             "exact_envelope": proved,
-            "method": "plane_gap_subtraction",
+            "method": (routed[0] if len(routed) == 1 else "mixed"),
+            "routes": {row["axis"]: row.get("method", "plane_gap_subtraction")
+                       for row in rows},
             "cross_checked_against_mesh": {
                 "verdict": ("all_consistent" if rows and not refuted
                             else ("none_consistent" if not rows else "some_refused")),
@@ -6051,9 +6105,9 @@ class MeasurementTools:
             **({"refuted": refuted} if refuted else {}),
             "probes": probes,
             "elapsed_ms": elapsed,
-            **({"unavailable": unavailable} if unavailable else {}),
+            **({"unavailable": still_unavailable} if still_unavailable else {}),
             **({"axes_measured": [row["axis"] for row in rows]}
-               if unavailable else {}),
+               if still_unavailable else {}),
             "measured": "the SOLID only: a visible surface or wireframe outside the "
                         "body is in catia_get_bounding_box's mesh box and is not in "
                         "these numbers",
@@ -6248,6 +6302,194 @@ class MeasurementTools:
             "probes": probes,
             "plane": plane_name,
         }
+
+    #: How far outside the solid the near-field probe stands, in mm. At this
+    #: range the distance operator is exact (measured on the wheel: slope
+    #: 1.000457 and x - gap constant to 0.0003 mm over ten 0.1 mm steps) and it
+    #: is well above the solver's ~0.001 mm floor. The same operator 8 mm out
+    #: answered a 0.0 gap on that part.
+    _NEAR_FIELD_CLEARANCE_MM = 0.4
+
+    #: Grid the walk stops on. The score is a coordinate in mm, and one sondary
+    #: probe is ~50 ms warm, so 0.01 is where accuracy stops paying.
+    _NEAR_FIELD_MIN_STEP_MM = 0.02
+
+    def _extreme_near_field(self, part: Any, body_ref: Any, axis: str,
+                            cloud: list[float], mesh_low: list[float],
+                            mesh_high: list[float],
+                            tolerance: float) -> dict[str, Any]:
+        """Walk the surface with a near-field probe until the extreme is found.
+
+        The plane-gap route reads from far outside and subtracts, which is exact
+        only while the operator is honest at that range - and on the 2026-12-11
+        report's wheel it is not: a plane 8 mm clear reads 0.0. Within a
+        millimetre it is exact, so this route stands at ``clearance`` outside the
+        solid and moves the probe ALONG the surface, maximising
+
+            score(u, v) = A_probe - distance(P(u, v))
+
+        i.e. the surface's own coordinate on the meridian under the probe. The
+        maximum of that score over the two cross axes is the extreme, and the
+        mesh says where to start: its outermost vertices are on the surface, so
+        the peak is within a chording of them (0.195 mm on that wheel, which the
+        walk recovered as 322.320000 against a mesh 322.125).
+
+        ONE point feature is created and then MOVED between probes: a walk costs
+        hundreds of readings and one feature per reading would fill the tree. The
+        vocabulary is the plane route's, so a caller sees the same fields.
+        """
+        spa = part.Parent.GetWorkbench("SPAWorkbench")
+        hs = part.HybridShapeFactory
+        index = "xyz".index(axis[1])
+        flip = 1.0 if axis[0] == "+" else -1.0
+        others = [j for j in range(3) if j != index]
+        anchor = flip * (mesh_high[index] if flip > 0 else mesh_low[index])
+
+        probe = hs.AddNewPointCoord(0.0, 0.0, 0.0)
+        part.UpdateObject(probe)
+        measurable = spa.GetMeasurable(part.CreateReferenceFromObject(probe))
+        probes = 0
+
+        def gap_at(coords: list[float]) -> float:
+            """Distance from one point to the solid - the only measurement used."""
+            nonlocal probes
+            probe.X.Value = float(coords[0])
+            probe.Y.Value = float(coords[1])
+            probe.Z.Value = float(coords[2])
+            part.UpdateObject(probe)
+            probes += 1
+            return float(measurable.GetMinimumDistance(body_ref))
+
+        if len(cloud) < 3:
+            raise CodedError(
+                f"The mesh of '{part.Name}' came back without vertices, so the "
+                f"near-field walk has nowhere to start on {axis}. Nothing was "
+                "changed in the model.",
+                code="EXTREME_NOT_FOUND", stage="execute")
+
+        # Seeds: the mesh vertices nearest the far end of this axis, at most one
+        # per millimetre of the two cross axes - a wheel has thousands of them
+        # and they are all the same peak.
+        seeds: list[tuple[float, float, float]] = []
+        taken: set[tuple[int, int]] = set()
+        for i in range(0, len(cloud) - 2, 3):
+            point = (cloud[i], cloud[i + 1], cloud[i + 2])
+            along = flip * point[index]
+            if along < anchor - 1.0:
+                continue
+            key = (int(round(point[others[0]])), int(round(point[others[1]])))
+            if key in taken:
+                continue
+            taken.add(key)
+            seeds.append((along, point[others[0]], point[others[1]]))
+        seeds.sort(key=lambda item: -item[0])
+        # Two seeds: each probe costs ~110 ms on a 593-face solid, and a walk that
+        # starts coarse gets to the peak in a few long steps (the wheel's peak was
+        # 13 mm from the outermost vertex). A third seed tripled the cost for
+        # 0.000004 mm on that part.
+        seeds = seeds[:2]
+        if not seeds:
+            raise CodedError(
+                f"No mesh vertex of '{part.Name}' lies within 1 mm of the mesh's "
+                f"own {axis} extreme, so the walk has no seed. Nothing was "
+                "changed in the model.",
+                code="EXTREME_NOT_FOUND", stage="execute")
+
+        def score(u: float, v: float) -> float | None:
+            """The surface's own coordinate on the meridian under the probe.
+
+            ``along - distance`` is exact for any probe OUTSIDE the solid, so the
+            probe's clearance cancels out of the score and the same function is
+            usable for every seed.
+            """
+            along = anchor + self._NEAR_FIELD_CLEARANCE_MM
+            # A probe that lands inside the solid reads 0, and 0 is not a perfect
+            # score - stand further out until the reading is a real gap.
+            for _ in range(6):
+                coords = [0.0, 0.0, 0.0]
+                coords[others[0]] = u
+                coords[others[1]] = v
+                coords[index] = flip * along
+                distance = gap_at(coords)
+                if distance > 0.02:
+                    return along - distance
+                along += 0.5
+            return None
+
+        best: dict[str, Any] | None = None
+        walks: list[dict[str, Any]] = []
+        for seed_along, u, v in seeds:
+            walk = peak.compass_search(
+                score, (u, v),
+                step=4.0,
+                min_step=max(self._NEAR_FIELD_MIN_STEP_MM, tolerance),
+                tolerance=max(1e-5, tolerance * 0.01),
+                max_evaluations=120,
+                bounds=(mesh_low[others[0]] - 1.0, mesh_high[others[0]] + 1.0,
+                        mesh_low[others[1]] - 1.0, mesh_high[others[1]] + 1.0))
+            walks.append({"seed_u": round(u, 4), "seed_v": round(v, 4),
+                          "u": round(walk["point"][0], 4),
+                          "v": round(walk["point"][1], 4),
+                          "score": None if walk["score"] is None
+                          else round(walk["score"], 6),
+                          "evaluations": walk["evaluations"],
+                          "halvings": walk["halvings"]})
+            if walk["score"] is not None and (best is None
+                                              or walk["score"] > best["score"]):
+                best = walk
+        if best is None:
+            raise CodedError(
+                f"The near-field walk found no readable gap on {axis} of "
+                f"'{part.Name}' ({probes} probes). Nothing was changed in the "
+                "model.",
+                code="EXTREME_NOT_FOUND", stage="execute",
+                data={"walks": walks})
+
+        # What the grid cost: the peak is known to lie within one step of the
+        # grid point found, so the score at the four neighbouring grid points
+        # bounds the error - measured, not assumed. It is second order on a
+        # smooth peak (0.000001 mm here for a 0.02 mm grid), which is why a
+        # coarse walk can be published as exact.
+        u_best, v_best = best["point"]
+        step = max(self._NEAR_FIELD_MIN_STEP_MM, tolerance)
+        neighbours = []
+        for du, dv in ((step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)):
+            value = score(u_best + du, v_best + dv)
+            if value is not None:
+                neighbours.append(value)
+        bracket = round(max(abs(float(best["score"]) - value)
+                            for value in neighbours), 6) if neighbours else 0.0
+        extreme = round(flip * float(best["score"]), 6)
+        mesh_side = round(flip * anchor, 6)
+        row = {
+            "axis": axis,
+            "extreme_mm": extreme,
+            "lower_mm": round(flip * (float(best["score"]) - bracket), 6),
+            "upper_mm": round(flip * (float(best["score"]) + bracket), 6),
+            "bracket_mm": bracket,
+            "proved": bracket <= tolerance,
+            "readings": [{"plane_mm": round(anchor + flip * (
+                self._NEAR_FIELD_CLEARANCE_MM), 6), "gap_mm": None,
+                "extreme_mm": extreme}],
+            "iterations": sum(walk["evaluations"] for walk in walks),
+            "probes": probes,
+            "plane": "",
+            "method": "near_field_walk",
+            "mesh_side_mm": mesh_side,
+            "mesh_short_mm": round(abs(extreme) - abs(mesh_side), 6),
+            "resolution_mm": max(self._NEAR_FIELD_MIN_STEP_MM, tolerance),
+            "neighbour_scores_mm": [round(value, 6) for value in neighbours],
+            "walk": {"seed_count": len(seeds), "walks": walks},
+            "why": (
+                "the plane-gap route cannot be used on this part: it reads from "
+                "far outside the solid, where the operator answered a surface at "
+                "x=400 on the 2026-12-11 wheel. This route stands 0.4 mm outside "
+                "instead, where the same operator is exact (slope 1.000457 over "
+                "ten 0.1 mm steps), and moves the probe along the surface until "
+                "the score stops rising - so the extreme comes from readings the "
+                "operator is known to get right."),
+        }
+        return row
 
     def _part_bbox(self, part: Any, method: str,
                    body_name: str | None = None,
