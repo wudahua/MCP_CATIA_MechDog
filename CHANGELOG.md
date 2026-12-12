@@ -43,8 +43,10 @@ answers through its inertia tensor.
 ### The pose this exposed
 
 The same build also showed the spec's I05 wrong rather than mine: it puts the
-disc's near flange face **1.279 mm inside** I03's inclined face, 6.016 deg off
-the Ø6.054 hole's axis and 3.008 deg off the rivet's. Its own "coaxial, 0.0004 mm"
+face the disc is supposed to rest on **3.778 mm below** I03's inclined face - so
+it passes clean through the 1.607 mm plate, about 15 mm3 (24 %) of it inside the
+board - and it is 6.016 deg off the Ø6.054 hole's axis and 3.008 deg off the
+rivet's. Its own "coaxial, 0.0004 mm"
 line is the minimum distance between two INFINITE lines - two axes 3 deg apart
 meet 1.2 m away, so that number is ~0 for almost any pair. The disc was re-seated
 by 3.7795 mm along the face normal (rotation unchanged) to the 0.001 mm the text
