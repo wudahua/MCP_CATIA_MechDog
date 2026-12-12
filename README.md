@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.190
+# MCP_CATIA_MechDog 0.3.191
 
-![version](https://img.shields.io/badge/version-0.3.190-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.191-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.190**——修复 0.3.189 自身引入的两个回归：`catia_relative_placement` 宣称“字面位姿无需 CATIA”，但服务端在派发前仍无条件 `ensure_connected()`，无 CATIA 的机器拿到的是 `COM_ERROR | connect`；现已声明 `NO_SESSION`，字面位姿完全不碰连接，组件路径（`basis`/`target`）才由工具自己连接，且失败如实报 `failure_stage: connect`。第二个：该工具成功时返回裸文本（无 `ok`、`structuredContent=None`）、失败才是标准信封——0.3.178 刚为 `catia_face_loops` 修过同类问题；现统一返回操作信封，并新增**服务端层**回归测试（此前 12 个离线测试只调工具方法、绕过了闸门）与一条扫描所有 `execute` 的共享守卫。另采纳同轮反馈：`catia_set_component_transform` 每次写入都带 `parameterised: false`（交付的是绝对位姿、拖动不带动邻件）；`transform_13` 写入前给 `transpose_risk.differs_by_deg`（按调用者自己的数算，I03 为 9.25°）。装配约束不可用与半板厚全周圆角无法单特征建成，确认是 CATIA 内核限制，未在此版宣称修复。`tests` **2926**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.191**——又清掉两处 0.3.190 没做扎实的地方：① 0.3.190 那个“共享守卫”其实**永远不会失败**——它只扫 `execute` 里的字面 `return json.dumps(`，而全仓 76/162 个工具是通过 `self._x()` 间接返回字符串，扫描只命中 planner 一行还被豁免；现改为沿分派表追到方法本体读返回形态，把既有 76 个钉成基线，新工具无基线可用、一旦裸文本就失败（已用注入假工具验证它会失败）。② `catia_list_constraints` 在 B32 上 `Connections` 抛错、以裸 COM_ERROR 逃出，读起来像“名字写错”；现返回 `readable:false` / `count:null`（不是 0）并说明原因，真正读到的空集合仍报 `readable:true, count:0`。`tests` **2927**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 

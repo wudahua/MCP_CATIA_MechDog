@@ -82,49 +82,125 @@ def test_component_path_still_asks_for_a_session(server_without_catia):
 
 
 def test_no_tool_dispatch_returns_bare_text() -> None:
-    """The shared guard P2 asks for: no tool may answer success as bare text.
+    """The ratchet P2 asks for: no NEW tool may answer success as bare text.
 
-    A tool whose `execute` returns a dict is wrapped by `structured_result` and
+    A tool whose method returns a dict is wrapped by `structured_result` and
     reaches the client as structuredContent with `ok`; one that returns a
     string arrives as text with structuredContent=None and no `ok`, so a
     caller cannot read success and failure through one path. That is how both
     `catia_face_loops` (fixed 0.3.178) and `catia_relative_placement` (fixed
-    here) shipped the defect.
+    0.3.190) shipped the defect.
 
-    Only `execute` is scanned — the dispatch table is where the final shape is
-    decided. Methods below it may legitimately build json strings that a caller
-    then wraps, and `catia_run_plan` assembles its own envelope inside the
-    branch, so a repo-wide grep would flag working code.
+    A naive version of this test scanned `execute` for `return json.dumps(`
+    and passed while 76 of 162 tools still answered in bare strings, because
+    almost every tool returns `self._something()` and the string is built one
+    call down. It was a guard that could not fail, which is worse than none:
+    it said the property held. This version follows the dispatch table to the
+    method and reads THAT method's return shape, and holds the 76 that predate
+    the rule to a baseline. New tools have no baseline entry, so any new one
+    that returns a bare string fails here.
     """
-    import re
+    import ast
     from pathlib import Path
 
+    # Tools that answered in bare text before the rule existed, pinned so the
+    # ratchet cannot slip: convert one and delete its line (the test below
+    # fails on a stale entry, so the list cannot grow out of date).
+    BASELINE = frozenset({
+        "catia_add_new_part", "catia_angle_constraint", "catia_apply_design_table",
+        "catia_boolean", "catia_check_surface", "catia_coincidence_constraint",
+        "catia_copy_component", "catia_create_parameter", "catia_delete_relation",
+        "catia_diagnose", "catia_draft", "catia_drawing_add_dimension",
+        "catia_drawing_add_table", "catia_drawing_add_text",
+        "catia_drawing_generate_dimensions", "catia_drawing_list_dimensions",
+        "catia_drawing_list_view_geometry", "catia_fit_all",
+        "catia_fix_constraint", "catia_get_active_document_info",
+        "catia_get_bounding_box", "catia_get_color",
+        "catia_get_component_transform", "catia_get_extreme_point",
+        "catia_get_inertia", "catia_get_parameters", "catia_groove",
+        "catia_gsd_circ_pattern", "catia_gsd_close_surface",
+        "catia_gsd_list_elements", "catia_gsd_set_active_geoset",
+        "catia_gsd_splines", "catia_gsd_thick_surface", "catia_hole",
+        "catia_list_bodies", "catia_list_components", "catia_list_constraints",
+        "catia_list_documents", "catia_list_edges", "catia_list_faces",
+        "catia_list_features", "catia_list_relations", "catia_measure_distance",
+        "catia_move_component", "catia_new_body", "catia_new_drawing",
+        "catia_new_sheetmetal", "catia_offset_constraint", "catia_open_document",
+        "catia_pad", "catia_read_drawing", "catia_rename_component",
+        "catia_save_document", "catia_set_active_body",
+        "catia_set_component_transform", "catia_set_constraint_value",
+        "catia_set_formula", "catia_set_parameter", "catia_set_part_number",
+        "catia_set_view", "catia_set_visibility", "catia_shaft",
+        "catia_shape_audit", "catia_sheetmetal_parameters", "catia_shell",
+        "catia_sketch_circle", "catia_sketch_constraint", "catia_sketch_edit",
+        "catia_sketch_get_geometry", "catia_sketch_line", "catia_sketch_point",
+        "catia_sketch_rectangle", "catia_surface_probe", "catia_text_strokes",
+        "catia_thickness", "catia_update_part",
+    })
+
     tools_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools"
-    offenders = []
+    bare: set[str] = set()
+
+    def return_shapes(fn: ast.FunctionDef) -> tuple[bool, bool]:
+        has_dict = has_str = False
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Return) or node.value is None:
+                continue
+            value = node.value
+            if isinstance(value, ast.Dict):
+                has_dict = True
+            elif isinstance(value, (ast.JoinedStr,)):
+                has_str = True
+            elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                has_str = True
+            elif (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
+                  and value.func.attr == "dumps"):
+                has_str = True
+        return has_dict, has_str
+
     for path in sorted(tools_dir.glob("*.py")):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        start = next((i for i, l in enumerate(lines)
-                      if re.match(r"\s{4}def execute\(", l)), None)
-        if start is None:
-            continue
-        end = next((j for j in range(start + 1, len(lines))
-                    if re.match(r"\s{4}def ", lines[j])), len(lines))
-        for number in range(start, end):
-            if not lines[number].strip().startswith("return json.dumps("):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+            execute = next((f for f in cls.body
+                            if isinstance(f, ast.FunctionDef) and f.name == "execute"), None)
+            if execute is None:
                 continue
-            # catia_run_plan assembles the envelope itself and returns it as a
-            # string; the next test proves that string is the envelope. Every
-            # other tool must let structured_result wrap a dict.
-            if path.name == "planner.py":
-                continue
-            offenders.append(f"{path.name}:{number + 1}")
-    assert not offenders, (
-        "these execute() branches answer success as bare text "
-        "(structuredContent=None, no `ok`), so a caller cannot read success "
-        "and failure through one path:\n  "
-        + "\n  ".join(offenders)
+            methods = {f.name: f for f in cls.body if isinstance(f, ast.FunctionDef)}
+            # Walk the match/case dispatch to pair a tool name with the method
+            # it returns.
+            for node in ast.walk(execute):
+                if not isinstance(node, getattr(ast, "match_case", ())) :
+                    continue
+                pattern = node.pattern
+                if not (isinstance(pattern, ast.MatchValue)
+                        and isinstance(pattern.value, ast.Constant)):
+                    continue
+                tool_name = pattern.value.value
+                target = None
+                for stmt in ast.walk(ast.Module(body=node.body, type_ignores=[])):
+                    if isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call):
+                        fn = stmt.value.func
+                        if (isinstance(fn, ast.Attribute)
+                                and isinstance(fn.value, ast.Name)
+                                and fn.value.id == "self"):
+                            target = fn.attr
+                            break
+                if target and target in methods:
+                    has_dict, has_str = return_shapes(methods[target])
+                    if has_str and not has_dict:
+                        bare.add(tool_name)
+
+    new_offenders = sorted(bare - BASELINE)
+    assert not new_offenders, (
+        "these tools answer success as bare text (structuredContent=None, no "
+        "`ok`), so a caller cannot read success and failure through one path:\n  "
+        + "\n  ".join(new_offenders)
         + "\nReturn the operation envelope {ok, code, tool, message, modified, "
           "data} like catia_face_loops does.")
+    stale = sorted(BASELINE - bare)
+    assert not stale, (
+        "these baseline entries now answer in an envelope — delete them from "
+        "BASELINE so the ratchet stays accurate:\n  " + "\n  ".join(stale))
 
 
 def test_planner_envelope_is_the_one_exception_and_it_is_a_dict() -> None:
@@ -141,3 +217,31 @@ def test_planner_envelope_is_the_one_exception_and_it_is_a_dict() -> None:
     source = (Path(__file__).resolve().parent.parent / "catia_mcp" / "tools"
               / "planner.py").read_text(encoding="utf-8")
     assert '"ok":' in source or "'ok':" in source
+
+
+class _NoConstraintCollection:
+    def get_active_product(self):
+        class Product:
+            def Connections(self, name):
+                raise RuntimeError("方法 Connections 失败")
+        return Product()
+
+    def ensure_connected(self) -> None:
+        pass
+
+
+def test_list_constraints_says_unknown_not_zero(monkeypatch):
+    """B32 §2.2/§2.4-2: the collection is unreachable, not empty.
+
+    `count: 0` would be a claim this tool cannot make — "the assembly holds no
+    constraint" — when the truth is "this build cannot read them". It used to
+    escape as a bare COM_ERROR instead.
+    """
+    import json
+    from catia_mcp.tools.assembly import AssemblyTools
+
+    raw = AssemblyTools(_NoConstraintCollection())._list_constraints()
+    payload = json.loads(raw)
+    assert payload["count"] is None
+    assert payload["readable"] is False
+    assert "UNKNOWN" in payload["note"] and "not zero" in payload["note"]

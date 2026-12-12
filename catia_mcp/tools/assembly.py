@@ -3454,7 +3454,34 @@ class AssemblyTools:
 
     def _list_constraints(self) -> str:
         product = self.conn.get_active_product()
-        constraints = product.Connections("CATIAConstraints")
+        # On B30/B32 the constraint collection is not reachable at all:
+        # Product.Connections('CATIAConstraints') raises '方法 Connections 失败'
+        # (measured B30 2026-12-12, and the 2026-12-12 B32 report §2.2 again).
+        # This used to escape as a bare COM_ERROR, which also answers "before
+        # reading that as a bad name, check the session" — about a build where
+        # the collection itself is missing. A read-only query has two honest
+        # answers and must not merge them: "read it, here they are" and
+        # "cannot read it on this build". Returning `count: 0` for the second
+        # would say the assembly holds no constraint, which is a claim this
+        # tool cannot make (2026-12-12 report §2.4-2 asked for exactly this).
+        try:
+            constraints = product.Connections("CATIAConstraints")
+        except Exception as error:  # noqa: BLE001 - reported, not swallowed
+            return json.dumps({
+                "constraints": [],
+                "count": None,
+                "readable": False,
+                "note": (
+                    "this build cannot read the constraint collection, so the "
+                    "assembly's constraints are UNKNOWN — not zero. "
+                    "Product.Connections('CATIAConstraints') answered: "
+                    f"{error}. Assembly constraints are unavailable on this "
+                    "environment (AddMonoEltCst E_FAIL on 14 codes), which is "
+                    "why the collection cannot be reached; use "
+                    "catia_list_components for the placements, which is what a "
+                    "table-built assembly actually consists of."
+                ),
+            }, indent=2, ensure_ascii=False)
 
         cst_list = []
         for i in range(1, constraints.Count + 1):
@@ -3472,7 +3499,8 @@ class AssemblyTools:
 
         # Same rule, and this one was worse: a full assembly answered with a
         # bare LIST and an empty one with a STRING, so the shape changed twice.
-        payload: dict[str, Any] = {"constraints": cst_list, "count": len(cst_list)}
+        payload: dict[str, Any] = {"constraints": cst_list, "count": len(cst_list),
+                                   "readable": True}
         if not cst_list:
             payload["note"] = ("the active assembly holds no constraint - an empty "
                                "list, not a failure")

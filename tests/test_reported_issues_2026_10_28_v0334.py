@@ -212,7 +212,10 @@ def test_an_empty_constraint_listing_is_an_object_too():
     tools = AssemblyTools(connection=None)
     tools.conn = SimpleNamespace(get_active_product=lambda: product)
     payload = json.loads(tools._list_constraints())
-    assert payload == {"constraints": [], "count": 0,
+    # 0.3.191 added `readable`: a collection that WAS read and is empty (true,
+    # here) must not look like one that could not be reached at all (false,
+    # the B32 build) — see test_list_constraints_says_unknown_not_zero.
+    assert payload == {"constraints": [], "count": 0, "readable": True,
                        "note": "the active assembly holds no constraint - an "
                                "empty list, not a failure"}
 

@@ -2,6 +2,40 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.191] — 2026-12-12 · the guard that could not fail, and constraints that read as zero
+
+Two things 0.3.190 either got wrong or left undone, both found by re-reading the
+2026-12-12 reports and testing what the fix actually covered.
+
+### The P2 guard was a guard that could not fail
+
+0.3.190 added `test_no_tool_dispatch_returns_bare_text` and shipped it as "the
+shared guard P2 asks for". It scanned each module's `execute` body for a
+literal `return json.dumps(`. Almost every tool in this repo returns
+`self._something()` instead, with the string built one call down, so the scan
+matched exactly one line — in `planner.py`, which was exempted. **76 of the 162
+tools answered success as bare text while that test passed.** A guard that
+cannot fail is worse than no guard: it asserts the property holds.
+
+It now follows the dispatch table to the method it returns and reads *that*
+method's return shape. The 76 tools that predate the rule are pinned in a
+baseline; a new tool has no entry, so any new one returning a bare string fails.
+Stale baseline entries fail too, so the list cannot drift. Verified by
+injecting a fake bare-text tool: the test named it and failed.
+
+### `catia_list_constraints` reported zero constraints it could not read
+
+On B30/B32 `Product.Connections('CATIAConstraints')` raises `方法 Connections
+失败` — the report's §2.2 recorded exactly this — and the tool let it escape as
+a bare COM_ERROR, which reads as "a bad name, check the session" about a build
+where the collection does not exist. §2.4-2 asked for the read-only query; the
+honest answer to one is "here they are" or "cannot read them on this build", and
+those must not merge. It now returns `readable: false` and `count: null` (not
+0 — "holds no constraint" is a claim it cannot make), with the reason. A real
+empty collection still answers `readable: true, count: 0`.
+
+1 new test, 1 updated. **2927 passed**.
+
 ## [0.3.190] — 2026-12-12 · the offline tool needed a session, and success had no `ok`
 
 0.3.189 added `catia_relative_placement` with "literal poses need no CATIA" in
