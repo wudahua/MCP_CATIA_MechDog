@@ -15,7 +15,7 @@ import time
 import uuid
 from typing import Any
 
-from catia_mcp import envelope, peak, units
+from catia_mcp import envelope, peak, tensor, units
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.regime import (
     BOOK_MASS,
@@ -1700,6 +1700,20 @@ def _mesh_cache_put(identity: tuple[str, int, int],
     if want_cloud and cloud is not None and len(cloud) // 3 == seen \
             and seen <= _MESH_CACHE_CLOUD_LIMIT:
         entry["cloud"] = cloud
+
+
+def _principal_moments(matrix: list[list[float]]) -> list[float] | None:
+    """The three principal moments, ascending, or None when they cannot be read.
+
+    None, not zeros: a tensor that is not a 3x3 of finite numbers has no
+    principal moments, and answering [0, 0, 0] would read as "measured, and they
+    are all zero" - the mistake 0.3.11 fixed for the tensor itself.
+    """
+    try:
+        moments, _axes = tensor.jacobi(matrix)
+    except tensor.TensorRejected:
+        return None
+    return [_sig(moment) for moment in moments]
 
 
 def _sig(value: float, digits: int = 6) -> float:
@@ -3945,6 +3959,26 @@ class MeasurementTools:
                       for row in matrix]
         return {
             "mass_from_material_kg": round(vals[0], 6),
+            # WHICH WAY THE BODY IS LONG (2026-12-12). The nail-clipper file was
+            # revolved about the sketch's vertical on zx, which is +X, while its
+            # bore was drawn along local Y: same volume, same area, same (0,0,0)
+            # centre of gravity, a rotation-only assembly check that passes, and a
+            # disc lying crosswise in the clipper. The tensor knows: two principal
+            # moments equal means a solid of revolution, and the odd one is the
+            # axis. Published with the spread so "0.276 % apart" is a number the
+            # caller judges, not a verdict this tool hides.
+            "principal_moments_kg_m2": _principal_moments(matrix),
+            "axis_of_revolution": tensor.axis_of_revolution(matrix),
+            "axis_of_revolution_note": (
+                "the axis this body would spin about without wobbling, in the "
+                "document's own axes, read off the measured tensor: when two "
+                "principal moments agree, the third eigenvector is that axis. "
+                "null is an answer, not a failure - a cube's three moments agree "
+                "and a plate's do not pair up, and 'axis_of_revolution_note' says "
+                "which. This is the one field that says a revolved part was turned "
+                "the wrong way while its volume, area and centre of gravity all "
+                "still matched: a Ø8 x 5 ring reported its axis as X on 2026-12-12 "
+                "when the drawing's bore was Y"),
             # WHAT THAT MASS IS MADE OF (2026-12-11 report, P2-4). CATIA answers
             # `Inertia.` even for a part that carries no material, using its own
             # default density of 1000 kg/m3 - so a 380.95 mm3 solid came back as

@@ -878,7 +878,16 @@ class PartDesignTools:
                                 "Axis to revolve about. 'horizontal' (default) is the "
                                 "sketch's H axis (u axis, v=0) and suits a profile "
                                 "drawn above it with x = axial, y = radius; "
-                                "'vertical' is the V axis. ANY OTHER VALUE IS AN "
+                                "'vertical' is the V axis. WHICH WAY THOSE POINT IN "
+                                "PART COORDINATES DEPENDS ON THE PLANE, and the "
+                                "reply now names it: on xy H=+X V=+Y, on yz H=+Y "
+                                "V=+Z, on zx H=+Z V=+X. A ring whose bore must be "
+                                "along Y is therefore revolved about the vertical "
+                                "of an xy sketch, not of a zx one - drawn on zx the "
+                                "same wire turns about X and comes out crosswise "
+                                "with the same volume, area and (0,0,0) centre of "
+                                "gravity (nail-clipper P05, 2026-12-12). ANY OTHER "
+                                "VALUE IS AN "
                                 "ELEMENT NAME - a catia_gsd_line, 'Edge.3', the axis "
                                 "of an earlier feature - and that works: measured on "
                                 "B30 2026-11-14, the same profile revolved about "
@@ -5488,12 +5497,63 @@ class PartDesignTools:
                 "created.", code="BAD_AXIS", stage="validate") from error
 
     @staticmethod
-    def _axis_label(axis_mode: str, sketch: Any) -> str:
-        """What the reply calls the axis - and it must match what was used."""
+    def _axis_label(axis_mode: str, sketch: Any, axes: Any = None) -> str:
+        """What the reply calls the axis - and it must match what was used.
+
+        Since 0.3.188 it also says which way that axis points in PART
+        coordinates, read from the sketch's own axis system. "the vertical axis
+        of '草图.1'" is only a fact about the sketch: on xy that is +Y, on yz +Z,
+        on zx +X. The nail-clipper file of 2026-12-12 was drawn on zx and revolved
+        about the vertical, so its bore came out along X while the drawing called
+        for Y - the reply said "the vertical axis of '草图.1'" and the volume,
+        area and centre of gravity all matched. Naming the direction is the whole
+        fix; guessing it from the plane's name is not, so `axes` must be a real
+        read (:meth:`_sketch_axes`) or the direction is left out.
+        """
         text = str(axis_mode or "horizontal").strip()
         if text.lower() in ("horizontal", "vertical"):
-            return f"the {text.lower()} axis of '{sketch.Name}'"
+            label = f"the {text.lower()} axis of '{sketch.Name}'"
+            direction = PartDesignTools._axis_direction(text.lower(), axes)
+            if direction:
+                return f"{label}, {direction}"
+            return label
         return f"'{text}' (an element of the tree, not a sketch axis)"
+
+    @staticmethod
+    def _axis_direction(which: str, axes: Any) -> str:
+        """'in part coordinates the line through (…) along (…)', or ''."""
+        try:
+            origin = [float(value) for value in axes[0]]
+            horizontal = [float(value) for value in axes[1]]
+            vertical = [float(value) for value in axes[2]]
+        except (TypeError, ValueError, IndexError, KeyError):
+            return ""
+        vector = vertical if which == "vertical" else horizontal
+        length = math.sqrt(sum(component * component for component in vector))
+        if not length:
+            return ""
+        vector = [component / length for component in vector]
+        if len(origin) != 3 or len(vector) != 3:
+            return ""
+        return ("in part coordinates the line through "
+                f"({origin[0]:.4f}, {origin[1]:.4f}, {origin[2]:.4f}) along "
+                f"({vector[0]:+.4f}, {vector[1]:+.4f}, {vector[2]:+.4f})")
+
+    def _sketch_axes(self, sketch: Any) -> Any:
+        """``(origin, H, V)`` for one sketch in part coordinates, or None.
+
+        A real read through the CATScript engine - the same one the datum checks
+        use, because ``Sketch.GetAbsoluteAxisData`` needs a by-ref out array that
+        pywin32 cannot fill. None means the direction is simply not reported:
+        a reply may say less than it knows, never more.
+        """
+        try:
+            from catia_mcp.sketch_frames import read_absolute_axes
+
+            read = read_absolute_axes(self.conn.app, [sketch])
+        except Exception:  # noqa: BLE001 - a missing direction must not fail the call
+            return None
+        return read[0] if read else None
 
     @staticmethod
     def _revolution_angles(args: dict[str, Any]) -> tuple[float, float]:
@@ -5602,8 +5662,8 @@ class PartDesignTools:
                  f"(total {angle + second}deg, centred on the profile plane)")
         return (
             f"Shaft created: {swept} about "
-            f"{self._axis_label(axis_mode, sketch)}.{detail} "
-            f"Feature: '{shaft.Name}'"
+            f"{self._axis_label(axis_mode, sketch, self._sketch_axes(sketch))}."
+            f"{detail} Feature: '{shaft.Name}'"
         )
 
     def _groove(self, args: dict[str, Any]) -> str:
@@ -5631,7 +5691,8 @@ class PartDesignTools:
                  f"(total {angle + second}deg, centred on the profile plane)")
         return (
             f"Groove created: {swept} about "
-            f"{self._axis_label(axis_mode, sketch)}.{detail} "
+            f"{self._axis_label(axis_mode, sketch, self._sketch_axes(sketch))}."
+            f"{detail} "
             f"Feature: '{groove.Name}'"
         )
 

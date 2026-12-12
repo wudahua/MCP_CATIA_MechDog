@@ -2,6 +2,56 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.188] — 2026-12-12 · the part was revolved about the wrong axis, and the reply now says which
+
+The nail clipper's P05 (a Ø8 x 5 ring with a Ø6.1 bore) was built on the zx
+plane and revolved about the sketch's vertical - which on zx is **+X** - while
+the drawing's bore is along **+Y**. Volume 60.6507, area 252.8765, centre of
+gravity (0, 0, 0): every shape number matched the source to the last digit, the
+assembly pose was the one the table gave, and the ring lay **crosswise** in the
+clipper with its bore pointing out of the side of the boards.
+
+Nothing that compares a pose against a direction can see that. The pose WAS the
+direction asked for. Only the solid knows which way it is long, and the solid
+answers through its inertia tensor.
+
+### What the tool used to answer
+
+- `catia_shaft`: "Shaft created: 360.0deg ... about the vertical axis of
+  '草图.1'." True, and unactionable: on xy that is +Y, on yz +Z, on zx +X.
+- `catia_get_inertia`: a 3x3 tensor and nothing that read it. A caller had to
+  decompose it themselves to notice the axis was X.
+
+### What is added
+
+- `catia_get_inertia` publishes `principal_moments_kg_m2`,
+  **`axis_of_revolution`** and `axis_of_revolution_note`. Two equal principal
+  moments is the signature of a solid of revolution; the third eigenvector is
+  the axis. Measured on B30: P05 reports **(0, 1, 0)** with a 0.000 % pair
+  spread, P01's rivet reports (0, 0, 1) at 0.276 % (its crescent notch), the two
+  boards report null at 3.99 %. `null` is an answer, and the note says which of
+  the two nulls it was - a cube's three moments agree, a plate's do not pair up.
+- `catia_shaft` and `catia_groove` now name the axis in **part coordinates**,
+  read live from the sketch's own axis system: "the vertical axis of '草图.1',
+  in part coordinates the line through (0.0000, 0.0000, 0.0000) along
+  (+0.0000, +1.0000, +0.0000)". When that read fails the reply says less
+  instead of guessing from the plane's name.
+- New module `catia_mcp/tensor.py`: Jacobi eigen-decomposition of a symmetric
+  3x3, the axis-of-revolution rule with its tolerance published as a number, and
+  a one-sentence explanation. 17 new offline tests; **2903 passed**.
+
+### The pose this exposed
+
+The same build also showed the spec's I05 wrong rather than mine: it puts the
+disc's near flange face **1.279 mm inside** I03's inclined face, 6.016 deg off
+the Ø6.054 hole's axis and 3.008 deg off the rivet's. Its own "coaxial, 0.0004 mm"
+line is the minimum distance between two INFINITE lines - two axes 3 deg apart
+meet 1.2 m away, so that number is ~0 for almost any pair. The disc was re-seated
+by 3.7795 mm along the face normal (rotation unchanged) to the 0.001 mm the text
+asks for. Assembly volume, area and envelope are unchanged; the centre of
+gravity moves 0.068 mm away from the source's, which is that same displacement
+carried by the source's own number.
+
 ## [0.3.187] — 2026-12-12 · eight arc rows that fit a circle only after one sign flips
 
 The 2026-12-12 nail-clipper spec (TXT v2.6) was built end to end on B30 - five
