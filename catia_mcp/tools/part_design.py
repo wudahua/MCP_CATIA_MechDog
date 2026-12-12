@@ -6703,6 +6703,44 @@ class PartDesignTools:
                 code="BAD_ARGUMENT", stage="validate")
         return table[key]
 
+    @staticmethod
+    def _edge_failure_reasons(failed: list[tuple[str, str]], radius: float,
+                              lengths: list[float | None] | None,
+                              names: list[str] | None = None) -> list[dict[str, Any]]:
+        """WHY each edge refused, one entry per edge - not one sentence for forty.
+
+        The 2026-12-11 report's P1-1 lost 40 of 50 edges to a single
+        `UpdateObject 失败` line: "本版是把 40 条失败混在一句 `UpdateObject 失败`
+        里". The reason is already collected per edge; what was missing is a
+        classification a caller can act on, so an edge too short for the radius
+        is not confused with one whose neighbour took its material.
+        """
+        by_name: dict[str, float | None] = {}
+        if lengths and names and len(lengths) == len(names):
+            by_name = {str(name): lengths[index]
+                       for index, name in enumerate(names)}
+        rows = []
+        for name, reason in failed:
+            length = by_name.get(str(name))
+            text = str(reason or "")
+            if length is not None and radius and length < 2.0 * float(radius):
+                hint = ("shorter than 2R: a constant-radius round of this size "
+                        "cannot fit along it")
+            elif "rebuild failed" in text or "更新" in text:
+                hint = ("the feature was created and then refused to rebuild - on a "
+                        "thin plate this is usually a tangency chain taking the "
+                        "material (2026-12-11 report: a 15.19 mm chain on edges "
+                        "0.89..4.62 mm long), or a neighbour already rounded")
+            elif "锐边" in text or "sharp" in text.lower():
+                hint = ("not a sharp edge any more - a previous round in this same "
+                        "call already consumed it")
+            else:
+                hint = "the factory refused this edge; the reason above is CATIA's"
+            rows.append({"edge": str(name), "reason": text[:200],
+                         "length_mm": None if length is None else round(length, 6),
+                         "hint": hint})
+        return rows
+
     def _fillet_many(self, radius: float, specs: list[Any],
                      propagation: int = 0,
                      sequential_retry: bool = True,
@@ -6774,6 +6812,7 @@ class PartDesignTools:
                 build_all=build_all if len(refs) > 1 else None,
                 chain_mode=propagation == self._PROPAGATION["tangency"],
                 budget_override=budget_override,
+                lengths=lengths,
                 estimates=[self._round_removal_mm3(radius, length)
                            for length in lengths])
         finally:
@@ -6967,6 +7006,7 @@ class PartDesignTools:
                        estimates: list[float | None] | None = None,
                        allow_overcut: bool = False,
                        enforce: bool = True,
+                       lengths: list[float | None] | None = None,
                        build_all: Any = None,
                        chain_mode: bool = False,
                        budget_override: float | None = None) -> str:
@@ -7030,6 +7070,26 @@ class PartDesignTools:
         budget = (sum(value for value in (estimates or []) if value)
                   if verify else None)
         budget_note = ""
+        # `modified` WAS AN ASSERTION, AND IT WAS WRONG (2026-12-11 report, P1-2).
+        # The report's third attempt answered `done: 0` and `modified: false`
+        # while a `倒圆角.1` stayed in the tree and the edge table had been
+        # shredded - so the caller retried with a new radius on a part it had
+        # been told was untouched, and had to rebuild it three times. The flag is
+        # now read off the tree: whatever feature this call left behind makes it
+        # true, whatever it claims.
+        features_before = (self._body_feature_names(body)
+                           if body is not None else None)
+
+        def leftovers() -> list[str]:
+            """Features in the tree now that were not there when the call began."""
+            if features_before is None:
+                return []
+            try:
+                present = self._body_feature_names(body)
+            except Exception:                    # noqa: BLE001 - then say nothing
+                return []
+            return [name for name in present if name not in features_before]
+
         build_started = time.perf_counter()
         if build_all is not None:
             try:
@@ -7144,12 +7204,20 @@ class PartDesignTools:
                     # 2026-11-14 report caught on a two-edge batch: nothing was
                     # built, and any caller branching on status was told the call
                     # succeeded. It travels as a failure with modified=false.
+                    left = leftovers()
                     raise CodedError(
-                        head, code="EDGES_REJECTED", modified=False,
+                        head
+                        + (f" NOT CLEAN: {len(left)} feature(s) from this call are "
+                           f"still in the tree ({', '.join(left[:4])}) and "
+                           "effects.modified is true for that reason - inspect the "
+                           "part before retrying with another radius."
+                           if left else ""),
+                        code="EDGES_REJECTED", modified=bool(left),
                         stage="execute",
                         data={"kind": "chamfer" if label == "Chamfer" else "fillet",
                               "value": radius, "requested": len(names), "done": 0,
-                              "applied": [], "rejected": [], "not_attempted": True},
+                              "applied": [], "rejected": [], "not_attempted": True,
+                              "features_left": left},
                         next_actions=[
                             "Send a bounded set of edges instead of all of them "
                             "(catia_list_edges shows length and bounding faces), "
@@ -7309,10 +7377,13 @@ class PartDesignTools:
                          "`ok: true` on the 2026-12-02 report's part and broke it. "
                          "If the whole chain is what you meant, resend with "
                          "allow_overcut=true.")
+            left = leftovers()
             raise CodedError(
-                context + head,
+                context + head
+                + (f" ALSO LEFT BEHIND: {', '.join(left[:4])} - this call changed "
+                   "the tree even though it refused." if left else ""),
                 code="CHAIN_PROPAGATED" if chain_mode else "FILLET_OVERCUT",
-                modified=bool(done),
+                modified=bool(done) or bool(left),
                 stage="execute",
                 data={
                     "kind": "chamfer" if label == "Chamfer" else "fillet",
@@ -7322,6 +7393,8 @@ class PartDesignTools:
                     "applied": list(done),
                     "overcut": overcut,
                     "rejected": [name for name, _ in failed],
+                    "rejected_reasons": self._edge_failure_reasons(
+                        failed, radius, lengths, names),
                 },
                 next_actions=[
                     "The over-cut edge was rolled back, so the body holds only "
@@ -7338,7 +7411,9 @@ class PartDesignTools:
                 ])
         if strict and len(done) < len(names):
             self._raise_batch_failure(label, radius, names, done, failed, head,
-                                      context=context)
+                                      context=context, left=leftovers(),
+                                      reasons=self._edge_failure_reasons(
+                                          failed, radius, lengths, names))
         return head
 
     @staticmethod
@@ -7519,7 +7594,9 @@ class PartDesignTools:
     def _raise_batch_failure(self, label: str, value: float,
                              names: list[str], done: list[str],
                              failed: list[tuple[str, str]], head: str,
-                             context: str = "") -> None:
+                             context: str = "",
+                             left: list[str] | None = None,
+                             reasons: list[dict[str, Any]] | None = None) -> None:
         """A batch that did not do what it was asked is a FAILURE, not a sentence.
 
         Reported on 2026-11-14 (0.3.126) and again on 2026-11-16 (0.3.138): a
@@ -7557,10 +7634,15 @@ class PartDesignTools:
         requested = len(names)
         code = "PARTIAL_EDGES_FAILED" if done else "EDGES_REJECTED"
         kind = "chamfer" if label == "Chamfer" else "fillet"
+        # `left` and the per-edge reasons are computed by the caller, which is the
+        # only place that can see the tree before and after (2026-12-11, P1-2).
+        left = list(left or [])
         raise CodedError(
-            context + head,
+            context + head
+            + (f" ALSO LEFT BEHIND: {', '.join(left[:4])} - this call changed the "
+               "tree even though no edge was reported done." if left else ""),
             code=code,
-            modified=bool(done),
+            modified=bool(done) or bool(left),
             next_actions=[
                 "catia_list_edges shows each edge's length and bounding faces - a "
                 "Fillet.N or Chamfer.N among them is the usual reason the next "
@@ -7575,8 +7657,16 @@ class PartDesignTools:
                 "requested": requested,
                 "done": len(done),
                 "applied": list(done),
+                "features_left": left,
                 "rejected": [name for name, _ in failed],
+                # The dict shape is what 0.3.175 published; the per-edge detail
+                # (length, and a classified hint) is added BESIDE it rather than
+                # replacing it, so a caller matching on the old key still reads a
+                # mapping (2026-12-11 report, P1-1).
                 "rejected_reasons": {name: why for name, why in failed},
+                "rejected_detail": (reasons if reasons is not None else
+                                    [{"edge": name, "reason": why}
+                                     for name, why in failed]),
             },
             stage="execute")
 

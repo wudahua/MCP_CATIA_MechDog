@@ -2,6 +2,96 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.184] — 2026-12-12 · four things that were true only when nobody checked
+
+The 2026-12-11 report (0.3.177) sent nine items. Two of them - the assembly
+centre of gravity and the assembly box losing each instance's translation - were
+already fixed by the time it arrived, and this release verifies that on B30
+rather than assuming it. Three were real bugs and are closed here. One is closed
+to the point the shipped guard allows, and it is named at the end.
+
+### P0-3 · the declared unit was honoured on exactly one path
+
+`translation_unit` was read inside `_from_transform_13` and nowhere else, so the
+same numbers through `rotation_rows` / `position_components` were written raw.
+CATIA's `Position` is in MILLIMETRES - measured on B30 by writing 20 into the
+twelfth number and watching a 20 mm cube's world box land at x 20..40, not
+20 000 - so metres declared with `translation_unit='m'` on the `rotation_rows`
+path were written as millimetres, 1000x too close, and the reply said
+`matches_request: true` because it compares CATIA's read-back with the numbers it
+had just written.
+
+Every path now converts once, through the same table, and the reply publishes
+what CATIA actually holds:
+
+    translation: [0.1472638, 0, 0] + translation_unit='m'
+      before: written 0.147 mm        after: translation_mm [147.2638, 0, 0]
+    rotation_rows + translation=[147.2638, 0, 0] (mm, no unit)
+      -> 147.2638 mm before and after; both paths agree on B30
+
+A 1000x is still self-consistent, so `matches_request` cannot catch it. It is now
+`scale_check`, measured against the rest of the assembly: an instance more than
+100x the median of its siblings (or alone past 1000 mm while every sibling sits
+at the origin) gets `verdict: "SCALE_SUSPECT"` plus the two distances. Measured:
+`translation_mm` 147263.8 against a sibling at 0 -> `SCALE_SUSPECT`, where the
+same call used to answer `matches_request: true`.
+
+### P1-2 · `effects.modified` was an assertion, and it was wrong
+
+The report's third attempt answered `done: 0`, `effects.modified: false` - and
+left a `倒圆角.1` in the tree with the edge table shredded, so the caller retried
+on a part it had been told was untouched. The flag is now read off the spec tree:
+whatever feature this call left behind makes it true, and those features are
+named in `data.features_left`. Measured on a 1 mm plate, R2.0 on twelve edges:
+`PARTIAL_EDGES_FAILED`, `modified: true`, `features_left` naming four fillets -
+the exact shape of the report's case.
+
+### P1-3 · interpolation points are not the curve
+
+`catia_sketch_spline` now takes `max_segment_mm`: it samples the natural cubic
+spline through the given points at that spacing before drawing, and reports how
+many points went in and how many came out. `catia_mcp/interpolate.py` is the
+arithmetic (chord-length parametrisation, natural end conditions, ends preserved
+so a closed outline still closes), 7 offline tests. The report measured +10.9 %
+volume with every topology count correct; its own workaround - 1.2 mm sampling -
+came to -0.211 %.
+
+### P2-3 / P2-4 · two numbers that pointed at the wrong thing
+
+- The constraint path was found by constraint name alone, and every sketch in a
+  part names its radius constraint `半径.1`, so the reply published the PREVIOUS
+  sketch's path (`M05_bodyring` while drawing in `M05_core`). A path that names
+  the active sketch now wins; with none, the LAST match is returned instead of
+  the first, because CATIA appends parameters in creation order.
+- A part with no material still answered `mass_from_material_kg` (CATIA assumes
+  1000 kg/m3), so a 380.95 mm3 solid read 0.000381 kg. The reply now publishes
+  `density_implied_kg_m3` and, when it is 1000, says in one sentence that the
+  mass and the matrix are volume x 1000 rather than a material property.
+
+### P1-1 · a 1 mm plate at R = half thickness: what builds, and what does not
+
+Measured on B30 2026-12-12 (`scripts/b30_v0555`): the eight rim edges of a
+40 x 20 x 1 plate at R0.5 in ONE feature build on this build - 800.0000 mm3
+becomes 787.2198 against an analytic 787.124, 10 faces, with the over-cut guard
+on and off. So "R = half thickness cannot be built" is not the rule.
+
+What the report hit is the other half of its own analysis: short edges (0.89..4.62
+mm) plus a tangent chain CATIA takes at the seam (15.19 mm), which the per-edge
+budget `(1 - pi/4) R^2 L` cannot cover, so the guard rolls back rounds that are
+geometrically right. Reproducing that needs its shaped profile - eight straight
+rim edges are not it - and weakening the guard blind would give up the 8.57x
+runaway case it was built for. What is closed here is the reporting: a failed
+edge now carries its length, the reason, and a classified hint
+(`data.rejected_detail`), instead of forty of them sharing one
+`UpdateObject 失败` line. `rejected_reasons` keeps its 0.3.175 dict shape.
+
+Two items are NOT touched: `catia_list_components.fixed` (still null - the
+"first inserted component is fixed" rule is CATIA's, and no read gives it), and
+`catia_delete_feature` on a sketch no feature consumed. Both are refused with a
+named reason rather than guessed at.
+
+Tests: 2866 (7 new, offline). Tool count unchanged at 161.
+
 ## [0.3.183] — 2026-12-12 · the 0.195 mm the mesh was hiding
 
 0.3.182 refused the wheel's `+x` and told the caller the part's 644.64 could not

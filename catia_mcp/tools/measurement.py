@@ -3402,6 +3402,18 @@ class MeasurementTools:
             # learn that (reported 2026-11-22, P2-22 quoted "tensor: null" as
             # the symptom). Both keys now carry the same matrix.
             payload["tensor"] = payload["inertia_matrix_kg_m2"]
+            volume = payload.get("volume_mm3")
+            mass = payload.get("mass_from_material_kg")
+            if isinstance(volume, (int, float)) and volume > 0 \
+                    and isinstance(mass, (int, float)):
+                payload["density_implied_kg_m3"] = round(
+                    float(mass) / (float(volume) * 1e-9), 3)
+                if abs(payload["density_implied_kg_m3"] - 1000.0) <= 1.0:
+                    payload["density_implied_note"] = (
+                        "exactly 1000 kg/m3 - the density CATIA assumes when the "
+                        "part has no material, so mass_from_material_kg and the "
+                        "matrix are volume x 1000 here, not a material property. "
+                        "Pass density=<kg/m3> for the mass you actually mean.")
             payload["tensor_route"] = (
                 "read through THIS document's own SPA workbench, so no document "
                 "was activated - ActiveDocument is the same before and after "
@@ -3834,6 +3846,17 @@ class MeasurementTools:
                       for row in matrix]
         return {
             "mass_from_material_kg": round(vals[0], 6),
+            # WHAT THAT MASS IS MADE OF (2026-12-11 report, P2-4). CATIA answers
+            # `Inertia.` even for a part that carries no material, using its own
+            # default density of 1000 kg/m3 - so a 380.95 mm3 solid came back as
+            # 0.000381 kg, which is volume x 1000 and not a property of any
+            # material. The implied density is published so that default is
+            # visible as the round number it is, instead of looking measured.
+            "mass_from_material_note": (
+                "CATIA's own mass from the part's material. When NO material is "
+                "applied it still answers, using a default density of 1000 kg/m3: "
+                "a mass of exactly volume x 1000 is that default, not a measured "
+                "material. Read density_implied_kg_m3 before quoting a mass."),
             "inertia_matrix_kg_m2": matrix,
             "inertia_matrix_unit": "kg*m^2",
             "inertia_matrix_about": (

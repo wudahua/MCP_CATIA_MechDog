@@ -11,6 +11,7 @@ import math
 from typing import Any, Sequence
 
 from catia_mcp.connection import CATIAConnection
+from catia_mcp import interpolate
 from catia_mcp import nurbs
 from catia_mcp.fonts import has_glyph
 from catia_mcp.fonts import supported as font_charset
@@ -1046,6 +1047,24 @@ class SketcherTools:
                             ),
                             "minItems": 2,
                         },
+                        "max_segment_mm": {
+                            "type": "number",
+                            "exclusiveMinimum": 0,
+                            "description": (
+                                "Sample the natural cubic spline through 'points' at "
+                                "this spacing before drawing, so CATIA stops choosing "
+                                "the shape BETWEEN your points. Use it whenever the "
+                                "points come from a spec table: an 11-point section "
+                                "drawn as given measured 99.796 mm2 against 91.60 mm2 "
+                                "for the same points under a natural cubic spline - "
+                                "+10.9 % volume on that part, with every face / edge / "
+                                "vertex count correct (2026-12-11 report, P1-3). "
+                                "Densifying that section to 1.2 mm brought it to "
+                                "-0.211 %. The reply says how many points went in and "
+                                "how many came out; the ends are preserved, so a "
+                                "closed outline still closes."
+                            ),
+                        },
                         "closed": {
                             "type": "boolean",
                             "description": (
@@ -1914,6 +1933,7 @@ class SketcherTools:
             case "catia_sketch_spline":
                 return self._draw_spline(
                     arguments.get("points"), arguments.get("closed", False),
+                    max_segment_mm=arguments.get("max_segment_mm"),
                     control_points=arguments.get("control_points"),
                     degree=arguments.get("degree"),
                     knots=arguments.get("knots"),
@@ -5189,7 +5209,8 @@ class SketcherTools:
             # READ the real parameter path rather than building it: the suffix is
             # CATIA's localised name ('半径'), and whether the sketch sits under
             # the body or under a feature depends on what consumes it.
-            path = self._constraint_parameter_path(part, name)
+            path = self._constraint_parameter_path(
+                part, name, str(getattr(sketch, "Name", "") or "") or None)
             if path:
                 paths.append(path)
         if not made:
@@ -5265,8 +5286,24 @@ class SketcherTools:
         table.setdefault(key, {})[constraint_name] = drive
 
     @staticmethod
-    def _constraint_parameter_path(part: Any, constraint_name: str) -> str | None:
-        """The full parameters path of one constraint's value, read not built."""
+    def _constraint_parameter_path(part: Any, constraint_name: str,
+                                   sketch_name: str | None = None) -> str | None:
+        """The full parameters path of one constraint's value, read not built.
+
+        ``sketch_name`` is what makes this answer about the RIGHT sketch. Every
+        sketch in a part names its radius constraint '半径.1', so a search that
+        only looks at the constraint name returns the FIRST match in the
+        collection - which on the 2026-12-11 report's part was the PREVIOUS
+        sketch (`M05_bodyring`) while the circle had just been drawn in
+        `M05_core`: the reply published a path that drives another sketch's
+        radius, and following it silently changes the wrong sketch.
+
+        So a path that names this sketch wins; with none, the LAST match is
+        returned rather than the first, because CATIA appends parameters in
+        creation order and the constraint that was just added is at the end. A
+        name that is still ambiguous is better than one that is confidently
+        wrong, and the caller can see the sketch in the path either way.
+        """
         if part is None or not constraint_name or constraint_name == "?":
             return None
         try:
@@ -5274,6 +5311,7 @@ class SketcherTools:
             count = int(params.Count)
         except Exception:  # noqa: BLE001 - no Parameter collection to ask
             return None
+        matches: list[str] = []
         for index in range(1, count + 1):
             try:
                 full = str(params.Item(index).Name)
@@ -5287,8 +5325,15 @@ class SketcherTools:
                 tail = full.rsplit("\\", 1)[-1]
                 if tail in ("活动", "模式", "Activated", "Mode"):
                     continue
-                return full
-        return None
+                matches.append(full)
+        if not matches:
+            return None
+        if sketch_name:
+            marker = "\\" + str(sketch_name) + "\\"
+            for full in matches:
+                if marker in full:
+                    return full
+        return matches[-1]
 
     #: Which of this class's tools carry a semantic check that catia_run_plan can
     #: pre-run (see planner's _semantic_problems). The 2026-11-14 report's 21-step
@@ -5627,7 +5672,8 @@ class SketcherTools:
                      weights: Any = None, samples: Any = None,
                      tolerance: Any = None,
                      echo_points: bool = True,
-                     structured: bool = False) -> Any:
+                     structured: bool = False,
+                     max_segment_mm: Any = None) -> Any:
         if control_points is not None:
             if points:
                 # THE MISTAKE THIS PARAMETER EXISTS TO PREVENT, and it is not
@@ -5659,6 +5705,31 @@ class SketcherTools:
                 code="BAD_ARGUMENT", stage="validate", modified=False)
         self._ensure_sketch_open()
         factory = self._active_factory
+
+        # DENSIFY BEFORE DRAWING (2026-12-11 report, P1-3). CATIA interpolates
+        # through the points it is given and decides everything BETWEEN them
+        # itself: an 11-point section from a spec table came out at 99.796 mm2
+        # against 91.60 mm2 for the same points under a natural cubic spline, a
+        # +10.9 % volume error on the part - with 12 faces / 30 edges / 20
+        # vertices all correct, so no topology check could see it. Sampling the
+        # curve the caller means every max_segment_mm and drawing THAT took the
+        # same part to -0.211 % / +0.091 % in the report's own run.
+        densify_note = ""
+        if max_segment_mm is not None:
+            try:
+                dense = interpolate.densify(points, float(max_segment_mm))
+            except interpolate.InterpolationRefused as refusal:
+                raise ArgumentRejected(
+                    f"catia_sketch_spline(max_segment_mm=...) refused before "
+                    f"drawing anything: {refusal}",
+                    code=refusal.code, stage="validate", modified=False) from refusal
+            points = [[float(x), float(y)] for x, y in dense["points"]]
+            densify_note = (
+                f" DENSIFIED: {dense['input_points']} interpolation point(s) -> "
+                f"{dense['output_points']} along the natural cubic spline through "
+                f"them, {dense['chord_mm']:.4f} mm of chord at "
+                f"{dense['spacing_mm']:.4f} mm spacing, so CATIA is no longer free "
+                "to choose the shape between your points.")
 
         # Closing the spline by appending a LINE back to the start produces two
         # entities, and a multi-entity outline cannot be used as a loft section
@@ -5704,6 +5775,8 @@ class SketcherTools:
         pts_str = (", ".join(f"({p[0]}, {p[1]})" for p in points)
                    if echo_points else "")
         closed_note = ""
+        if densify_note:
+            closed_note += densify_note
         if closed and len(control) > len(points):
             closed_note = (
                 " (closed into a single curve by repeating the first point - this is "

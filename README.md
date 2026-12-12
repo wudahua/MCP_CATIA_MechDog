@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.183
+# MCP_CATIA_MechDog 0.3.184
 
-![version](https://img.shields.io/badge/version-0.3.183-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.184-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.183**——上一版刚把「假精确」拦下来（轮子上的 `+x` 曾报 400.000000，真值 322.32），这一版把它**取回来了**，同时也纠正了上一版自己的结论：距离算子**不是坏的，是「远场」坏的**。同一个件上，1 mm 以内的读数精确（十次 0.1 mm 采样，`x - gap` 恒定到 0.0003 mm、斜率 1.000457），8 mm 外就报「间隙 0」。所以极值不是拿不到，是问错了地方。`catia_get_extreme_point` 现在对每条被网格驳回（或被远场拒答）的轴**自动改走近场**：站在面外 0.4 mm，沿表面在两个横向轴上游走，取 `along - distance` 的峰（compass search，粗步长起步、逐次折半、预算封顶）。B30 实测 11/11：轮子 `+x` = **322.319999**（误差界 0.000002、图纸 322.320000），六面全答后 **x 644.639999、y 335.920000、z 644.639988**——报告要的 `0.64464 m` 外径，这次是量出来的，不是网格下界推的；网格 322.125 与真值差 **0.195 mm**，正是弦高。对照组不受影响：原点方块仍走平面路线给出精确 20×20×20（0.5 s）、R10 圆柱仍 `+x = 10.000000`。代价写明在回执里：单轴 214 次探针 / 27 s，六轴 983 次 / 127 s——所以由网格决定从哪起步，并公布 `probes`、`resolution_mm` 和**实测**的 `bracket_mm`（轮子上 0.02 mm 网格对应 0.000002 mm），而不是嘴上说精确。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.184**——上一版把「精确极值」取回来了，这一版处理 2026-12-11 那份 0.3.177 报告：九项里两项（装配质心、装配包围盒丢平移）**到货时已经修好**，本版在 B30 上复核（单件质心 10 / 157.2638，聚合 83.6319；盒子 0..167.2638）；三项是本版关掉的真空洞：`translation_unit` 原来只在 `transform_13` 这一条路径上生效，其余路径把声明单位静默丢掉——CATIA 的 `Position` 实测是**毫米**（写 20 让 20 mm 立方体的世界盒落到 20..40），所以米制值走 `rotation_rows` 会被当毫米写、近 1000 倍，而回执仍报 `matches_request: true`；现在所有路径统一换算一次，回执直接给 `translation_mm`，并用兄弟实例的中位距离做量级自检（1000 倍的实例报 `SCALE_SUSPECT`）。`effects.modified` 不再是断言而是**读树**得到（1 mm 板 R2.0 实测 `modified: true` 并点名 4 个遗留特征）。`catia_sketch_spline` 新增 `max_segment_mm`：先按自然三次样条把型值点加密再画（报告实测「拓扑全对、体积 +10.9%」的根因，它自己的 1.2 mm 加密做到 −0.211%）。约束路径改为优先匹配**当前草图**（原来会返回上一张草图的 `半径.1` 路径），无材料时的质量补上 `density_implied_kg_m3`（1000 就是 CATIA 的默认密度）。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -27,7 +27,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**2859** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**2866** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 

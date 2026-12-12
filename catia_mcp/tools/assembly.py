@@ -1782,6 +1782,44 @@ class AssemblyTools:
             )
         return tolerance
 
+    def _sibling_distances(self, product: Any,
+                           component: Any) -> dict[str, Any] | None:
+        """How far the OTHER instances sit from the assembly origin, in mm.
+
+        ``None`` when there is nothing to compare with (a one-instance
+        assembly), when CATIA will not answer, or when every sibling failed to
+        read: a scale check that guesses is worse than no scale check.
+        """
+        try:
+            products = product.Products
+            count = int(products.Count)
+            if count <= 1:
+                return None
+            poses = batch_positions(self.conn.app, products, count)
+            distances = []
+            for index in range(1, count + 1):
+                item = products.Item(index)
+                if str(getattr(item, "Name", "")) == str(getattr(component, "Name", "")):
+                    continue
+                pose = (poses[index - 1] if poses and index - 1 < len(poses)
+                        else None)
+                if pose is None:
+                    try:
+                        pose = self._position_components(item.Position)
+                    except Exception:            # noqa: BLE001 - skip that one
+                        continue
+                distances.append(math.sqrt(sum(float(v) ** 2
+                                               for v in pose[9:12])))
+            if not distances:
+                return None
+            distances.sort()
+            middle = len(distances) // 2
+            median = (distances[middle] if len(distances) % 2
+                      else 0.5 * (distances[middle - 1] + distances[middle]))
+            return {"count": len(distances), "median_mm": median}
+        except Exception:                        # noqa: BLE001 - the pose matters
+            return None
+
     def _set_component_transform(self, args: dict[str, Any]) -> str:
         # Read and check the convention BEFORE the batch branch. It used to be
         # read inside the rotation_rows branch only, so `placements=[...]` plus
@@ -1823,6 +1861,21 @@ class AssemblyTools:
         translation = [float(v) for v in (given or [0.0, 0.0, 0.0])]
         if len(translation) != 3:
             raise ArgumentRejected("translation must hold exactly three numbers")
+        # THE DECLARED UNIT MUST BE HONOURED ON EVERY PATH (2026-12-11 report,
+        # P0-3). It was applied inside `_from_transform_13` and nowhere else, so
+        # the same numbers through rotation_rows/translation landed 1000x closer
+        # than the caller meant when the unit was 'm', and the reply said
+        # "matches_request: true" because it compared CATIA's read-back with the
+        # numbers it had just written. CATIA's Position is in MILLIMETRES -
+        # measured 2026-12-12: writing 20 moved a 20 mm cube's world box to
+        # x 20..40, not 20 000 - so every route converts into mm here, once.
+        unit = str(args.get("translation_unit") or "mm").lower()
+        if unit not in self._TRANSLATION_UNITS:
+            raise ArgumentRejected(
+                f"translation_unit must be one of "
+                f"{', '.join(sorted(self._TRANSLATION_UNITS))} - got {unit!r}")
+        factor = self._TRANSLATION_UNITS[unit]
+        translation = [round(value * factor, 9) for value in translation]
 
         if components is not None:
             values = [float(v) for v in components]
@@ -1831,6 +1884,7 @@ class AssemblyTools:
             if given is not None:
                 values[9:12] = translation
             else:
+                # CATIA's own twelve numbers are already in mm.
                 translation = [float(v) for v in values[9:12]]
             source = "position_components"
         elif args.get("transform_13") is not None:
@@ -1876,8 +1930,48 @@ class AssemblyTools:
             "requested": {
                 "position_components": [round(v, 9) for v in values],
                 "translation": [round(v, 6) for v in translation],
+                # In MILLIMETRES, whatever unit came in - the number CATIA
+                # actually holds, so a 1000x is visible in the reply instead of
+                # only in the viewport (2026-12-11 report, P0-3).
+                "translation_mm": [round(v, 6) for v in translation],
+                "translation_unit_used": unit,
+                "translation_unit_factor": factor,
             },
         }
+        # A pose that is 1000x out is self-consistent, so `matches_request` cannot
+        # see it: the report's step 2 wrote mm numbers under translation_unit='m'
+        # and got `matches_request: true` on an instance parked 147 m away. The
+        # read-back proves the WRITE; only a comparison with the rest of the
+        # assembly can question the SCALE.
+        others = None if args.get("_batch") else self._sibling_distances(
+            product, component)
+        if others is not None:
+            mine = max(abs(v) for v in translation)
+            median = others["median_mm"]
+            report["scale_check"] = {
+                "this_mm": round(mine, 6),
+                "median_other_mm": round(median, 6),
+                "others": others["count"],
+            }
+            far_alone = median <= 1.0 and mine > 1000.0
+            far_ratio = median > 0.0 and mine > 1000.0 and mine > 100.0 * median
+            if far_ratio or far_alone:
+                report["scale_check"]["verdict"] = "SCALE_SUSPECT"
+                report["scale_check"]["why"] = (
+                    f"this instance sits {mine:.1f} mm from the assembly origin "
+                    + (f"while the median of the other {others['count']} sits "
+                       f"{median:.1f} mm from it - {mine / max(median, 1e-9):.0f}x "
+                       "further"
+                       if median > 0.0 else
+                       f"while all {others['count']} other instance(s) sit at the "
+                       "origin")
+                    + ". A placement this far out is usually a unit mix-up - mm "
+                    "numbers declared as 'm', or metres declared as 'mm' - and "
+                    "`matches_request` cannot see it, because it only checks what "
+                    "was written. Compare requested.translation_mm with the "
+                    "numbers you meant before trusting this pose.")
+            else:
+                report["scale_check"]["verdict"] = "plausible"
         if args.get("verify", True):
             actual = self._position_components(component.Position)
             deviation = max(abs(a - b) for a, b in zip(actual, values))
@@ -1937,6 +2031,9 @@ class AssemblyTools:
                     "(rotation_rows / position_components / translation)."
                 )
             entry = dict(entry)
+            # The batch compares scales once, at the end, not per entry: seventy
+            # instances would otherwise pay seventy reads of all seventy poses.
+            entry.setdefault("_batch", True)
             if convention is not None:
                 if entry.get("rotation_convention") in (None, convention):
                     entry["rotation_convention"] = convention
