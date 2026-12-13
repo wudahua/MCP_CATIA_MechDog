@@ -1714,6 +1714,7 @@ class PlannerTools:
         census: dict[str, Any] = {}
         curved = 0
         unreadable = 0
+        inferred_buckets: set[str] = set()
         try:
             spa = part.Parent.GetWorkbench("SPAWorkbench")
         except Exception:                       # noqa: BLE001
@@ -1725,6 +1726,21 @@ class PlannerTools:
                 raw = "unreadable"
             word = self._FACE_WORDS.get(
                 raw[:-4].lower() if raw.lower().endswith("face") else raw.lower())
+            # FACE.TYPE IS ONLY HONEST FOR TWO KINDS (2026-12-13 report, P1-5).
+            # A chamfer's cone answers plain "Face", so this census put 5
+            # chamfer faces under other:"Face":5 while catia_list_faces
+            # (group_by=radius) correctly read them as conical in the same
+            # document. The cross-kernel comparison the census exists for then
+            # could not be made without a second call. Same rule, same evidence
+            # as PartDesignTools._face_kind: a "Face" that answers Angle is
+            # conical, one that answers Radius is spherical, neither is the
+            # torus a rim fillet leaves. Measured on B30 2026-12-11 across one
+            # document per kind.
+            evidence = "Face.Type"
+            if word is None and raw in ("Face", "face"):
+                inferred = self._infer_curved_kind(spa, cell)
+                if inferred is not None:
+                    word, evidence = inferred, "Measurable (Face.Type said 'Face')"
             if word is None:
                 bucket = census.setdefault("other", {})
                 bucket[raw] = bucket.get(raw, 0) + 1
@@ -1734,6 +1750,8 @@ class PlannerTools:
                 continue
             curved += 1
             bucket = census.setdefault(word, {})
+            if evidence != "Face.Type":
+                inferred_buckets.add(word)
             key = "radius unreadable"
             if spa is not None and curved <= self._FACE_RADIUS_LIMIT:
                 try:
@@ -1760,9 +1778,49 @@ class PlannerTools:
                 "kinds."
                 + (f" Radii were read for the first {self._FACE_RADIUS_LIMIT} "
                    "curved faces only." if curved > self._FACE_RADIUS_LIMIT else ""))
+        if inferred_buckets:
+            census["inferred_kinds"] = sorted(inferred_buckets)
+            census["note"] = census.get("note", "") + (
+                " " + ", ".join(sorted(inferred_buckets)) + " came from a face "
+                "whose Face.Type said only 'Face': Measurable.Angle answered for "
+                "a cone, Measurable.Radius for a sphere, neither for the torus a "
+                "rim fillet leaves (measured B30 2026-12-11). Before 0.3.193 "
+                "these were all counted as other:\"Face\", which is why a "
+                "chamfer's cone looked like an unclassified face here while "
+                "catia_list_faces called it conical in the same document "
+                "(2026-12-13 report, P1-5).")
         if unreadable:
             census["unreadable_radii"] = unreadable
         return census
+
+    def _infer_curved_kind(self, spa: Any, cell: Any) -> str | None:
+        """Cone / sphere / torus for a face whose ``Type`` is a bare 'Face'.
+
+        Same evidence as ``PartDesignTools._face_kind``, measured on B30
+        2026-12-11 one document per kind: a cone answers ``Measurable.Angle``
+        (360 for a full revolve), a sphere answers ``Measurable.Radius``, and a
+        torus answers neither. Returns None when there is no workbench to ask,
+        so the caller keeps its ``other`` bucket rather than guessing.
+        """
+        if spa is None:
+            return None
+        try:
+            measurable = spa.GetMeasurable(cell.Reference)
+        except Exception:                       # noqa: BLE001 - leave it as other
+            return None
+        try:
+            value = measurable.Angle
+            if value is not None:
+                return "conical"
+        except Exception:                       # noqa: BLE001 - not a cone
+            pass
+        try:
+            value = measurable.Radius
+            if value is not None:
+                return "spherical"
+        except Exception:                       # noqa: BLE001 - not a sphere
+            pass
+        return "toroidal"
 
     def _count_topology(self, document: str | None = None,
                         include_vertex_points: bool = False) -> dict[str, Any]:

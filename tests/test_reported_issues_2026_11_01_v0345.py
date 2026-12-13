@@ -151,7 +151,8 @@ def test_a_half_circle_is_drawn_as_written_and_says_so():
     _, _, _, start, end = factory.calls[0]
     assert math.degrees(end - start) == pytest.approx(180.0, abs=1e-6)
     assert "direction decides nothing here" not in reply
-    assert "decides WHICH half" in reply
+    # 0.3.193: the band widened and the sentence now opens "HALF CIRCLE:".
+    assert "decided WHICH half" in reply
     assert "counter-clockwise" in reply
     # counter-clockwise from (20, 0) bulges UP through (0, 20).
     assert "bulging to (0.0000, 20.0000)" in reply

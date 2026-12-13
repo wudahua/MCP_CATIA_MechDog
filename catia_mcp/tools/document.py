@@ -184,7 +184,20 @@ class DocumentTools:
                 "name": "catia_new_product",
                 "description": (
                     "Create a new empty Product (assembly) document in CATIA V5. "
-                    "A Product is used to assemble multiple Parts together."
+                    "A Product is used to assemble multiple Parts together. "
+                    "READ THIS BEFORE PLANNING A CONSTRAINED ASSEMBLY: assembly "
+                    "constraints are UNAVAILABLE on this build. "
+                    "AddMonoEltCst answers E_FAIL for all 14 constraint codes "
+                    "on the product collection while the same call succeeds on "
+                    "a sketch, and Product.Connections('CATIAConstraints') "
+                    "raises, so the constraint collection cannot even be read "
+                    "(B30 2026-10-23 and 2026-11-19; re-confirmed on B32 SP6 "
+                    "2026-12-13). catia_fix_constraint / coincidence / offset / "
+                    "angle all refuse. An assembly here is PLACED, not "
+                    "constrained: write each instance's pose with "
+                    "catia_set_component_transform and accept that moving one "
+                    "instance does not move its neighbours. Plan the poses from "
+                    "a 13-tuple table, not from mates."
                 ),
                 "inputSchema": {
                     "type": "object",

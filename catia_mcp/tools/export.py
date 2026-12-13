@@ -109,7 +109,15 @@ class ExportTools:
                     "properties": {
                         "file_path": {
                             "type": "string",
-                            "description": "Output image path (e.g., 'C:/screenshots/part.png')",
+                            "description": (
+                                "Output image path. Use .jpg / .jpeg / .bmp / .tif "
+                                "(.tiff). A .png path is ACCEPTED and written as "
+                                ".jpg, and the reply's first clause names the path "
+                                "actually written - so read that, do not reuse the "
+                                "path you sent (2026-12-13 report, P2-2: a caller "
+                                "that referenced the requested .png path got a 404 "
+                                "because the file on disk was .jpg)."
+                            ),
                         },
                         "zoom": {
                             "type": "number",

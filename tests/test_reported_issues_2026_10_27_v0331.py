@@ -214,15 +214,22 @@ def test_the_rebuild_refuses_rather_than_guessing():
     assert new_name is None
     assert "no drawing record" in problem
 
+    # 0.3.193: an ARC is now redrawable — its record carries cx/cy/radius/
+    # start_rad/sweep_rad, and CreateCircle(cx, cy, r, start, start+sweep) is
+    # the same call the drawer makes (2026-12-13 report, P1-3). What must still
+    # REFUSE is an arc record that is NOT complete: no start_rad, so there is
+    # nothing to put the start of the sweep at. That is the guess this test is
+    # about, not the kind word.
     tools = SketcherTools(type("C", (), {
         "sketch_outlines": {"?::草图.9": {
             "placement": {"base": "xy", "distance": 0.0},
             "elements": [{"kind": "arc", "cx": 0, "cy": 0, "radius": 5,
-                          "sweep_rad": 1.0}]}},
+                          "sweep_rad": 1.0}]}},          # no start_rad
         "sketch_aliases": {}})())
     new_name, problem = tools.rebuild_lost_sketch(object(), object(), "草图.9")
-    assert new_name is None
-    assert "arc" in problem
+    assert new_name is None or new_name == "", (
+        "an arc record without start_rad must not be redrawn")
+    assert problem
 
 
 def test_the_rebuild_writes_the_aliases_and_the_record():

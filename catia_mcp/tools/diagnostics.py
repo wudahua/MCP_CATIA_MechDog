@@ -1884,6 +1884,15 @@ class DiagnosticsTools:
         # three acceptance runs in a row (2026-11-10). This block is the other
         # half of the answer the factory probe cannot give.
         report["capability_ceilings"] = _CAPABILITY_CEILINGS
+        # ONE CALL ANSWERS "CAN THIS MACHINE DO X?" (2026-12-13 report, P0-1
+        # suggestion 2). The evidence for the constraint refusal is in
+        # capability_ceilings, but that is a several-hundred-word block a
+        # planner reads past - the report asked for a predicate. These booleans
+        # are derived from the same constants, so they cannot drift from the
+        # evidence, and they are the three questions a plan needs answered
+        # before it starts: can I constrain, can I fix, is the assembly
+        # parametric.
+        report["capabilities"] = self._capability_summary()
         report["notes"] = self._notes(report)
 
         # THE SIZE, MEASURED (2026-11-21 report P2-8). A full report on B30 was
@@ -2345,6 +2354,45 @@ class DiagnosticsTools:
             if name.startswith(prefix):
                 matching += 1
         return {"count": int(count), "addnew": matching}
+
+    @staticmethod
+    def _capability_summary() -> dict[str, Any]:
+        """The three questions a plan asks before it starts, as booleans.
+
+        Derived from ``_CAPABILITY_CEILINGS``, which is where the measurement is
+        written out; a boolean here and a paragraph there cannot disagree
+        because the boolean is computed from the same list. A member is
+        available when its status is not one of the UNSUPPORTED_* words.
+
+        2026-12-13 report, P0-1 suggestion 2: the constraint refusal was only in
+        a long prose block, so each new user rediscovered it by calling a mate
+        tool and getting E_FAIL. One call to catia_diagnose now answers it.
+        """
+        members = [str(entry.get("member", "")) for entry in _CAPABILITY_CEILINGS]
+        unsupported = [entry for entry in _CAPABILITY_CEILINGS
+                       if str(entry.get("status", "")).startswith("UNSUPPORTED")]
+        constraint_members = [entry for entry in unsupported
+                              if "Constraint" in str(entry.get("member", ""))
+                              or "AddMonoEltCst" in str(entry.get("member", ""))
+                              or "AddBiEltCst" in str(entry.get("member", ""))]
+        constraints_available = not constraint_members
+        return {
+            "assembly_constraints": constraints_available,
+            "assembly_constraints_because": (
+                "available" if constraints_available else
+                "AddMonoEltCst answers E_FAIL on every route measured "
+                "(B30 2026-10-23, twice 2026-11-19; B32 SP6 2026-12-13) and "
+                "Product.Connections('CATIAConstraints') raises, so the "
+                "collection cannot be read either. An assembly here is placed, "
+                "not constrained."),
+            "fix_constraint": constraints_available,
+            "parametric_assembly": constraints_available,
+            "place_with": "catia_set_component_transform",
+            "unsupported_members": sorted({str(entry.get("member", ""))
+                                           for entry in unsupported
+                                           if entry.get("member")}),
+            "checked_members": len(members),
+        }
 
     def _notes(self, report: dict[str, Any]) -> list[str]:
         notes: list[str] = []

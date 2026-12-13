@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.192
+# MCP_CATIA_MechDog 0.3.193
 
-![version](https://img.shields.io/badge/version-0.3.192-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.193-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.192**——把“未修清单”重新过了一遍，三处其实有价值：① 批量写入（`placements=[...]`，也是规格表实际用的调用形状）没带 `parameterised:false`，逐条也没有 `transpose_risk`，现已补上并在顶层汇总转置风险；② 半板厚圆角：我先按边长 `edge≤2R` 写预警，用反馈自己的零件一测——那 1 mm 板的边没有一条短于 2R=1.0 mm（短边是 2–10 mm），预警永远不会在它自己的用例上触发，已删除并记下原因；真实可说的是 `allow_overcut` 能拿到**部分**：本仓 1 mm/R0.5 板上逐边成立 12/50 条边、体积回到 +0.20%，但仍拿不到整圈，这条已写进该参数描述；③ 诊断侧（workbench/licensing）确认已在 `catia_diagnose`。`tests` **2933**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.193**——修一个**静默画错**的几何：两端近对径（差 180.07°）时 `direction=ccw` 被“短弧优先”翻到另一半，零件拓扑 47 面/126 边/76 顶点与基准逐位相同、只有体积 +0.478%（311.8439 对 310.360153）能发现；原 `HALF_CIRCLE_TOL` 只有 1e-6 rad（0.000057°）、只够盖浮点噪声，6 位小数的端点远超它。新增 `DIRECTION_WINS_TOL=0.5°`：带内不翻转、`direction` 说了算，回执首行写 `HALF CIRCLE:` 并给鼓点与另一半的取法。同时补 6 处“邻居早就能说”的对称缺口：`close_sketch` 接 `sketch_name`、`list_faces` 接 `document=`（不激活）、**arc 现在能从记录重建**（记录早有圆心/半径/起始角/扫角，“不能重画”是假的）、`list_features` 认 圆形阵列/环形阵列、`measure_topology` 复用角度/半径推断锥/球/环、`circ_pattern` 回执列出各实例角度并声明默认顺时针反右手定则。`catia_diagnose` 新增 `capabilities` 谓词（一次调用回答“本机能不能加约束”）。`tests` **2957**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 

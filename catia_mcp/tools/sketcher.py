@@ -274,6 +274,24 @@ def _seam_report(plan: Sequence[dict[str, Any]],
 #: BOTH directions sweep pi. It is not a formality - see `_sweep_choice`.
 HALF_CIRCLE_TOL = 1e-6
 
+#: How far either side of pi a sweep still counts as "a half circle the caller
+#: meant", in radians (0.5 degrees). Inside this band the short-arc rule must
+#: NOT flip the direction: 180.07 and 179.93 degrees are 0.07 of a degree apart
+#: at the ends and indistinguishable as geometry, so "the short way round" has
+#: nothing to choose between them and `direction` is the only real signal.
+#:
+#: 2026-12-13 report, P0-2: p1/p2 gave a near-antipodal pair (9.98 and 190.05
+#: degrees, 180.07 apart) with direction='ccw' and got the OTHER semicircle -
+#: `from -169.9486 to 9.9838, swept 179.9323`, apex on the -80 side instead of
+#: the +100 side. The same call with start_angle/end_angle flipped it again.
+#: The report's endpoint rounding is 6 decimals, which at R0.687 is ~1e-4 rad:
+#: four orders of magnitude past HALF_CIRCLE_TOL, so the narrow band never saw
+#: it and `sweep > pi + tol` flipped it every time. major=true was the only way
+#: out. 0.5 deg is wider than any 6-decimal rounding (1e-4 rad = 0.006 deg) and
+#: narrower than a sweep a caller would mean as "more than half" (the 2026-11-01
+#: rule's own example is 4.39 deg past, and the 181-degree test below).
+DIRECTION_WINS_TOL = math.radians(0.5)
+
 
 def _sweep_choice(a1: float, a2: float, direction: str,
                   major: bool) -> tuple[float, float, bool]:
@@ -312,12 +330,22 @@ def _sweep_choice(a1: float, a2: float, direction: str,
     sweep = ccw if chosen_ccw else (2 * math.pi - ccw)
     if not major:
         if sweep > math.pi + HALF_CIRCLE_TOL:
-            chosen_ccw = not chosen_ccw
-            sweep = 2 * math.pi - sweep
+            # NEAR-HALF FIRST (2026-12-13 report, P0-2). A sweep 0.07 of a
+            # degree past pi has two ends indistinguishable as geometry, so the
+            # short-arc rule has nothing to choose between them and flipping it
+            # silently draws the OTHER semicircle. Inside DIRECTION_WINS_TOL the
+            # caller's `direction` is kept: the sweep stays exactly what it was
+            # and the arc still ends on the other endpoint, where it was asked.
+            if sweep > math.pi + DIRECTION_WINS_TOL:
+                chosen_ccw = not chosen_ccw
+                sweep = 2 * math.pi - sweep
+            # else: too close to pi for "the short way" to mean anything; keep it.
         elif abs(sweep - math.pi) <= HALF_CIRCLE_TOL:
             # Exactly half: honour `direction`, and make the sweep exactly pi so
             # the arc ends ON the other endpoint rather than a hair past it.
             sweep = math.pi
+        # A sweep a hair UNDER pi needs no branch: the flip above only fires for
+        # sweep > pi, so `direction` is already kept.
     start = a1 if chosen_ccw else a2
     return start, sweep, chosen_ccw
 
@@ -779,6 +807,22 @@ class SketcherTools:
                                 "reopened from disk - which says nothing about "
                                 "the sketch). Default false keeps the text reply, "
                                 "so existing callers are unaffected."
+                            ),
+                        },
+                        "sketch_name": {
+                            "type": "string",
+                            "description": (
+                                "Close THIS sketch by name instead of whatever is "
+                                "currently in edition. Omit it and the tool closes "
+                                "the active sketch, exactly as before. "
+                                "2026-12-13 report, P1-1: the tool was asymmetric "
+                                "with catia_create_sketch(name=...) - a batch or "
+                                "run_plan could create a named sketch and then had "
+                                "no way to close a specific one, so once any other "
+                                "call switched the active sketch, the object being "
+                                "closed was not controllable. A name that matches "
+                                "no sketch in the active part is refused before "
+                                "anything is closed."
                             ),
                         },
                     },
@@ -1971,7 +2015,8 @@ class SketcherTools:
                 )
             case "catia_close_sketch":
                 return self._close_sketch(bool(arguments.get("structured", False)),
-                                          arguments.get("purpose"))
+                                          arguments.get("purpose"),
+                                          arguments.get("sketch_name"))
             case "catia_sketch_line":
                 return self._draw_line(
                     arguments["x1"], arguments["y1"],
@@ -2521,8 +2566,15 @@ class SketcherTools:
 
         Returns ``(new name, "")`` or ``(None, why not)``. Nothing is guessed: a
         sketch whose support is not a datum plane, or which held an element this
-        server cannot redraw from numbers alone (an arc, whose start angle is not
-        in the record), is left to the caller with the coordinates in the message.
+        server cannot redraw from numbers alone, is left to the caller with the
+        coordinates in the message.
+
+        Since 0.3.193 an ARC is redrawn too. The record has held cx / cy /
+        radius / start_rad / sweep_rad since 0.3.156, which is exactly what
+        ``CreateCircle(cx, cy, r, start, end)`` takes - so the old "an arc,
+        whose start angle is not in the record" reason was false, and the
+        2026-12-13 report paid for it by redrawing a 9-segment outline by hand
+        (P1-3).
         """
         name = str(sketch_name or "")
         try:
@@ -2554,7 +2606,7 @@ class SketcherTools:
                                   "before 0.3.81), so there is nothing to redraw it "
                                   "from")
                 continue
-            if kind not in ("line", "rectangle", "circle", "point"):
+            if kind not in ("line", "rectangle", "circle", "point", "arc"):
                 return None, (f"it held a {kind}, which cannot be redrawn from a "
                               "record")
         try:
@@ -2667,6 +2719,23 @@ class SketcherTools:
         elif kind == "circle":
             factory.CreateClosedCircle(element["cx"], element["cy"],
                                        element["radius"])
+        elif kind == "arc":
+            # ARC IS REPLAYABLE AND WAS NOT (2026-12-13 report, P1-3). The
+            # record has carried cx / cy / radius / start_rad / sweep_rad since
+            # 0.3.156, and an arc is drawn by exactly the same call _draw_arc
+            # makes: CreateCircle with start and end left open. Leaving it out
+            # meant a lost sketch whose only curved element was an arc answered
+            # "it held a arc, which cannot be redrawn from a record" and quoted
+            # the centre and radius it had just declined to use - the report's
+            # 9-segment outline had to be redrawn by hand.
+            start = float(element["start_rad"])
+            sweep = float(element.get("sweep_rad") or 0.0)
+            if sweep == 0.0:
+                raise PreconditionRejected(
+                    "the record holds no sweep for this arc, so it cannot be "
+                    "redrawn")
+            factory.CreateCircle(element["cx"], element["cy"], element["radius"],
+                                 start, start + sweep)
         elif kind == "point":
             point = factory.CreatePoint(element["x"], element["y"])
             try:
@@ -2700,6 +2769,9 @@ class SketcherTools:
             moved["x2"] = float(moved["x2"]) + dx
             moved["y2"] = float(moved["y2"]) + dy
         elif kind == "circle":
+            moved["cx"] = float(moved["cx"]) + dx
+            moved["cy"] = float(moved["cy"]) + dy
+        elif kind == "arc":
             moved["cx"] = float(moved["cx"]) + dx
             moved["cy"] = float(moved["cy"]) + dy
         elif kind == "point":
@@ -3981,13 +4053,42 @@ class SketcherTools:
         )
 
     def _close_sketch(self, structured: bool = False,
-                      purpose: str | None = None) -> str | dict[str, Any]:
+                      purpose: str | None = None,
+                      sketch_name: str | None = None) -> str | dict[str, Any]:
         # Validated before CATIA is touched, so a typo cannot close a sketch the
         # caller meant to keep open for another element.
         if purpose is not None and purpose not in ("profile", "engrave"):
             raise ArgumentRejected(
                 f"purpose must be 'profile' or 'engrave'; got {purpose!r}. "
                 "Nothing was closed.", code="BAD_ARGUMENT", stage="validate")
+        if sketch_name is not None:
+            # CLOSE A NAMED SKETCH (2026-12-13 report, P1-1). Without this the
+            # tool could only close whatever was in edition, which is not
+            # something a batch can control: catia_create_sketch takes `name`,
+            # so a run_plan creates named sketches and then had no way to close
+            # a chosen one. Look it up in the active part's sketches, refuse by
+            # name if absent, and adopt it as the one in edition.
+            wanted = str(sketch_name)
+            part = self.conn.get_active_part()
+            found = None
+            try:
+                sketches = part.Sketches
+                for index in range(1, int(sketches.Count) + 1):
+                    candidate = sketches.Item(index)
+                    if str(candidate.Name) == wanted:
+                        found = candidate
+                        break
+            except Exception as error:  # noqa: BLE001 - refused below
+                raise PreconditionRejected(
+                    f"cannot list the sketches of the active part to find "
+                    f"{wanted!r}: {error}. Nothing was closed.",
+                    code="SKETCH_NOT_FOUND", stage="validate") from error
+            if found is None:
+                raise PreconditionRejected(
+                    f"no sketch named {wanted!r} in the active part. Nothing was "
+                    "closed - omit sketch_name to close the active sketch "
+                    "instead.", code="SKETCH_NOT_FOUND", stage="validate")
+            self._active_sketch = found
         if self._active_sketch is None:
             # The cached handle does not survive a server restart while CATIA
             # keeps the sketch open in edition. Re-adopt the document's
@@ -5637,7 +5738,8 @@ class SketcherTools:
             # drifted apart in the first place.
             start_rad, sweep_rad, chosen_ccw = _sweep_choice(a1, a2, direction, major)
             end_rad = start_rad + sweep_rad
-            flipped = (not major) and raw_sweep > math.pi + HALF_CIRCLE_TOL
+            flipped = ((not major)
+                       and raw_sweep > math.pi + DIRECTION_WINS_TOL)
             start_angle = math.degrees(start_rad)
             end_angle = math.degrees(end_rad)
             if flipped:
@@ -5646,18 +5748,23 @@ class SketcherTools:
                     f"deg): going {direction} from p1 to p2 the long way is "
                     f"{360 - math.degrees(sweep_rad):.4f} deg. Pass major=true if "
                     "that arc really is more than half a circle.")
-            elif abs(sweep_rad - math.pi) <= HALF_CIRCLE_TOL:
-                # BOTH WAYS ROUND SWEEP PI HERE, so the sweep angle cannot say
-                # which half this is - only `direction` can, and it DID, which is
-                # the fix (P0-1): the reply states the half instead of claiming
-                # the direction decided nothing.
+            elif abs(sweep_rad - math.pi) <= DIRECTION_WINS_TOL:
+                # NEAR-HALF (2026-12-13 report, P0-2). The band is
+                # DIRECTION_WINS_TOL, not HALF_CIRCLE_TOL: 6-decimal endpoints
+                # put a "half circle" up to 0.006 deg off pi, and the reply has
+                # to say which half was drawn for all of that band, or the
+                # caller reads "179.9323 deg minor arc" and thinks it was
+                # answered. The sweep printed here is the one drawn, not a
+                # rounded pi - it ends on the other endpoint.
                 notes.append(
-                    f" The two ends are exactly half a circle apart, so the sweep "
-                    f"is 180 deg either way and `direction` decides WHICH half: "
-                    f"this is the {'counter-clockwise' if chosen_ccw else 'clockwise'}"
-                    f" one from p1 to p2, bulging to "
+                    f" HALF CIRCLE: the two ends are {math.degrees(sweep_rad):.4f} "
+                    "deg apart, within half a degree of 180, so the short-arc "
+                    "rule has nothing to choose and `direction` decided WHICH "
+                    f"half: this is the "
+                    f"{'counter-clockwise' if chosen_ccw else 'clockwise'} one "
+                    f"from p1 to p2, bulging to "
                     f"{_fmt_point((cx + radius * math.cos(start_rad + sweep_rad / 2), cy + radius * math.sin(start_rad + sweep_rad / 2)))}"
-                    ". The other half is what you get with the other direction.")
+                    ". Pass major=true for the other half.")
         elif start_angle is not None and end_angle is not None:
             start_rad = math.radians(start_angle)
             end_rad = math.radians(end_angle)
@@ -5686,18 +5793,21 @@ class SketcherTools:
             start_rad, sweep, ccw_wanted = _sweep_choice(
                 first_rad, second_rad, direction, major)
             end_rad = start_rad + sweep
-            if not major and raw_sweep > math.pi + HALF_CIRCLE_TOL:
+            if not major and raw_sweep > math.pi + DIRECTION_WINS_TOL:
                 notes.append(
                     f" Took the SHORT way round ({math.degrees(sweep):.4f} deg) "
                     f"between {start_angle:g} and {end_angle:g} deg: walking "
                     f"{direction} from the first angle to the second is "
                     f"{360 - math.degrees(sweep):.4f} deg. Pass major=true if that "
                     "arc really is more than half a circle.")
-            elif abs(sweep - math.pi) <= HALF_CIRCLE_TOL:
+            elif abs(sweep - math.pi) <= DIRECTION_WINS_TOL:
+                # Same near-half band as the points form: 6-decimal angles put a
+                # "half circle" up to 0.006 deg off pi, and the reply must name
+                # the half for the whole band (2026-12-13 report, P0-2).
                 notes.append(
-                    " The two angles are exactly half a circle apart, so the "
-                    "sweep is 180 deg either way and `direction` decides WHICH "
-                    f"half: this is the "
+                    f" HALF CIRCLE: the two angles are {math.degrees(sweep):.4f} "
+                    "deg apart, within half a degree of 180, so `direction` "
+                    "decided WHICH half: this is the "
                     f"{'counter-clockwise' if ccw_wanted else 'clockwise'} one, "
                     "bulging to "
                     f"{_fmt_point((cx + radius * math.cos(start_rad + sweep / 2), cy + radius * math.sin(start_rad + sweep / 2)))}"

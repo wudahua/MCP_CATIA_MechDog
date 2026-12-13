@@ -2,6 +2,87 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.193] — 2026-12-13 · a half circle drawn to the other half, and six things the neighbours already knew
+
+The 2026-12-13 B32 report built five parts and a 13-instance assembly until
+every fingerprint closed (volume to 0.0011 %, area to 0.0001 %), and paid for
+it with one silent geometry error and a fistful of asymmetry.
+
+### P0-2 · a near-antipodal arc was drawn to the OTHER half, ignoring `direction`
+
+Part 4's outline arc, given `direction="ccw"`, came out on the -80 side twice —
+once as p1/p2, once as start_angle/end_angle; only `major=true` got the +100
+side the report asked for. The two ends were 180.0677 deg apart — 0.07 of a
+degree past half, which is what 6-decimal endpoints at R0.687 produce.
+
+`HALF_CIRCLE_TOL` is 1e-6 rad (0.000057 deg). It existed for exactly this class
+of problem (2026-11-23 report) but only covered float noise, so a 0.07-degree
+overshoot fell into `sweep > pi + tol` and the short-arc rule flipped it. The
+geometry was then wrong while every topology number agreed: 311.8439 mm3
+against the reference 310.360153 (+0.478 %), 47 faces / 126 edges / 76
+vertices identical to the reference. Only the volume could see it.
+
+- New `DIRECTION_WINS_TOL` (0.5 deg): inside it the short-arc rule does not
+  flip and `direction` decides. 0.5 deg covers 6-decimal rounding (0.006 deg at
+  R0.69) and stays well under a sweep a caller would mean as "more than half"
+  (the 2026-11-01 rule's own case is 4.39 deg past, and the 181-degree test).
+- The reply now opens with **`HALF CIRCLE:`** for the whole band, names which
+  half was drawn and the apex it bulges to, and says `major=true` is the other
+  one — the condition in the first sentence, not the tail (report suggestion 2).
+- 8 new tests on the report's own numbers; a 30-degree turn still flips, a
+  181-degree ask still takes the short way.
+
+### P1 items — each a tool that could not say what its neighbours could
+
+- **P1-1** `catia_close_sketch` takes **`sketch_name`**: close a chosen sketch,
+  not whatever is in edition. A name matching nothing is refused before
+  anything closes. (It was asymmetric with `catia_create_sketch(name=...)`.)
+- **P1-2** `catia_list_faces` takes **`document=`**, like get_inertia /
+  measure_topology / get_bounding_box. It reads through
+  `_target_part(document, activate=False)`, so the assembly stays active —
+  previously the caller had to activate away and back to read one part's faces.
+- **P1-3** an **arc is redrawn** from its record. The record has carried
+  cx/cy/radius/start_rad/sweep_rad since 0.3.156 and an arc is drawn by the same
+  `CreateCircle(cx, cy, r, start, end)` the drawer uses — so "it held a arc,
+  which cannot be redrawn from a record" was false, and a 9-segment outline
+  had to be redrawn by hand. An arc record MISSING start_rad is still refused.
+- **P1-4** `list_features` reads **圆形阵列 / 环形阵列** as `circ_pattern`.
+  This build words it 圆形, and the table knew only 圆周, so the two patterns in
+  the report's tree came back `type="unknown"`, `catia_type=null`.
+- **P1-5** `measure_topology`'s face census **infers a cone the way
+  `list_faces` does**: `Face.Type` answers a bare "Face" for a chamfer's cone,
+  so the census put 5 faces under `other:"Face"` while `list_faces` called them
+  conical in the same document. Angle→cone, Radius→sphere, neither→torus, and
+  the reply prints `inferred_kinds` so the word is attributed.
+- **P2-1** `catia_circ_pattern` now **lists every instance's angle** and states
+  in its schema that the default is CLOCKWISE, opposite the right-hand rule the
+  axis name suggests (measured B30 2026-11-02). The default is not changed:
+  models depend on it, and `reverse=true` is how a caller asks for the other.
+- **P2-2** `catia_screenshot`'s `file_path` says to read the path the reply
+  names — a `.png` request writes `.jpg`, and the example used `.png`.
+
+### P0-1 · the constraint limit is now a predicate, not a paragraph
+
+`catia_diagnose` publishes **`capabilities`**: `assembly_constraints`,
+`fix_constraint`, `parametric_assembly` (all false here) with the measurement
+named, plus `place_with: catia_set_component_transform`. Computed from
+`_CAPABILITY_CEILINGS`, so the boolean and the evidence cannot drift.
+`catia_new_product`'s schema now opens with the limit, because a caller that
+never opens a product never saw the run-time paragraph.
+
+### Not fixed, and why
+
+- **assembly constraints**: `AddMonoEltCst` E_FAIL on every reachable route
+  (fifth round now: B30 2026-10-23, twice 2026-11-19, B32 SP6 2026-12-13). The
+  same call on a sketch succeeds, so the product collection is what refuses.
+- **a half-thickness rim in one feature**: CATIA's whole-feature fillet does not
+  build on B30; the report's own four radii all refused with 50/50 selected.
+- **P2-3 chamfer Length / P2-4 a strictly-local fillet**: `Chamfer.Length` and
+  `SecondLength` raise on B32 (already documented), and `minimal` propagation is
+  the local setting CATIA offers — it still walks a smooth chain by design.
+
+**29 new tests · 2957 passed · 162 tools.**
+
 ## [0.3.192] — 2026-12-12 · the batch reply was the one that stayed silent
 
 Three things the "not fixed" list from 0.3.191 turned out to contain, found by

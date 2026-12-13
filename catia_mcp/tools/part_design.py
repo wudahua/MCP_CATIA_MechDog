@@ -1491,7 +1491,17 @@ class PartDesignTools:
                 "description": (
                     "Create a Circular Pattern of the last feature around a main "
                     "axis through 'center'. 'count' includes the original, so "
-                    "count=12 adds 11 instances. The rotation axis is built as a "
+                    "count=12 adds 11 instances. "
+                    "THE DEFAULT DIRECTION IS CLOCKWISE ABOUT THE NAMED AXIS, "
+                    "which is the OPPOSITE of the right-hand rule that 'axis z' "
+                    "suggests - measured on B30 2026-11-02: a 4x4 pad seeded at "
+                    "(30, 0) with +90 deg about Z puts its copy at (0, -30). Pass "
+                    "reverse=true for the right-hand direction. This matters only "
+                    "for an ASYMMETRIC seed (a blade, a drive plate), where the "
+                    "angle is part of the geometry; the reply lists every "
+                    "instance's angle so it can be checked against the design "
+                    "table rather than inferred (2026-12-13 report, P2-1). "
+                    "The rotation axis is built as a "
                     "line in the part's own 'PatternAxis' geometrical set and kept "
                     "there - a Reference to another document's geometry dies when "
                     "that document closes, which is why this tool used to fail "
@@ -2770,6 +2780,20 @@ class PartDesignTools:
                                 "compare the buckets, not the total."
                             ),
                         },
+                        "document": {
+                            "type": "string",
+                            "description": (
+                                "Read this .CATPart instead of the active "
+                                "document, WITHOUT activating it. "
+                                "catia_get_inertia / measure_topology / "
+                                "get_bounding_box already took this; listing "
+                                "faces did not (2026-12-13 report, P1-2), so a "
+                                "caller had to catia_activate_document away from "
+                                "its assembly and back to read one part's faces. "
+                                "Accepts a name or a full path, like the other "
+                                "readers. The active document is left where it is."
+                            ),
+                        },
                     },
                 },
             },
@@ -2956,7 +2980,8 @@ class PartDesignTools:
             case "catia_list_faces":
                 return self._list_faces(arguments.get("body_name"),
                                         bool(arguments.get("geometry", True)),
-                                        arguments.get("group_by"))
+                                        arguments.get("group_by"),
+                                        arguments.get("document"))
             case "catia_face_loops":
                 return self._face_loops(
                     str(arguments.get("axis", "z")),
@@ -9489,6 +9514,20 @@ class PartDesignTools:
                 "volume is still count x seed and cannot show this - if the copies "
                 "were supposed to point outward, re-run with radius_aligned=true "
                 "and delete this feature.")
+        # THE ANGLE OF EACH INSTANCE, not just the spacing (2026-12-13 report,
+        # P2-1). The reply named the direction in words, which is enough for a
+        # symmetric seed and not enough for a blade or a drive plate, where the
+        # angle IS geometry. Pure arithmetic on what was already sent - no COM.
+        # The seed sits at 0 and each further copy at step k*spacing going the
+        # way the text above says, so a caller can check an asymmetric part
+        # against its design table without reading the tree.
+        if count > 1:
+            angles = [(k * angular_spacing) % 360.0 for k in range(count)]
+            listed = ", ".join(f"{value:.4f}".rstrip("0").rstrip(".") or "0"
+                               for value in angles)
+            orientation += (f" Angles from the seed: [{listed}] deg"
+                            + (", counting the other way round" if reversed_axis
+                               else " clockwise as measured"))
         return (
             f"Circular pattern '{pattern.Name}' created: {count} instances "
             f"({count - 1} added), {angular_spacing} deg spacing around the "
@@ -12083,6 +12122,12 @@ class PartDesignTools:
         ("加厚", "thickness"), ("Thickness", "thickness"),
         ("矩形阵列", "rect_pattern"), ("RectPattern", "rect_pattern"),
         ("圆周阵列", "circ_pattern"), ("CircPattern", "circ_pattern"),
+        # The NLS prefix is a translation, and translations differ by release:
+        # the 2026-12-13 report (P1-4) read 圆形阵列.1 / 圆形阵列.2 as
+        # type="unknown", catia_type=null - this build words the feature 圆形
+        # rather than 圆周, so the line above matched neither. The aliases are
+        # separate entries rather than a stem match so each says what it covers.
+        ("圆形阵列", "circ_pattern"), ("环形阵列", "circ_pattern"),
         ("镜像", "mirror"), ("Mirror", "mirror"),
         ("多截面实体", "loft"), ("MultiSection", "loft"),
         ("接合", "join"), ("分割", "split"), ("修剪", "trim"),
@@ -16108,7 +16153,8 @@ class PartDesignTools:
 
     def _list_faces(self, body_name: str | None = None,
                     with_geometry: bool = True,
-                    group_by: str | None = None) -> str:
+                    group_by: str | None = None,
+                    document: str | None = None) -> str:
         if group_by and str(group_by).lower() != "radius":
             # Refused before CATIA is touched: a typo in a grouping does not need
             # a connection to answer, and a caller without CATIA gets the same
@@ -16119,7 +16165,13 @@ class PartDesignTools:
                 "/ spherical / conical / other, with count and area per bucket).",
                 code="INVALID_ARGUMENT", stage="validate")
         self.conn.ensure_connected()
-        part = self.conn.get_active_part()
+        # READ ANOTHER DOCUMENT WITHOUT ACTIVATING IT (2026-12-13 report, P1-2).
+        # catia_get_inertia / measure_topology / get_bounding_box all take
+        # `document=`, and listing faces was the one reader that did not: the
+        # caller had to catia_activate_document and switch away from the
+        # assembly, then switch back, to read one part's faces. activate=False
+        # reads the part's own document and leaves the active one where it was.
+        part, _document_name = self._target_part(document, activate=False)
         body = self._prepare_body(part)
         if body_name:
             # The name used to be validated and then dropped, so the listing
