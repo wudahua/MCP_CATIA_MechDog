@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.193
+# MCP_CATIA_MechDog 0.3.194
 
-![version](https://img.shields.io/badge/version-0.3.193-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.194-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.193**——修一个**静默画错**的几何：两端近对径（差 180.07°）时 `direction=ccw` 被“短弧优先”翻到另一半，零件拓扑 47 面/126 边/76 顶点与基准逐位相同、只有体积 +0.478%（311.8439 对 310.360153）能发现；原 `HALF_CIRCLE_TOL` 只有 1e-6 rad（0.000057°）、只够盖浮点噪声，6 位小数的端点远超它。新增 `DIRECTION_WINS_TOL=0.5°`：带内不翻转、`direction` 说了算，回执首行写 `HALF CIRCLE:` 并给鼓点与另一半的取法。同时补 6 处“邻居早就能说”的对称缺口：`close_sketch` 接 `sketch_name`、`list_faces` 接 `document=`（不激活）、**arc 现在能从记录重建**（记录早有圆心/半径/起始角/扫角，“不能重画”是假的）、`list_features` 认 圆形阵列/环形阵列、`measure_topology` 复用角度/半径推断锥/球/环、`circ_pattern` 回执列出各实例角度并声明默认顺时针反右手定则。`catia_diagnose` 新增 `capabilities` 谓词（一次调用回答“本机能不能加约束”）。`tests` **2957**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.194**——把 0.3.193 里 P1-3 剩下两条补齐：① `catia_delete_feature` 若把草图级联带走，现在会**按绘图记录重建**（arc 已可重放），回执点名哪个回来了、哪个必须重画——这正是反馈里“9 段轮廓整张重画”的直接病根；② `catia_sketch_delete_element` 新增 `recompute`（默认 true）：置 false 时只重建草图本身、不重算消费特征，于是改轮廓中途不会因 Update 失败引发级联，改完再 `catia_update_part` 一次。0.3.193 已修 arc 可重建、半圆方向、以及六处对称缺口。`tests` **2964**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 

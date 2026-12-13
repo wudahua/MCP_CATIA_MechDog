@@ -10466,6 +10466,14 @@ class PartDesignTools:
             self._document_switched = switched
         if args.get("dry_run"):
             return self._delete_dry_run(args)
+        # A SKETCH THIS CALL CASCADES IS REBUILT (2026-12-13 report, P1-3). The
+        # report deleted a failed pad with catia_delete_feature, CATIA took the
+        # sketch with it ("also removed 1 sketch(es)"), and the 9-segment outline
+        # had to be redrawn by hand - about 9 calls for one small fix. The
+        # drawing record is enough to put it back (arc included since 0.3.193),
+        # and until now only the pad/pocket ROLLBACK path tried. Snapshot here,
+        # compare after, rebuild what went.
+        sketches_before = self._safe_sketch_names()
         many = args.get("names")
         if isinstance(many, list) and many:
             if args.get("feature_name") or args.get("index") is not None or args.get("last"):
@@ -10665,8 +10673,73 @@ class PartDesignTools:
                 # the names it would have guessed are not the ones in the tree.
                 summary = ("Expanded " + "; ".join(pattern_notes) + ". "
                            + summary)
-            return summary + " " + " ".join(done) + scaffold_note + update_note
-        return self._delete_one(args, None)
+            return (summary + " " + " ".join(done) + scaffold_note + update_note
+                    + self._rebuild_cascaded_sketches(sketches_before))
+        return (self._delete_one(args, None)
+                + self._rebuild_cascaded_sketches(sketches_before))
+
+    def _safe_sketch_names(self) -> set[str]:
+        """The sketch names, or an empty set - a snapshot, never a refusal."""
+        try:
+            return set(self._sketch_names())
+        except Exception:                       # noqa: BLE001 - no list, no diff
+            return set()
+
+    def _rebuild_cascaded_sketches(self, before: set[str]) -> str:
+        """Put back any sketch this delete took, from its drawing record.
+
+        Returns a sentence, or "" when nothing went. Only sketches that HAD a
+        record can come back; the rest are named with the reason so the caller
+        knows which profile has to be redrawn rather than guessing.
+
+        Empty set in, empty string out: a caller with no snapshot (a tree that
+        could not be read before the delete) must not be told that every sketch
+        in the part was just lost.
+        """
+        if not before:
+            return ""
+        after = self._safe_sketch_names()
+        if not after:
+            # The list could not be read now - saying "all gone" would be a
+            # claim about the model made from a failed read.
+            return ""
+        gone = sorted(before - after)
+        if not gone:
+            return ""
+        from catia_mcp.tools.sketcher import SketcherTools   # noqa: PLC0415 - cycle
+        tools = SketcherTools(self.conn)
+        try:
+            part = self.conn.get_active_part()
+            body = self.conn.get_active_part_body()
+        except Exception:                       # noqa: BLE001 - reported as-is
+            return (" A sketch also went with this delete (" + ", ".join(gone)
+                    + "); it could not be rebuilt because the part is no longer "
+                    "readable.")
+        rebuilt: list[tuple[str, str]] = []
+        failed: list[tuple[str, str]] = []
+        for name in gone:
+            try:
+                new_name, problem = tools.rebuild_lost_sketch(part, body, name)
+            except Exception as error:          # noqa: BLE001 - per sketch
+                new_name, problem = None, str(error).splitlines()[0][:120]
+            if new_name:
+                rebuilt.append((name, new_name))
+            else:
+                failed.append((name, problem))
+        if not rebuilt and not failed:
+            return ""
+        text = ""
+        if rebuilt:
+            text += (" A sketch went with this delete and was REBUILT from its "
+                     "drawing record, so the profile is back and can be reused: "
+                     + ", ".join(f"'{old}' -> '{new}'"
+                                 for old, new in rebuilt) + ".")
+        if failed:
+            text += (" A sketch went with this delete and could NOT be rebuilt: "
+                     + "; ".join(f"'{name}' ({problem})"
+                                 for name, problem in failed)
+                     + ". That profile has to be drawn again.")
+        return text
 
     @staticmethod
     def _classify_delete_failures(

@@ -2,6 +2,47 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.194] — 2026-12-13 · one small profile fix no longer costs the whole sketch
+
+0.3.193 made an arc redrawable from its record, which was one third of the
+2026-12-13 report's P1-3. The other two thirds were still there, and they are
+what actually cost the reporter nine calls for one small correction:
+
+    删一条弧 → 重建失败 → 删失败 pad → CATIA 连带删掉草图 → 9 段轮廓整张重画
+
+### A delete that takes a sketch now puts it back
+
+`catia_delete_feature` compared the sketch list before and after the whole call,
+and for every sketch that disappeared it re-creates it from the drawing record —
+the same `rebuild_lost_sketch` the pad/pocket rollback path already used, now
+able to replay arcs. The reply names what came back (`'P03_S4' -> 'P03_S4.1'`)
+and, for a sketch with no record, names it as the one that has to be redrawn —
+so the caller is never left guessing which profiles survived.
+
+Two guards: the snapshot is taken after `document=` activation and after the
+dry-run early return (a preview must not snapshot), and an unreadable list
+before OR after the call produces no sentence at all — "every sketch was taken"
+is a claim that must never be derived from a failed read.
+
+### `catia_sketch_delete_element` can leave the consumers alone
+
+New **`recompute`** (default true). With `false`, `part.UpdateObject(sketch)`
+still runs — the sketch itself is rebuilt — but `part.Update()` is skipped, so
+the features built on the profile stay stale instead of failing. That state is
+exactly what a caller wants halfway through repairing a profile: remove the bad
+arc, draw the replacement, then call `catia_update_part` once. The failed update
+in between is what the report's cascade started from.
+
+The reply says which of the two happened ("Features that consume this sketch
+were NOT rebuilt"), so the volume in the same sentence is not read as the result
+of an update that never ran.
+
+The report's three suggestions for P1-3 are now all in: (i) the recompute
+switch, (ii) a sketch taken by a delete or a rollback is rebuilt, (iii) the
+record's supported kinds are stated and `arc` is among them.
+
+7 new tests. **2964 passed**.
+
 ## [0.3.193] — 2026-12-13 · a half circle drawn to the other half, and six things the neighbours already knew
 
 The 2026-12-13 B32 report built five parts and a 13-instance assembly until

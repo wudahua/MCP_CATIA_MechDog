@@ -1461,6 +1461,24 @@ class SketcherTools:
                     "properties": {
                         "index": {"type": "integer", "description": "Element index from catia_sketch_get_geometry"},
                         "sketch_name": {"type": "string", "description": "Sketch to modify. Omit for the open or last-created sketch."},
+                        "recompute": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": (
+                                "Rebuild the features built on this sketch after "
+                                "the delete. Default true, which is what makes the "
+                                "reply's volume change real. Pass FALSE while a "
+                                "profile is mid-repair: a sketch whose consumed "
+                                "arc has just been removed cannot rebuild, and the "
+                                "failed update is what starts the cascade - the "
+                                "2026-12-13 report (P1-3) lost a pad, its sketch "
+                                "and a 9-segment outline from one such delete. "
+                                "With false the SKETCH is still rebuilt "
+                                "(UpdateObject), only the dependent features are "
+                                "left stale; finish the profile, then call "
+                                "catia_update_part once."
+                            ),
+                        },
                     },
                     "required": ["index"],
                 },
@@ -2082,7 +2100,8 @@ class SketcherTools:
                 return self._edit_sketch(arguments.get("sketch_name"))
             case "catia_sketch_delete_element":
                 return self._delete_element(arguments["index"],
-                                            arguments.get("sketch_name"))
+                                            arguments.get("sketch_name"),
+                                            bool(arguments.get("recompute", True)))
             case "catia_sketch_copy":
                 return self._copy_sketch(arguments)
             case "catia_sketch_strokes":
@@ -6961,7 +6980,8 @@ class SketcherTools:
             "catia_close_sketch when done."
         )
 
-    def _delete_element(self, index: int, sketch_name: str | None = None) -> str:
+    def _delete_element(self, index: int, sketch_name: str | None = None,
+                        recompute: bool = True) -> str:
         """Delete one geometric element from a sketch, keeping everything else."""
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
@@ -7017,13 +7037,29 @@ class SketcherTools:
                 except Exception:  # noqa: BLE001 - best effort
                     pass
         rebuild_error = None
+        stale_note = ""
         try:
             part.UpdateObject(sketch)
             # UpdateObject(sketch) rebuilds the sketch, not the features built on
             # it: the reporter's pad stayed at the old volume while this reply
             # claimed the profile had been rebuilt (2026-10-24). A full part
             # update is what makes the claim true.
-            part.Update()
+            #
+            # BUT ONLY WHEN THE CALLER ASKED FOR IT (2026-12-13 report, P1-3).
+            # Deleting one arc from a consumed profile cannot rebuild the pad, so
+            # the full update FAILED and the reply then offered the advice that
+            # ended in a cascade: delete the failed pad, which took the sketch
+            # with it. `recompute=False` leaves the sketch rebuilt and the
+            # features stale, which is exactly the state a caller wants halfway
+            # through repairing a profile.
+            if recompute:
+                part.Update()
+            else:
+                stale_note = (
+                    " The SKETCH was rebuilt; the features built on it were NOT "
+                    "recomputed (recompute=false), so they are stale - the volume "
+                    "above is the state before this edit. Finish the profile and "
+                    "call catia_update_part once.")
         except Exception as exc:  # noqa: BLE001 - the delete itself worked
             rebuild_error = str(exc).splitlines()[0][:140]
         self.conn.refresh_display()
@@ -7059,8 +7095,11 @@ class SketcherTools:
                       f"(delta {after - before:+.4f}).")
         return (
             f"Deleted element {index} ('{element_name}') from sketch '{name}': "
-            f"{total_before} -> {left} element(s). Features that consume this "
-            "sketch were rebuilt with the new profile." + change
+            f"{total_before} -> {left} element(s). "
+            + ("Features that consume this sketch were rebuilt with the new "
+               "profile." if recompute else
+               "Features that consume this sketch were NOT rebuilt.")
+            + change + stale_note
             + (" The sketch is still open for editing, so the next draw appends "
                "to it; call catia_close_sketch before building a feature."
                if reopened else

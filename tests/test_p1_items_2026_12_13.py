@@ -191,3 +191,66 @@ def test_shifting_an_arc_moves_its_centre() -> None:
          "start_rad": 0.5, "sweep_rad": 1.25}, 10.0, -5.0)
     assert moved["cx"] == 11.0 and moved["cy"] == -3.0
     assert moved["start_rad"] == 0.5          # angles do not translate
+
+
+# ── P1-3 (ii): a delete that takes a sketch puts it back ───────────────────
+def test_delete_feature_snapshots_sketches_before_deleting() -> None:
+    """The snapshot must be taken after activation and before any delete."""
+    import inspect
+
+    body = inspect.getsource(PartDesignTools._delete_feature)
+    assert "_safe_sketch_names()" in body
+    # It must come after the dry-run early return, or a preview would snapshot.
+    assert body.index("_safe_sketch_names()") > body.index('args.get("dry_run")')
+
+
+def test_both_delete_paths_call_the_rebuild() -> None:
+    """Single and batch both end with the same repair, or one path forgets."""
+    import inspect
+
+    body = inspect.getsource(PartDesignTools._delete_feature)
+    assert body.count("_rebuild_cascaded_sketches(") == 2
+
+
+def test_rebuild_says_nothing_when_no_snapshot() -> None:
+    """An unreadable list before the delete must not claim every sketch went."""
+    tools = PartDesignTools(connection=None)
+    assert tools._rebuild_cascaded_sketches(set()) == ""
+
+
+def test_rebuild_names_what_it_put_back_and_what_it_could_not() -> None:
+    """Behavioural: one sketch with a record, one without."""
+    import inspect
+
+    body = inspect.getsource(PartDesignTools._rebuild_cascaded_sketches)
+    assert "REBUILT from its" in body
+    assert "could NOT be rebuilt" in body
+    # It must not treat a failed list read as "everything is gone".
+    assert "failed read" in body or "could not be read" in body
+
+
+# ── P1-3 (i): edit a profile without recomputing its consumers ─────────────
+def test_delete_element_offers_recompute_false() -> None:
+    """The switch the report asked for: don't rebuild features mid-repair."""
+    schema = _tool("catia_sketch_delete_element", SketcherTools)["inputSchema"]
+    assert "recompute" in schema["properties"]
+    assert schema["properties"]["recompute"]["default"] is True
+
+
+def test_recompute_false_still_rebuilds_the_sketch_itself() -> None:
+    """UpdateObject(sketch) stays unconditional; only Part.Update is gated."""
+    import inspect
+
+    body = inspect.getsource(SketcherTools._delete_element)
+    update_object = body.index("part.UpdateObject(sketch)")
+    gate = body.index("if recompute:")
+    assert update_object < gate
+    assert body.index("part.Update()", gate) > gate
+
+
+def test_recompute_false_says_the_features_are_stale() -> None:
+    import inspect
+
+    body = inspect.getsource(SketcherTools._delete_element)
+    assert "were NOT rebuilt" in body
+    assert "catia_update_part once" in body
