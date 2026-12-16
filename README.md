@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.195
+# MCP_CATIA_MechDog 0.3.196
 
-![version](https://img.shields.io/badge/version-0.3.195-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.196-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.195**——补上 0.3.194 缺的两件“做螺纹”的工具（2026-12-16 报告 P0-1）：**`catia_helix`**（螺旋线，pitch 或 turns，axis/center/start_angle/旋向；B30 实测 R3/p0.75/h4.5 → 113.1868 mm = √((2πR)²+p²)×6）与 **`catia_sweep_cut`**（闭合轮廓沿导引线扫掠→CloseSurface→布尔切除；实测 20×20×8 块 3200.0→3150.49）。Part Design 的 Rib/Slot 在这台机器上不收 GSD 曲线作中心线（实测 type mismatch / method failed），所以切除走 GSD 扫掠路线；多段草图不是“一条曲线”（3 线三角形扫掠失败），故提供 `profile_points` 自动连成一条。工具数 162→164。`tests` **2975**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.196**——把 0.3.195 的“没修清单”里两条补上：① `catia_pocket` 的 NO_MATERIAL 现在会从绘图记录算出**共享顶点环**并点名（“TOUCHING LOOPS: 162 段、53 个角点处 3 个以上端点相接…”，2026-12-16 报告 P0-3）；② `catia_pad`/`catia_pocket` 新增 `open_tolerance_mm`（把“端点间隙多小算接上”的阈值可调，默认 0.001 mm，给 TXT 圆整出的 0.001 mm 缝隙开一条路；回执会按最宽间隙自动建议数值）。`tests` **2990**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -27,7 +27,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**2880** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**2990** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 

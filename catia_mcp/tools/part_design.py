@@ -389,6 +389,21 @@ class PartDesignTools:
                                 "after the tools drew it)."
                             ),
                         },
+                        "open_tolerance_mm": {
+                            "type": "number",
+                            "description": (
+                                "How wide a gap between two sketch ends still "
+                                "counts as a JOINED corner, in mm. Default 0.001 "
+                                "(the JUNCTION_TOL the guard uses). Raise it when "
+                                "the sketch came from coordinates rounded to a few "
+                                "decimals: the 2026-12-16 report's TXT arcs left "
+                                "0.001 mm gaps at 4 corners and catia_pad refused "
+                                "with SKETCH_HAS_OPEN_CURVES. Measured: a 0.0002 "
+                                "mm gap was closed by CATIA at update by itself; "
+                                "0.001 mm is the size this lets through to CATIA. "
+                                "Above about 0.05 it is a real gap, not a rounding."
+                            ),
+                        },
                         "height": {
                             "type": "number",
                             "description": (
@@ -681,6 +696,17 @@ class PartDesignTools:
                                 "Measured 3/3 to remove nothing, so this is only for "
                                 "the case where the drawing record is wrong about "
                                 "what the sketch holds."
+                            ),
+                        },
+                        "open_tolerance_mm": {
+                            "type": "number",
+                            "description": (
+                                "How wide a gap between two sketch ends still "
+                                "counts as a JOINED corner, in mm. Default 0.001 "
+                                "(the JUNCTION_TOL the guard uses). Raise it for "
+                                "a sketch drawn from rounded coordinates (the "
+                                "2026-12-16 report's 0.001 mm arc-end gaps). "
+                                "Above about 0.05 it is a real gap, not a rounding."
                             ),
                         },
                         "depth": {
@@ -3538,7 +3564,8 @@ class PartDesignTools:
             pass
         return body
 
-    def _sketch_open_ends(self, name: str) -> tuple[list[dict[str, Any]], int]:
+    def _sketch_open_ends(self, name: str, tol: float | None = None
+                          ) -> tuple[list[dict[str, Any]], int]:
         """Free ends of one sketch, from the drawing record; ``(ends, segments)``.
 
         ``([], 0)`` means "nothing was recorded" - a sketch reopened from disk,
@@ -3559,9 +3586,11 @@ class PartDesignTools:
         if not record:
             return [], 0
         segments = segments_of(record.get("elements") or [])
-        return free_ends_with_gaps(segments), len(segments)
+        joined = JUNCTION_TOL if tol is None else float(tol)
+        return free_ends_with_gaps(segments, joined), len(segments)
 
-    def _refuse_open_curves(self, sketch: Any, allow: bool) -> None:
+    def _refuse_open_curves(self, sketch: Any, allow: bool,
+                            tol: float | None = None) -> None:
         """Refuse a pad/pocket whose sketch holds an open curve, BEFORE CATIA runs.
 
         The 2026-11-13 report (P0) lost a whole retry loop to this: its sketch held
@@ -3595,9 +3624,15 @@ class PartDesignTools:
         if allow:
             return
         name = str(getattr(sketch, "Name", "") or "")
-        ends, segments = self._sketch_open_ends(name)
+        # the 1-arg call shape is preserved when no tolerance was given: a
+        # test double of _sketch_open_ends may take only the name
+        if tol is None:
+            ends, segments = self._sketch_open_ends(name)
+        else:
+            ends, segments = self._sketch_open_ends(name, tol)
         if not ends:
             return
+        joined_tol = JUNCTION_TOL if tol is None else float(tol)
         listed = ", ".join(
             f"({entry['point'][0]:.4f}, {entry['point'][1]:.4f})"
             + ("" if entry["nearest_mm"] is None
@@ -3616,16 +3651,23 @@ class PartDesignTools:
             "it, one open spline inside it, or one open line through it removed "
             "0 mm3 in all three. The open curve is the cause - it does not have to "
             "divide anything, and it does not have to be a spline. "
-            f"A gap of {JUNCTION_TOL:g} mm or less counts as JOINED here, so these "
+            f"A gap of {joined_tol:g} mm or less counts as JOINED here, so these "
             f"{len(ends)} are wider than that (widest {widest:.3e} mm). Under "
             "1e-4 mm the gap is the rounding of the coordinates the sketch was "
             "drawn from, and nothing needs doing; from 0.01 mm up it is a real gap "
             "and the two ends have to meet. "
+            + ("The widest gap here is small enough to be coordinate rounding: "
+               f"pass open_tolerance_mm={max(widest * 2, 0.002):g} to treat it as "
+               "joined and let CATIA try the profile (a 0.0002 mm gap was closed "
+               "by CATIA at update by itself, measured 2026-12-16), or "
+               "allow_open_curves=true to skip this guard outright. "
+               if widest <= 0.01 else "")
+            +
             f"Nothing was built and nothing was rolled back ({segments} segment(s) "
             "checked, from the coordinates this session gave the sketch tools).",
             code="SKETCH_HAS_OPEN_CURVES", stage="validate", modified=False,
             data={"sketch": name, "free_ends": len(ends),
-                  "widest_gap_mm": widest, "joined_below_mm": JUNCTION_TOL,
+                  "widest_gap_mm": widest, "joined_below_mm": joined_tol,
                   "ends": ends[:20]},
             next_actions=[
                 "Put the open curve(s) in their OWN sketch: they are boundaries or "
@@ -3643,6 +3685,25 @@ class PartDesignTools:
                 "Only if you believe this sketch really is closed, pass "
                 "allow_open_curves=true to send it to CATIA anyway",
             ])
+
+    @staticmethod
+    def _open_tolerance(args: dict[str, Any]) -> float | None:
+        """`open_tolerance_mm` -> the joined-gap threshold, or None for default."""
+        raw = args.get("open_tolerance_mm")
+        if raw is None:
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            raise ArgumentRejected(
+                f"open_tolerance_mm={raw!r} is not a number (it is a gap width "
+                "in mm). Nothing was built.", code="BAD_ARGUMENT",
+                stage="validate") from None
+        if value <= 0:
+            raise ArgumentRejected(
+                "open_tolerance_mm must be > 0 mm; omit it for the default 0.001. "
+                "Nothing was built.", code="BAD_ARGUMENT", stage="validate")
+        return value
 
     @staticmethod
     def _pad_extents(args: dict[str, Any]
@@ -4425,7 +4486,8 @@ class PartDesignTools:
         # Checked before the factory is touched: an open curve makes the pad
         # remove nothing, and CATIA's own sentence about that points at the
         # direction instead of at the sketch.
-        self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)))
+        self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)),
+                                 self._open_tolerance(args))
 
         # WHERE THE PAD STOPS, INSTEAD OF HOW FAR IT RUNS (0.3.180).
         #
@@ -4914,7 +4976,8 @@ class PartDesignTools:
 
         sketch = self._get_last_sketch(args.get("sketch_name"))
         requested_name = args.get("sketch_name")
-        self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)))
+        self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)),
+                                 self._open_tolerance(args))
         through_all = bool(args.get("through_all")) and "depth" not in args
         depth = args.get("depth", 0)
         reverse = args.get("direction") == "reverse"
@@ -5007,6 +5070,7 @@ class PartDesignTools:
                 + f" (volume stayed {before:.1f} mm3)."
                 + recovery
                 + self._contour_census(sketch)
+                + self._touching_loops_note(sketch)
                 + self._material_offset_hint(sketch)
                 + " Two usual causes: the "
                 "profile does not intersect the solid (a face sketch whose "
@@ -5223,7 +5287,8 @@ class PartDesignTools:
         if insert is not None:
             part.InWorkObject = insert["target"]
         sketch = self._get_last_sketch(args.get("sketch_name"))
-        self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)))
+        self._refuse_open_curves(sketch, bool(args.get("allow_open_curves", False)),
+                                 self._open_tolerance(args))
         reverse = args.get("direction") == "reverse"
         if reverse or first_side <= 0:
             first_side, second_side = second_side, first_side
@@ -5259,6 +5324,7 @@ class PartDesignTools:
                 f"The two-sided pocket removed no material ({stayed}) and was "
                 f"rolled back{'' if gone else ' (it could not be removed)'}."
                 + self._contour_census(sketch)
+                + self._touching_loops_note(sketch)
                 + self._material_offset_hint(sketch)
                 + " Check "
                 "that the profile is closed and that the cut passes through "
@@ -5408,6 +5474,115 @@ class PartDesignTools:
             note += (f" {unplaced} further element(s) are not a rectangle or a "
                      "circle; the record holds their points but not a contour this "
                      "note can place.")
+        return note
+
+    def _touching_loops_note(self, sketch: Any) -> str:
+        """Loops that MEET at a corner are not separable regions for a cut.
+
+        2026-12-16 report, P0-3: 54 triangles drawn as 162 lines, each tri
+        sharing a corner with its neighbours, pocketed to NO_MATERIAL - and the
+        reply had nothing to say about it. The drawing record does: every line
+        and arc carries both of its ends, so the corner positions where 3 or
+        more ends meet are computed here. A profile whose loops TOUCH is not a
+        set of regions CATIA can resolve, which is why one triangle pockets
+        cleanly and the 54 touching ones remove nothing; the report's own
+        workaround (one pocket per triangle) is the route that works.
+
+        Only the record is read - a sketch that came from a file has none, and
+        an empty record returns "" rather than a claim about the sketch.
+        """
+        try:
+            name = str(sketch.Name)
+            document = str(self.conn.active_document.Name)
+        except Exception:                       # noqa: BLE001 - a note, not a measurement
+            return ""
+        record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
+            f"{document}::{name}") or {}
+        elements = record.get("elements") or []
+        if not elements:
+            return ""
+
+        # ENDPOINTS. An arc's ends come from its centre/radius/angles (the
+        # record carries start_rad + sweep_rad since 0.3.156); a rectangle
+        # contributes its four sides; a circle has no vertex at all.
+        def _key(x: float, y: float) -> tuple[float, float]:
+            return (round(float(x), 3), round(float(y), 3))
+
+        edges: list[tuple[tuple[float, float], tuple[float, float]]] = []
+        circles = 0
+        skipped = 0
+        for element in elements:
+            kind = str(element.get("kind"))
+            if kind == "line":
+                edges.append((_key(element.get("x1", 0.0), element.get("y1", 0.0)),
+                              _key(element.get("x2", 0.0), element.get("y2", 0.0))))
+            elif kind == "rectangle":
+                x1, y1 = float(element.get("x1", 0.0)), float(element.get("y1", 0.0))
+                x2, y2 = float(element.get("x2", 0.0)), float(element.get("y2", 0.0))
+                corners = [_key(x1, y1), _key(x2, y1), _key(x2, y2), _key(x1, y2)]
+                for i in range(4):
+                    edges.append((corners[i], corners[(i + 1) % 4]))
+            elif kind == "arc":
+                try:
+                    cx, cy = float(element["cx"]), float(element["cy"])
+                    radius = float(element["radius"])
+                    start = float(element.get("start_rad", 0.0))
+                    sweep = float(element.get("sweep_rad", 0.0))
+                except (KeyError, TypeError, ValueError):
+                    skipped += 1
+                    continue
+                a1 = start
+                a2 = start + sweep
+                edges.append((_key(cx + radius * math.cos(a1), cy + radius * math.sin(a1)),
+                              _key(cx + radius * math.cos(a2), cy + radius * math.sin(a2))))
+            elif kind == "circle":
+                circles += 1
+            else:
+                skipped += 1
+        if not edges:
+            return ""
+        degree: dict[tuple[float, float], int] = {}
+        for a, b in edges:
+            degree[a] = degree.get(a, 0) + 1
+            degree[b] = degree.get(b, 0) + 1
+        shared = [point for point, count in degree.items() if count >= 3]
+        loose = [point for point, count in degree.items() if count == 1]
+        if not shared:
+            return ""
+        # Connected components over the same keys: one touching chain is ONE
+        # component, so say "meet" rather than pretending to count loops.
+        parent: dict[tuple[float, float], tuple[float, float]] = {
+            point: point for point in degree}
+
+        def find(point: tuple[float, float]) -> tuple[float, float]:
+            while parent[point] != point:
+                parent[point] = parent[parent[point]]
+                point = parent[point]
+            return point
+
+        for a, b in edges:
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[ra] = rb
+        components = len({find(point) for point in degree})
+        shown = ", ".join(f"({x:g}, {y:g})" for x, y in sorted(shared)[:4])
+        note = (
+            f" TOUCHING LOOPS: the sketch's drawing record has {len(edges)} line/arc "
+            f"segment(s) and {len(shared)} corner position(s) where 3 or more "
+            f"segment ends meet (e.g. {shown})"
+            + (f", {len(loose)} loose end(s)" if loose else "")
+            + f"; together they form {components} connected chain(s), not separate "
+            "loops. A contour that TOUCHES another at a corner is not a region "
+            "CATIA can resolve for a cut - one triangle pockets fine, fifty-four "
+            "touching ones remove nothing (measured, 2026-12-16 report P0-3). "
+            "Keep the loops apart, or pocket them one per sketch: 54 separate "
+            "pockets is the route that worked for that report."
+        )
+        if circles:
+            note += (f" ({circles} circle(s) in the same sketch have no vertex and "
+                     "are not part of this count.)")
+        if skipped:
+            note += f" {skipped} element(s) were of a kind this note does not trace."
         return note
 
     def _pocket_area_note(self, sketch: Any, depth: float | None,

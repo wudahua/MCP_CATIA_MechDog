@@ -2,6 +2,55 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.196] — 2026-12-16 · touching loops named, and a joined-gap threshold you can set
+
+Two of the "not fixed this round" items from the 2026-12-16 report, now taken:
+
+### P0-3 · a pocket over TOUCHING loops says which corner they touch at
+
+The report drew 54 triangles (162 lines) into one sketch, each tri sharing a
+corner with its neighbours, and `catia_pocket` answered NO_MATERIAL without a
+word about the cause. The drawing record has the cause: every line/arc carries
+both of its ends, so the positions where 3 or more segment ends meet are now
+computed and named in the NO_MATERIAL reply (both the single-sided and the
+two-sided pocket paths):
+
+    TOUCHING LOOPS: ... 162 line/arc segment(s) and 53 corner position(s) where
+    3 or more segment ends meet (e.g. (2.5, 0), (3.5, 0)) ... A contour that
+    TOUCHES another at a corner is not a region CATIA can resolve for a cut -
+    one triangle pockets fine, fifty-four touching ones remove nothing.
+
+Circles and un-traceable kinds are counted separately, not dropped; a sketch
+with no record (reopened from disk) gets no note rather than a claim.
+
+### P1-5 · `open_tolerance_mm` on catia_pad / catia_pocket
+
+`JUNCTION_TOL` (1e-3 mm) is the open-curve guard's joined-gap threshold. The
+report's TXT arcs (3-decimal coordinates) left 0.001 mm gaps at 4 corners of
+P05 and the pad refused with SKETCH_HAS_OPEN_CURVES - while its P07 (0.0002 mm
+gap) was closed by CATIA at update by itself. Both tools now take
+`open_tolerance_mm` to set that threshold per call, the refusal names the
+threshold in use, and when the widest gap is small enough to be coordinate
+rounding the message suggests the value to pass (and says a 0.0002 mm gap was
+seen closed by CATIA itself). Argument validated before CATIA is touched, and
+the default call shape (one argument to `_sketch_open_ends`) is unchanged.
+
+### Still not done, and why
+
+* **P1-4 pocket `from_far_face`**: a real feature request, not a fix - it needs
+  a new sketch plane at (far face - depth) plus the profile replayed onto it;
+  not done this round.
+* **P1-7 anchor prefilter**: measured - batching the distance calls into one
+  CATScript via `SystemService.Evaluate` is SLOWER (2.4 s for 24 distances
+  against 60 ms in Python), and there is no cheap per-edge geometry to prefilter
+  on (an edge coordinate itself costs one SPA call); left as is.
+* **P1-6 mixed-sign overcut**: unchanged - a per-sign budget needs per-edge
+  volumes the batch path does not have.
+* **P0-2 rect_pattern over a symmetric pocket**: could not be reproduced on a
+  simplified shape; needs the report's own part.
+
+**15 new tests · 2990 passed · 164 tools.**
+
 ## [0.3.195] — 2026-12-16 · a helix and a swept cut: the thread route the 162 tools lacked
 
 P0-1 of the 2026-12-16 B32 report: the modelling task needed `F 螺旋线` (a helix)
