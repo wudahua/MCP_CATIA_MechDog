@@ -2971,6 +2971,83 @@ class GSDTools:
                     "required": ["surface"],
                 },
             },
+            {
+                "name": "catia_helix",
+                "description": (
+                    "Create a HELIX (a 3D spiral curve) in the active geometrical "
+                    "set: the path a thread is swept along. Measured on B30 "
+                    "2026-12-16: R3, pitch 0.75, height 4.5 (6 turns) gave length "
+                    "113.1868 mm = sqrt((2*pi*R)^2+pitch^2)*turns. Give 'height' "
+                    "plus EITHER 'pitch' (mm per turn) OR 'turns' (pitch becomes "
+                    "height/turns), never both. "
+                    "The axis passes through 'center' along 'axis'. 'start_angle' "
+                    "(degrees) places the start point around it: axis z -> "
+                    "center + radius*(cos a, sin a, 0); axis x -> (0, cos a, sin a); "
+                    "axis y -> (sin a, 0, cos a). 'clockwise' is CATIA's own "
+                    "iClockwiseRevolution and 'invert_axis' its iInvertAxis - the "
+                    "pair sets the hand. "
+                    "This is a CURVE, not a solid. To CUT along it use "
+                    "catia_sweep_cut(profile=..., guide=<this helix>): Part Design "
+                    "Rib/Slot do NOT accept a GSD curve as center curve on this "
+                    "build (measured 2026-12-16: AddNewSlot/AddNewRib with a GSD "
+                    "line or helix answer 'type mismatch', and the *FromRef variants "
+                    "answer 'method failed'), so the cut goes sweep -> CloseSurface "
+                    "-> boolean remove."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "radius": {"type": "number", "description": "Radius of the base circle (distance from the axis to the start point), mm."},
+                        "height": {"type": "number", "description": "Total height along the axis, mm."},
+                        "pitch": {"type": "number", "description": "Advance per full turn, mm. Give pitch or turns, not both."},
+                        "turns": {"type": "number", "description": "Number of turns; pitch = height/turns. Give pitch or turns, not both."},
+                        "axis": {"type": "string", "enum": ["x", "y", "z"], "default": "z", "description": "Axis direction."},
+                        "center": {"type": "array", "items": {"type": "number"}, "description": "Point the axis passes through, [x, y, z] mm. Default [0, 0, 0]."},
+                        "start_angle": {"type": "number", "default": 0, "description": "Start angle around the axis, DEGREES (see the mapping in the description)."},
+                        "clockwise": {"type": "boolean", "default": False, "description": "CATIA's iClockwiseRevolution - flip it (or invert_axis) for the other hand."},
+                        "invert_axis": {"type": "boolean", "default": False, "description": "CATIA's iInvertAxis - reverses the direction the helix advances along."},
+                        "taper_angle": {"type": "number", "default": 0, "description": "Taper in degrees; 0 is a cylindrical helix."},
+                        "taper_outward": {"type": "boolean", "default": False, "description": "CATIA's iTaperOutward."},
+                        "name": {"type": "string", "description": "Name for the helix in the tree (e.g. the one catia_sweep_cut will name as guide)."},
+                    },
+                    "required": ["radius", "height"],
+                },
+            },
+            {
+                "name": "catia_sweep_cut",
+                "description": (
+                    "CUT material by sweeping a closed PROFILE along a GUIDE curve "
+                    "(a helix from catia_helix, a spline, any curve) and subtracting "
+                    "the solid it encloses - the 'thread along a helix' route the "
+                    "2026-12-16 report found missing. Measured on B30 2026-12-16: "
+                    "20x20x8 block, R3 helix (pitch 0.75, height 6), a triangle "
+                    "profile -> 3200.0 -> 3150.49 mm3, via GSD sweep + CloseSurface "
+                    "+ boolean remove. "
+                    "PROFILE: give 'profile' - the name of an existing SINGLE closed "
+                    "curve (a circle sketch, a closed-spline sketch, a GSD join) - "
+                    "OR 'profile_points': [[x, y, z], ...] world mm for a closed "
+                    "polygon (built as 3D lines joined into one curve). A sketch made "
+                    "of SEVERAL separate lines is NOT one curve and refuses at "
+                    "UpdateObject (measured 2026-12-16: a 3-line triangle sketch "
+                    "failed, the same triangle built from 3D lines and joined "
+                    "swept) - use profile_points for a polygon. "
+                    "The cutter is a separate body that the boolean CONSUMES (as "
+                    "CATIA does). The reply reports the volume before -> after, "
+                    "names the surface and the feature, and warns when nothing was "
+                    "removed."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "profile": {"type": "string", "description": "Name of an existing single closed curve (sketch with one closed element, or a GSD join/spline)."},
+                        "profile_points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "Alternative to 'profile': [[x, y, z], ...] world mm corners of a closed polygon; the tool builds 3D lines and joins them into one curve."},
+                        "guide": {"type": "string", "description": "Name of the guide curve (the helix from catia_helix, or any curve)."},
+                        "target_body": {"type": "string", "description": "Body to cut (default: the active body / main body)."},
+                        "name": {"type": "string", "description": "Name for the swept cutter surface (default SweepCut)."},
+                    },
+                    "required": ["guide"],
+                },
+            },
         ]
 
     # ────────────────────────────────────────────────────────────
@@ -3025,6 +3102,10 @@ class GSDTools:
                 return self._multi_section_surface(arguments)
             case "catia_gsd_sweep":
                 return self._sweep(arguments)
+            case "catia_helix":
+                return self._helix(arguments)
+            case "catia_sweep_cut":
+                return self._sweep_cut(arguments)
             case "catia_measure_deviation":
                 return self._measure_deviation(arguments)
             case "catia_surface_probe":
@@ -6264,6 +6345,359 @@ class GSDTools:
             sweep, args.get("name"),
             f"Swept surface created: profile '{args['profile']}' along guide '{args['guide']}'.",
         )
+
+    #: start_angle (deg) -> unit offset around a helix axis (see catia_helix).
+    _HELIX_START_DIRECTION = {
+        "z": lambda a: (math.cos(a), math.sin(a), 0.0),
+        "x": lambda a: (0.0, math.cos(a), math.sin(a)),
+        "y": lambda a: (math.sin(a), 0.0, math.cos(a)),
+    }
+
+    def _helix(self, args: dict[str, Any]) -> dict[str, Any]:
+        """A GSD helix - the path a thread is swept along (2026-12-16, P0-1).
+
+        Signature read from CATGSMIDLItfTypeLib.tlb on B30, HybridShapeFactory:
+        AddNewHelix(iAxis, iInvertAxis, iStartingPoint, iPitch, iHeight,
+        iClockwiseRevolution, iStartingAngle, iTaperAngle, iTaperOutward).
+        Measured on B30 2026-12-16: axis Z through the origin, start (3, 0, 0),
+        pitch 0.75, height 4.5 (6 turns) -> length 113.1868 mm, which is
+        sqrt((2*pi*3)^2 + 0.75^2) * 6.
+
+        A GSD curve is a curve, not a solid. Part Design Rib/Slot do NOT take a
+        GSD curve as their centre curve on this build (measured the same day:
+        AddNewSlot/AddNewRib with a GSD line or helix -> 'type mismatch';
+        AddNewSlotFromRef/AddNewRibFromRef -> 'method failed'), so cutting along
+        this helix is catia_sweep_cut's job (GSD sweep -> CloseSurface -> boolean).
+        """
+        def _number(key: str, default: float | None = None) -> float | None:
+            raw = args.get(key, default)
+            if raw is None:
+                return None
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                raise ArgumentRejected(
+                    f"{key}={raw!r} is not a number. Nothing was created.",
+                    code="BAD_ARGUMENT", stage="validate") from None
+
+        radius = _number("radius")
+        height = _number("height")
+        if radius is None or radius <= 0:
+            raise ArgumentRejected(
+                "catia_helix needs 'radius' > 0 (the base circle's radius, mm). "
+                "Nothing was created.", code="BAD_ARGUMENT", stage="validate")
+        if height is None or height <= 0:
+            raise ArgumentRejected(
+                "catia_helix needs 'height' > 0 (total height along the axis, mm). "
+                "Nothing was created.", code="BAD_ARGUMENT", stage="validate")
+        pitch = _number("pitch")
+        turns = _number("turns")
+        if pitch is not None and turns is not None:
+            raise ArgumentRejected(
+                "Give 'pitch' (mm per turn) OR 'turns' - pitch would then be "
+                "height/turns, and two answers to one question can disagree. "
+                "Nothing was created.", code="BAD_ARGUMENT", stage="validate")
+        if pitch is None and turns is None:
+            raise ArgumentRejected(
+                "Give 'pitch' (mm per turn) or 'turns': the height alone does not "
+                "say how tightly the helix winds. Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate")
+        if turns is not None:
+            if turns <= 0:
+                raise ArgumentRejected(
+                    "turns must be > 0. Nothing was created.",
+                    code="BAD_ARGUMENT", stage="validate")
+            pitch = height / turns
+        if pitch <= 0:
+            raise ArgumentRejected(
+                "pitch must be > 0 (mm per turn). Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate")
+
+        axis = str(args.get("axis") or "z").lower()
+        if axis not in ("x", "y", "z"):
+            raise ArgumentRejected(
+                "axis must be 'x', 'y' or 'z'. Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate")
+        center_raw = args.get("center") or [0.0, 0.0, 0.0]
+        try:
+            center = [float(v) for v in center_raw]
+        except (TypeError, ValueError):
+            raise ArgumentRejected(
+                "center must be [x, y, z] in mm. Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate") from None
+        if len(center) != 3:
+            raise ArgumentRejected(
+                "center must be [x, y, z] in mm. Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate")
+        cx, cy, cz = center
+        angle = math.radians(_number("start_angle", 0.0) or 0.0)
+        ux, uy, uz = self._HELIX_START_DIRECTION[axis](angle)
+        taper = math.radians(_number("taper_angle", 0.0) or 0.0)
+        clockwise = bool(args.get("clockwise", False))
+        invert_axis = bool(args.get("invert_axis", False))
+        taper_outward = bool(args.get("taper_outward", False))
+
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        hsf = self._factory()
+        geoset = self._get_geoset()
+
+        # The axis line and the start point are real tree elements, not
+        # throwaway objects: the helix references them, so they are appended
+        # first (same rule as _pattern_axis_reference in part_design).
+        d = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}[axis]
+        p1 = hsf.AddNewPointCoord(cx, cy, cz)
+        p2 = hsf.AddNewPointCoord(cx + d[0], cy + d[1], cz + d[2])
+        geoset.AppendHybridShape(p1)
+        geoset.AppendHybridShape(p2)
+        axis_line = hsf.AddNewLinePtPt(
+            part.CreateReferenceFromObject(p1), part.CreateReferenceFromObject(p2))
+        geoset.AppendHybridShape(axis_line)
+        start_point = hsf.AddNewPointCoord(
+            cx + radius * ux, cy + radius * uy, cz + radius * uz)
+        geoset.AppendHybridShape(start_point)
+        part.Update()
+
+        helix = hsf.AddNewHelix(
+            part.CreateReferenceFromObject(axis_line),
+            invert_axis,
+            part.CreateReferenceFromObject(start_point),
+            pitch, height,
+            clockwise,
+            0.0,          # iStartingAngle: the starting point above already fixes it
+            taper,
+            taper_outward,
+        )
+        geoset.AppendHybridShape(helix)
+        self._safe_update(helix)
+        if args.get("name"):
+            try:
+                helix.Name = str(args["name"])
+            except Exception:                     # noqa: BLE001 - name is a courtesy
+                pass
+        self._safe_update(part)
+        self.conn.refresh_display()
+
+        helix_name = str(getattr(helix, "Name", "") or "helix")
+        length = self._curve_length_mm(part.CreateReferenceFromObject(helix))
+        expected_turns = height / pitch
+        expected_length = expected_turns * math.hypot(2 * math.pi * radius, pitch)
+        data: dict[str, Any] = {
+            "name": helix_name,
+            "radius_mm": round(radius, 6),
+            "height_mm": round(height, 6),
+            "pitch_mm": round(pitch, 6),
+            "turns": round(expected_turns, 6),
+            "axis": axis,
+            "center": [round(v, 6) for v in center],
+            "start_point": [round(cx + radius * ux, 6), round(cy + radius * uy, 6),
+                            round(cz + radius * uz, 6)],
+            "clockwise": clockwise,
+            "invert_axis": invert_axis,
+            "length_mm": round(length, 4) if length is not None else None,
+            "expected_length_mm": round(expected_length, 4),
+        }
+        message = (
+            f"Helix '{helix_name}' created: R{radius:g}, pitch {pitch:g} mm, height "
+            f"{height:g} mm ({expected_turns:g} turns) around the {axis.upper()} "
+            f"axis through ({cx:g}, {cy:g}, {cz:g})."
+        )
+        if length is not None:
+            message += f" Length {length:.4f} mm (analytic {expected_length:.4f})."
+            if abs(length - expected_length) > 0.01 * expected_length:
+                message += (
+                    " NOTE: the measured length disagrees with the analytic"
+                    " one by more than 1 % - check pitch/turns/handedness.")
+        message += (" A curve, not a solid: cut along it with "
+                    "catia_sweep_cut(profile=..., guide='" + helix_name + "').")
+        return {
+            "ok": True,
+            "code": "OK",
+            "tool": "catia_helix",
+            "message": message,
+            "modified": True,
+            "data": data,
+        }
+
+    def _sweep_cut(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Sweep a closed profile along a guide and subtract the solid it makes.
+
+        The route the 2026-12-16 report (P0-1, M6x0.25 thread) could not find:
+        Part Design Rib/Slot refuse a GSD centre curve on this build, so the cut
+        is GSD sweep -> CloseSurface -> boolean remove. Measured on B30
+        2026-12-16: 20x20x8 block at 3200.0 mm3, R3 helix (pitch 0.75, height 6),
+        a 3-line triangle profile as 3D lines joined into one curve ->
+        3150.49 mm3 (-49.51).
+
+        The profile must be ONE closed curve. A sketch made of SEVERAL separate
+        lines is not one curve: the same triangle drawn as a 3-line sketch failed
+        at UpdateObject, while the joined 3D lines swept. Hence
+        'profile_points': the tool builds that polygon and joins it itself.
+        """
+        guide = args.get("guide")
+        if not guide or not str(guide).strip():
+            raise ArgumentRejected(
+                "catia_sweep_cut needs 'guide' (the center curve to sweep "
+                "along - normally the helix from catia_helix). Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate")
+        guide = str(guide).strip()
+        profile = args.get("profile")
+        points = args.get("profile_points")
+        if bool(profile) == bool(points):
+            raise ArgumentRejected(
+                "Give exactly ONE of 'profile' (name of an existing single "
+                "closed curve) or 'profile_points' ([[x, y, z], ...] world mm "
+                "corners of a closed polygon). Nothing was created.",
+                code="BAD_ARGUMENT", stage="validate")
+        # SHAPE-VALIDATED BEFORE THE CONNECTION IS TOUCHED: a malformed
+        # profile_points must refuse the same way on a machine with no CATIA.
+        corners: list[list[float]] = []
+        if points is not None:
+            if not isinstance(points, (list, tuple)) or len(points) < 3:
+                raise ArgumentRejected(
+                    "'profile_points' must list at least 3 [x, y, z] corners. "
+                    "Nothing was created.", code="BAD_ARGUMENT", stage="validate")
+            for item in points:
+                if not isinstance(item, (list, tuple)) or len(item) != 3:
+                    raise ArgumentRejected(
+                        f"every profile_points entry must be [x, y, z] in mm; "
+                        f"got {item!r}. Nothing was created.",
+                        code="BAD_ARGUMENT", stage="validate")
+                try:
+                    corners.append([float(v) for v in item])
+                except (TypeError, ValueError):
+                    raise ArgumentRejected(
+                        f"every profile_points entry must be [x, y, z] in mm; "
+                        f"got {item!r}. Nothing was created.",
+                        code="BAD_ARGUMENT", stage="validate") from None
+
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        target_name = args.get("target_body")
+        from catia_mcp.tools.part_design import PartDesignTools  # noqa: PLC0415
+        pd = PartDesignTools(self.conn)
+        if target_name:
+            target = self._body_by_name(part, str(target_name))
+        else:
+            target = self.conn.get_active_part_body()
+        target_name = str(target.Name)
+
+        base = str(args.get("name") or "SweepCut")
+        hb = self._get_geoset()
+        created: list[Any] = []
+        cutter_created = False
+        try:
+            if points is not None:
+                hsf = self._factory()
+                pt_objs = []
+                for corner in corners:
+                    pt = hsf.AddNewPointCoord(corner[0], corner[1], corner[2])
+                    hb.AppendHybridShape(pt)
+                    created.append(pt)
+                    pt_objs.append(pt)
+                line_objs = []
+                for index in range(len(pt_objs)):
+                    a = pt_objs[index]
+                    b = pt_objs[(index + 1) % len(pt_objs)]
+                    line = hsf.AddNewLinePtPt(
+                        part.CreateReferenceFromObject(a),
+                        part.CreateReferenceFromObject(b))
+                    hb.AppendHybridShape(line)
+                    created.append(line)
+                    line_objs.append(line)
+                part.Update()
+                join = hsf.AddNewJoin(
+                    part.CreateReferenceFromObject(line_objs[0]),
+                    part.CreateReferenceFromObject(line_objs[1]))
+                for line in line_objs[2:]:
+                    join.AddElement(part.CreateReferenceFromObject(line))
+                hb.AppendHybridShape(join)
+                created.append(join)
+                self._safe_update(part)
+                profile_ref = part.CreateReferenceFromObject(join)
+                profile_label = f"{len(corners)}-point closed polygon (joined)"
+            else:
+                profile_ref = self._ref(str(profile))
+                profile_label = str(profile)
+
+            guide_ref = self._ref(guide)
+            sweep = self._factory().AddNewSweepExplicit(profile_ref, guide_ref)
+            hb.AppendHybridShape(sweep)
+            created.append(sweep)
+            self._safe_update(sweep)
+            if args.get("name"):
+                try:
+                    sweep.Name = base
+                except Exception:                 # noqa: BLE001 - name is a courtesy
+                    pass
+            self._safe_update(part)
+            surface_name = str(getattr(sweep, "Name", "") or base)
+
+            # The cutter is a separate body; CloseSurface creates its solid in
+            # the ACTIVE body, so make one first and close into it.
+            cutter_name = f"{base}_Cutter"
+            taken = {str(part.Bodies.Item(i).Name)
+                     for i in range(1, int(part.Bodies.Count) + 1)}
+            suffix = 2
+            while cutter_name in taken:
+                cutter_name = f"{base}_Cutter.{suffix}"
+                suffix += 1
+            pd.execute("catia_new_body", {"name": cutter_name})
+            cutter_created = True
+            self._close_surface({"surface": surface_name})
+
+            before = pd._body_volume_mm3(part, target)
+            boolean_reply = pd.execute("catia_boolean", {
+                "operation": "remove", "tool_body": cutter_name,
+                "target_body": target_name})
+            after = pd._body_volume_mm3(part, target)
+            self.conn.refresh_display()
+            delta = None
+            if before is not None and after is not None:
+                delta = after - before
+            data = {
+                "surface": surface_name,
+                "profile": profile_label,
+                "guide": guide,
+                "target_body": target_name,
+                "cutter_body": cutter_name,
+                "volume_before_mm3": round(before, 4) if before is not None else None,
+                "volume_after_mm3": round(after, 4) if after is not None else None,
+                "removed_mm3": round(-delta, 4) if delta is not None else None,
+            }
+            message = (
+                f"Swept cut along '{guide}': profile {profile_label} -> surface "
+                f"'{surface_name}' -> body '{cutter_name}' -> removed from "
+                f"'{target_name}'. Volume "
+                + (f"{before:.4f} -> {after:.4f} mm3 (delta {delta:+.4f})."
+                   if delta is not None else "(volume not read).")
+            )
+            if delta is not None and abs(delta) < 1e-9:
+                message += (
+                    " WARNING: the cut removed NOTHING - the swept solid does not "
+                    "intersect the target body. Check that the guide runs through "
+                    "the material and that the profile is positioned on it.")
+            return {
+                "ok": True,
+                "code": "OK",
+                "tool": "catia_sweep_cut",
+                "message": message,
+                "modified": True,
+                "data": data,
+            }
+        except Exception as error:             # noqa: BLE001 - clean up, then re-raise
+            for item in reversed(created):
+                try:
+                    self._drop_element(item)
+                except Exception:              # noqa: BLE001 - best effort
+                    pass
+            if cutter_created:
+                try:
+                    body = self._body_by_name(part, f"{base}_Cutter")
+                    self._drop_element(body)
+                except Exception:              # noqa: BLE001 - best effort
+                    pass
+            raise
 
     def _curve_length_mm(self, reference: Any) -> float | None:
         """Length of a curve in mm, or None.

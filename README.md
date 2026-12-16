@@ -1,12 +1,12 @@
-# MCP_CATIA_MechDog 0.3.194
+# MCP_CATIA_MechDog 0.3.195
 
-![version](https://img.shields.io/badge/version-0.3.194-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.195-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.194**——把 0.3.193 里 P1-3 剩下两条补齐：① `catia_delete_feature` 若把草图级联带走，现在会**按绘图记录重建**（arc 已可重放），回执点名哪个回来了、哪个必须重画——这正是反馈里“9 段轮廓整张重画”的直接病根；② `catia_sketch_delete_element` 新增 `recompute`（默认 true）：置 false 时只重建草图本身、不重算消费特征，于是改轮廓中途不会因 Update 失败引发级联，改完再 `catia_update_part` 一次。0.3.193 已修 arc 可重建、半圆方向、以及六处对称缺口。`tests` **2964**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.195**——补上 0.3.194 缺的两件“做螺纹”的工具（2026-12-16 报告 P0-1）：**`catia_helix`**（螺旋线，pitch 或 turns，axis/center/start_angle/旋向；B30 实测 R3/p0.75/h4.5 → 113.1868 mm = √((2πR)²+p²)×6）与 **`catia_sweep_cut`**（闭合轮廓沿导引线扫掠→CloseSurface→布尔切除；实测 20×20×8 块 3200.0→3150.49）。Part Design 的 Rib/Slot 在这台机器上不收 GSD 曲线作中心线（实测 type mismatch / method failed），所以切除走 GSD 扫掠路线；多段草图不是“一条曲线”（3 线三角形扫掠失败），故提供 `profile_points` 自动连成一条。工具数 162→164。`tests` **2975**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
-MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 的 **COM Automation** 封装成 **162 个工具**（14 组），供 WorkBuddy、Claude Desktop、Cursor 等支持 MCP 的客户端调用：从一句需求出发，生成带草图、拉伸、切除、圆角、曲面与装配关系的 `.CATPart` / `.CATProduct`，保存到磁盘，再把体积、面积、面/边/顶点数读回来核对。
+MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 的 **COM Automation** 封装成 **164 个工具**（14 组），供 WorkBuddy、Claude Desktop、Cursor 等支持 MCP 的客户端调用：从一句需求出发，生成带草图、拉伸、切除、圆角、曲面与装配关系的 `.CATPart` / `.CATProduct`，保存到磁盘，再把体积、面积、面/边/顶点数读回来核对。
 
 本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层。上游注释里那些实机验证过的坑，是本项目最大的资产。
 
@@ -145,7 +145,7 @@ executable = <同一个目录>\python.exe
 | Document | 12 | 新建 / 打开 / 保存 / 关闭 / 列举，`catia_save_as_copy`；保存遇模态框会重试 |
 | Sketcher | 19 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；重开已关闭的草图、删单个元素；`catia_sketch_copy` 把轮廓复述到另一个平面；`catia_sketch_strokes` 一次画完整个字形轮廓 |
 | Part Design | 30 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；圆角/倒角漏掉具名边时返回 `PARTIAL_EDGES_FAILED` 并列出成功与拒绝两组 |
-| Generative Shape Design | 41 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向平面、角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`（半径表扫掠，站点可为椭圆）、`catia_measure_deviation`、`catia_surface_probe`（沿给定方向求曲面高度，先自校准再出数） |
+| Generative Shape Design | 43 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向平面、角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`（半径表扫掠，站点可为椭圆）、`catia_measure_deviation`、`catia_surface_probe`（沿给定方向求曲面高度，先自校准再出数）、**`catia_helix`**（螺旋线：给 pitch 或 turns、axis、start_angle、旋向）、**`catia_sweep_cut`**（闭合轮廓沿导引线扫掠并布尔切除；`profile_points` 自动把多边形连成一条曲线） |
 | Assembly | 16 | 新建、加件、列举、约束（本机不可用，见下）、组件位姿读写（两种矩阵约定互报偏差与正交性）、**跨实例坐标换算**（`catia_relative_placement`：把点换算到另一零件局部坐标、给出相对位姿）、**位姿快照/回填**（`catia_freeze_assembly`，Fix 约束做不到时的「冻结」）、重命名、复制、替换 |
 | Appearance | 3 | 装配按实例、零件按节点上色；写颜色会 flush 零件（不 `Update()` 不上屏） |
 | Measurement | 9 | 惯性、距离、包围盒（顶点盒装不下实体时改走网格并说明）、**精确极值**（`catia_get_extreme_point`，平面间隙相减，不靠网格）、参数、曲面检查、形状审计 |

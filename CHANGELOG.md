@@ -2,6 +2,66 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.195] — 2026-12-16 · a helix and a swept cut: the thread route the 162 tools lacked
+
+P0-1 of the 2026-12-16 B32 report: the modelling task needed `F 螺旋线` (a helix)
+and `F 扫掠切除 路径=上一个螺旋线` (a closed tooth profile swept along it) for
+an M6×0.25 thread. Of the 162 tools, none could make a helix and none could
+sweep an arbitrary closed profile along one - `catia_gsd_sweep` is a surface
+sweep with no cut, `catia_solid_sweep_variable` sweeps circles/ellipses only,
+`catia_surface_engrave` sweeps a circle as a groove. The screw came out as a
+Ø6×192.75 rod: V +2.38 %, **area −21.21 %** against the spec.
+
+### New tool · `catia_helix`
+
+`HybridShapeFactory.AddNewHelix(axis, invertAxis, startPoint, pitch, height,
+clockwise, startAngle, taperAngle, taperOutward)` — read from
+`CATGSMIDLItfTypeLib.tlb` on B30 and measured the same day: R3, pitch 0.75,
+height 4.5 (6 turns) gave a **113.1868 mm** curve = `sqrt((2πR)² + p²) × turns`.
+The tool replies in the operation envelope, compares the measured length with
+the analytic one (>1 % disagreement is named), and takes `pitch` OR `turns`
+(never both), `axis`/`center`/`start_angle`, and handedness via
+`clockwise`/`invert_axis`.
+
+### New tool · `catia_sweep_cut`
+
+Sweep a closed profile along a guide and subtract the solid: GSD sweep →
+CloseSurface → boolean remove; the reply reports volume before → after and
+warns when the cut removed nothing. Measured on B30: a 20×20×8 block (3200.0
+mm³) with an R3 helix and a triangle profile → **3150.49 mm³** (−49.51).
+
+Two measured facts shaped the interface:
+
+* **Part Design Rib/Slot do NOT take a GSD centre curve here.** `AddNewSlot` /
+  `AddNewRib` with a GSD line or helix answer `type mismatch`; the `*FromRef`
+  variants answer `method failed`; a sketch centre curve works (rib +848.23,
+  slot −848.23 on a 60×20×20 block). So the cut goes through the GSD sweep.
+* **A multi-line sketch is not ONE curve.** A 3-line triangle sketch in
+  `catia_gsd_sweep` fails `UpdateObject`; the same triangle built from 3D lines
+  joined into one curve sweeps fine. `profile_points: [[x, y, z], ...]` builds
+  the polygon and joins it for the caller; a single closed curve (circle /
+  closed-spline sketch, GSD join) goes through `profile=`.
+
+### Not fixed in this release, and why
+
+* **P0-2 rect_pattern over a symmetric pocket**: a simplified reproduction
+  (plate 54×20×4, symmetric pocket, rect_pattern ×5 spacing 3) cut correctly
+  and reported −32 mm³; the failure needs the report's own part. The
+  "added no material" warning with its two remedies already exists.
+* **P0-3 several loops sharing a vertex → NO_MATERIAL**: the report's own
+  workaround (54 separate pockets) is the geometrically safe route; an
+  improved NO_MATERIAL diagnostic naming the disputed loops is not written.
+* **P1-4 pocket `from_far_face`**, **P1-5 endpoint tolerance in
+  close_sketch/pad/pocket**, **P1-7 anchor prefilter**: not done this round.
+* **P1-6 mixed-sign overcut**: the reply already refuses to publish a ratio on
+  a net of mixed signs and prints the per-edge readings on the retry path;
+  budgeting per sign on the batch path needs per-edge volumes the batch does
+  not have (one rebuild for the whole batch).
+* **P2-9 fixed state**, **P2-8/10/11/12**: read-only `fixed` is the same
+  missing constraint collection; the rest are documentation/UX notes.
+
+**11 new tests · 2975 passed · 164 tools** (was 162).
+
 ## [0.3.194] — 2026-12-13 · one small profile fix no longer costs the whole sketch
 
 0.3.193 made an arc redrawable from its record, which was one third of the

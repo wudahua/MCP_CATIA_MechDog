@@ -163,8 +163,8 @@ def test_the_real_server_still_matches_its_router():
     # 0.3.127 catia_server_info for 149; 0.3.128 the drawing readers for 151;
     # 0.3.140 catia_surface_probe for 154; 0.3.161 catia_edit_pad for 156;
     # 0.3.162 catia_move_body for 157; 0.3.163 catia_reorder_feature for 158;
-    # 0.3.189 catia_relative_placement for 162.
-    assert _check_tools_match_router() == 162
+    # 0.3.189 catia_relative_placement for 162; 0.3.195 helix + sweep_cut for 164.
+    assert _check_tools_match_router() == 164
 
 
 # ── the two hanging suggestions from the 0.3.60 report ─────────────────────
