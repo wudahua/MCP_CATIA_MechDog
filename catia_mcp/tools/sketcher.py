@@ -4071,6 +4071,35 @@ class SketcherTools:
             "profile, pass purpose='profile' to be warned about it properly."
         )
 
+    @staticmethod
+    def _sketch_lookup(part: Any, wanted: str) -> tuple[Any, list[str]]:
+        """``(sketch named wanted or None, every sketch name in the part)``.
+
+        SKETCHES LIVE ON THE BODIES, not on Part (2026-12-17 report, issue 5).
+        ``part.Sketches`` does not exist on this build - pywin32 answers
+        ``AttributeError: <unknown>.Sketches``, which is the text the reporter
+        saw and read as a run_plan problem. Every other reader in this package
+        walks ``part.Bodies.Item(i).Sketches``; this lookup was the only place
+        that did not. Measured on B30 2026-12-17: catia_create_sketch(name=
+        'SK_probe') then catia_close_sketch(sketch_name='SK_probe') failed with
+        exactly that text.
+        """
+        found = None
+        available: list[str] = []
+        bodies = part.Bodies
+        for b_index in range(1, int(bodies.Count) + 1):
+            try:
+                sketches = bodies.Item(b_index).Sketches
+            except Exception:          # noqa: BLE001 - a body without sketches
+                continue
+            for index in range(1, int(sketches.Count) + 1):
+                candidate = sketches.Item(index)
+                candidate_name = str(candidate.Name)
+                available.append(candidate_name)
+                if candidate_name == wanted and found is None:
+                    found = candidate
+        return found, available
+
     def _close_sketch(self, structured: bool = False,
                       purpose: str | None = None,
                       sketch_name: str | None = None) -> str | dict[str, Any]:
@@ -4089,14 +4118,8 @@ class SketcherTools:
             # name if absent, and adopt it as the one in edition.
             wanted = str(sketch_name)
             part = self.conn.get_active_part()
-            found = None
             try:
-                sketches = part.Sketches
-                for index in range(1, int(sketches.Count) + 1):
-                    candidate = sketches.Item(index)
-                    if str(candidate.Name) == wanted:
-                        found = candidate
-                        break
+                found, available = self._sketch_lookup(part, wanted)
             except Exception as error:  # noqa: BLE001 - refused below
                 raise PreconditionRejected(
                     f"cannot list the sketches of the active part to find "
@@ -4104,9 +4127,11 @@ class SketcherTools:
                     code="SKETCH_NOT_FOUND", stage="validate") from error
             if found is None:
                 raise PreconditionRejected(
-                    f"no sketch named {wanted!r} in the active part. Nothing was "
+                    f"no sketch named {wanted!r} in the active part (sketches "
+                    f"here: {', '.join(available) or 'none'}). Nothing was "
                     "closed - omit sketch_name to close the active sketch "
-                    "instead.", code="SKETCH_NOT_FOUND", stage="validate")
+                    "instead.", code="SKETCH_NOT_FOUND", stage="validate",
+                    data={"wanted": wanted, "available": available[:40]})
             self._active_sketch = found
         if self._active_sketch is None:
             # The cached handle does not survive a server restart while CATIA

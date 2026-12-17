@@ -925,6 +925,33 @@ class PartDesignTools:
                             ),
                             "default": "horizontal",
                         },
+                        "axis_point": {
+                            "type": "array",
+                            "items": {"type": "number"},
+                            "description": (
+                                "A point the revolution axis passes through, "
+                                "[x, y, z] in part coordinates - with axis_vector "
+                                "it replaces 'axis' with an explicit line and takes "
+                                "the sketch frame out of the question (2026-12-17 "
+                                "report, issue 2: a frame sketch's H/V direction "
+                                "decides which side the profile must sit on, and "
+                                "guessing it is trial and error). Measured on B30 "
+                                "2026-12-17: seven grooves at negative axial "
+                                "coordinates removed nothing; the same profiles at "
+                                "positive coordinates cut. Give both or neither."
+                            ),
+                        },
+                        "axis_vector": {
+                            "type": "array",
+                            "items": {"type": "number"},
+                            "description": (
+                                "Direction of the explicit revolution axis, "
+                                "[dx, dy, dz] (need not be unit length). Read only "
+                                "with axis_point; the two build a line in the "
+                                "part's PatternAxis geometrical set and revolve "
+                                "about it."
+                            ),
+                        },
                         "sketch_name": {
                             "type": "string",
                             "description": "Name of sketch to use.",
@@ -978,6 +1005,33 @@ class PartDesignTools:
                                 "the sketch is refused by CATIA at update."
                             ),
                             "default": "horizontal",
+                        },
+                        "axis_point": {
+                            "type": "array",
+                            "items": {"type": "number"},
+                            "description": (
+                                "A point the revolution axis passes through, "
+                                "[x, y, z] in part coordinates - with axis_vector "
+                                "it replaces 'axis' with an explicit line and takes "
+                                "the sketch frame out of the question (2026-12-17 "
+                                "report, issue 2: a frame sketch's H/V direction "
+                                "decides which side the profile must sit on, and "
+                                "guessing it is trial and error). Measured on B30 "
+                                "2026-12-17: seven grooves at negative axial "
+                                "coordinates removed nothing; the same profiles at "
+                                "positive coordinates cut. Give both or neither."
+                            ),
+                        },
+                        "axis_vector": {
+                            "type": "array",
+                            "items": {"type": "number"},
+                            "description": (
+                                "Direction of the explicit revolution axis, "
+                                "[dx, dy, dz] (need not be unit length). Read only "
+                                "with axis_point; the two build a line in the "
+                                "part's PatternAxis geometrical set and revolve "
+                                "about it."
+                            ),
                         },
                         "sketch_name": {
                             "type": "string",
@@ -5055,8 +5109,18 @@ class PartDesignTools:
             # and one of them was a lie: UpdateObject can raise *after* the cut
             # is already in the geometry. Deciding on the volume keeps the
             # message and the model in agreement whichever way CATIA behaved.
-            gone = self._remove_feature(part, pocket, body)
+            # THE NAME IS READ BEFORE THE ROLLBACK (2026-12-17 report, issue
+            # 4). Measured on B30 2026-12-17: created with
+            # catia_create_sketch(name='SK_selfx'), pocket fails, CATIA takes
+            # the sketch - and the dead COM handle then answers `.Name` with
+            # the auto-number it had before the rename ('草图.2'). The drawing
+            # record is keyed by the name it was drawn under (doc::SK_selfx),
+            # so reading the name after the delete missed it and the reply said
+            # "this session holds no drawing record for it" about a sketch that
+            # HAD one. The other three rollback paths (pad up-to, insert,
+            # pad no-material) already read it before the delete.
             sketch_name = getattr(sketch, "Name", None)
+            gone = self._remove_feature(part, pocket, body)
             survived = self._sketch_present(part, sketch)
             side = ("the requested direction" if explicit_direction
                     else "either direction")
@@ -5663,6 +5727,166 @@ class PartDesignTools:
                 "Re-create the sketch and try again."
             ) from exc
 
+    def _revolution_axis_spec(self, part: Any, args: dict[str, Any]) -> str:
+        """`axis` for a shaft/groove, or a line built from axis_point + axis_vector.
+
+        2026-12-17 report, issue 2, suggestion 3: with a frame sketch the two
+        sketch axes depend on the H/V the caller wrote, and which side of the
+        axis the profile must sit on is trial and error (measured on B30: seven
+        grooves at negative axial coordinates removed nothing; the same profiles
+        at positive coordinates cut). An explicit point + direction takes the
+        sketch frame out of the question: the line is built in the part (as
+        circ_pattern builds its own axis) and returned as an element name, which
+        `_revolve_axis_reference` already accepts.
+        """
+        point = args.get("axis_point")
+        vector = args.get("axis_vector")
+        if point is None and vector is None:
+            return str(args.get("axis") or "horizontal")
+        if point is None or vector is None:
+            raise ArgumentRejected(
+                "'axis_point' and 'axis_vector' go together - a point alone does "
+                "not fix a line, and a direction alone has no place to stand. "
+                "Nothing was created.", code="BAD_ARGUMENT", stage="validate")
+        try:
+            p = [float(v) for v in point]
+            d = [float(v) for v in vector]
+        except (TypeError, ValueError):
+            raise ArgumentRejected(
+                "axis_point and axis_vector must be [x, y, z] / [dx, dy, dz] "
+                "numbers. Nothing was created.", code="BAD_ARGUMENT",
+                stage="validate") from None
+        if len(p) != 3 or len(d) != 3:
+            raise ArgumentRejected(
+                "axis_point and axis_vector must each hold three numbers. "
+                "Nothing was created.", code="BAD_ARGUMENT", stage="validate")
+        length = math.sqrt(sum(c * c for c in d))
+        if not length:
+            raise ArgumentRejected(
+                "axis_vector is (0, 0, 0), which is not a direction. Nothing was "
+                "created.", code="BAD_ARGUMENT", stage="validate")
+        scale = 60.0 / length
+        hsf = part.HybridShapeFactory
+        geoset = self._pattern_geoset(part)
+        p1 = hsf.AddNewPointCoord(p[0] - d[0] * scale, p[1] - d[1] * scale,
+                                  p[2] - d[2] * scale)
+        p2 = hsf.AddNewPointCoord(p[0] + d[0] * scale, p[1] + d[1] * scale,
+                                  p[2] + d[2] * scale)
+        geoset.AppendHybridShape(p1)
+        geoset.AppendHybridShape(p2)
+        line = hsf.AddNewLinePtPt(part.CreateReferenceFromObject(p1),
+                                  part.CreateReferenceFromObject(p2))
+        name = "RevolveAxis"
+        try:
+            suffix = 2
+            while part.FindObjectByName(name) is not None:
+                name = f"RevolveAxis_{suffix}"
+                suffix += 1
+        except Exception:                       # noqa: BLE001 - name is a courtesy
+            pass
+        try:
+            line.Name = name
+        except Exception:                       # noqa: BLE001 - default name is fine
+            pass
+        geoset.AppendHybridShape(line)
+        part.Update()
+        # creating the geoset left InWorkObject on it (field-confirmed on B30
+        # 2026-12-17: AddNewGrooveFromRef answered "method failed" until the
+        # solid body was put back in work) - the factory call that follows
+        # needs the body in work.
+        self._prepare_body(part)
+        return str(getattr(line, "Name", "") or name)
+
+    @staticmethod
+    def _plane_normal_text(axes: Any) -> str:
+        """'the sketch's plane normal is (nx, ny, nz)' from (origin, H, V)."""
+        try:
+            h = [float(v) for v in axes[1]]
+            v = [float(v) for v in axes[2]]
+        except (TypeError, ValueError, IndexError):
+            return ""
+        n = [h[1] * v[2] - h[2] * v[1],
+             h[2] * v[0] - h[0] * v[2],
+             h[0] * v[1] - h[1] * v[0]]
+        length = math.sqrt(sum(c * c for c in n))
+        if not length:
+            return ""
+        n = [c / length for c in n]
+        return (f"the sketch's plane normal is "
+                f"({n[0]:+.4f}, {n[1]:+.4f}, {n[2]:+.4f})")
+
+    def _profile_side_note(self, sketch: Any, axis_mode: str) -> str:
+        """Which side of the revolve axis the profile's coordinates sit on.
+
+        2026-12-17 report, issue 2, suggestion 2: the reply should publish which
+        side of the axis the profile is, so the caller does not have to guess by
+        sign. Only for the two sketch-axis forms (with an element axis there is
+        no frame relation known here); "" when there is no record.
+        """
+        mode = str(axis_mode or "").strip().lower()
+        if mode not in ("horizontal", "vertical"):
+            return ""
+        try:
+            name = str(sketch.Name)
+            document = str(self.conn.active_document.Name)
+        except Exception:                       # noqa: BLE001 - a note, not a claim
+            return ""
+        record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
+            f"{document}::{name}") or {}
+        elements = record.get("elements") or []
+        if not elements:
+            return ""
+        us: list[float] = []
+        vs: list[float] = []
+        for element in elements:
+            kind = str(element.get("kind"))
+            try:
+                if kind == "line":
+                    us += [float(element.get("x1", 0.0)), float(element.get("x2", 0.0))]
+                    vs += [float(element.get("y1", 0.0)), float(element.get("y2", 0.0))]
+                elif kind == "rectangle":
+                    us += [float(element.get("x1", 0.0)), float(element.get("x2", 0.0))]
+                    vs += [float(element.get("y1", 0.0)), float(element.get("y2", 0.0))]
+                elif kind == "circle":
+                    cx, cy = float(element.get("cx", 0.0)), float(element.get("cy", 0.0))
+                    radius = float(element.get("radius", 0.0) or 0.0)
+                    us += [cx - radius, cx + radius]
+                    vs += [cy - radius, cy + radius]
+                elif kind == "arc":
+                    cx, cy = float(element.get("cx", 0.0)), float(element.get("cy", 0.0))
+                    radius = float(element.get("radius", 0.0) or 0.0)
+                    us += [cx - radius, cx + radius]
+                    vs += [cy - radius, cy + radius]
+                elif kind == "point":
+                    us.append(float(element.get("x", 0.0)))
+                    vs.append(float(element.get("y", 0.0)))
+                elif kind == "spline":
+                    for px, py in element.get("pts") or []:
+                        us.append(float(px))
+                        vs.append(float(py))
+            except (TypeError, ValueError):
+                continue
+        if not us:
+            return ""
+        umin, umax, vmin, vmax = min(us), max(us), min(vs), max(vs)
+        if mode == "horizontal":
+            lo, hi, label = vmin, vmax, "v"
+            axis_text = "the horizontal axis is the line v=0"
+        else:
+            lo, hi, label = umin, umax, "u"
+            axis_text = "the vertical axis is the line u=0"
+        note = (f" In the sketch's own frame the profile spans u {umin:.3f}..{umax:.3f}, "
+                f"v {vmin:.3f}..{vmax:.3f}; {axis_text}.")
+        if lo > 1e-9:
+            note += f" The profile lies ENTIRELY ON THE POSITIVE SIDE ({label} > 0)."
+        elif hi < -1e-9:
+            note += f" The profile lies ENTIRELY ON THE NEGATIVE SIDE ({label} < 0)."
+        else:
+            note += (" The profile CROSSES the axis (coordinates span both signs) - "
+                     "a revolve of a profile that crosses its axis is "
+                     "self-intersecting and removes nothing.")
+        return note
+
     def _revolve_axis_reference(self, part: Any, sketch: Any, mode: str) -> Any:
         """Resolve the revolution axis to the Reference CATIA wants.
 
@@ -5858,7 +6082,7 @@ class PartDesignTools:
         self._prepare_body(part)
         sketch = self._get_last_sketch(args.get("sketch_name"))
         angle, second = self._revolution_angles(args)
-        axis_mode = args.get("axis", "horizontal")
+        axis_mode = self._revolution_axis_spec(part, args)
 
         before = self._body_volume_mm3(part, self.conn.get_active_part_body())
         shaft = self._build_revolution(part, sketch, angle, axis_mode, "AddNewShaftFromRef", "Shaft",
@@ -5881,31 +6105,70 @@ class PartDesignTools:
     def _groove(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
-        self._prepare_body(part)
+        body = self._prepare_body(part)
         sketch = self._get_last_sketch(args.get("sketch_name"))
         angle, second = self._revolution_angles(args)
-        axis_mode = args.get("axis", "horizontal")
+        axis_mode = self._revolution_axis_spec(part, args)
+        axes = self._sketch_axes(sketch)
+        axis_text = self._axis_label(axis_mode, sketch, axes)
+        normal_text = self._plane_normal_text(axes)
+        side_note = self._profile_side_note(sketch, axis_mode)
 
-        before = self._body_volume_mm3(part, self.conn.get_active_part_body())
-        groove = self._build_revolution(part, sketch, angle, axis_mode, "AddNewGrooveFromRef", "Groove",
+        before = self._body_volume_mm3(part, body)
+        groove = self._build_revolution(part, sketch, angle, axis_mode,
+                                        "AddNewGrooveFromRef", "Groove",
                                         second_angle=second)
-        after = self._body_volume_mm3(part, self.conn.get_active_part_body())
+        after = self._body_volume_mm3(part, body)
 
+        if before is not None and after is not None and abs(before - after) < 1e-6:
+            # A GROOVE THAT REMOVED NOTHING IS A FAILURE, NOT A WARNING
+            # (2026-12-17 report, issue 2). Seven grooves on a frame sketch
+            # answered ok:true with the node in the tree while every one removed
+            # 0 mm3, and only a WARNING deep in the sentence said so. Take the
+            # node out and say what the caller needs to fix it: which axis (with
+            # its direction), the sketch's plane normal, and which side of the
+            # axis the profile's own coordinates sit on.
+            gone = self._remove_feature(part, groove, body)
+            raise FeatureRejected(
+                f"Groove removed nothing: the volume stayed {before:.1f} mm3. "
+                f"It was built about {axis_text}."
+                + (f" {normal_text}." if normal_text else "")
+                + side_note
+                + " A revolve that removes nothing usually means the profile is "
+                "on the axis, crosses it, or lies on the other side of the axis "
+                "than the caller meant (2026-12-17 report: seven grooves at "
+                "negative axial coordinates removed nothing; the same profile at "
+                "positive coordinates cut). The feature was "
+                + ("taken back out of the tree" if gone else
+                   "left in the tree (it could NOT be deleted - close the document "
+                   "without saving)") + ".",
+                rolled_back=gone,
+                code="GROOVE_NO_MATERIAL",
+                next_actions=[
+                    "Put the profile's coordinates on the other side of the axis "
+                    "and retry - that is what the report's working cells did",
+                    "Or fix the axis explicitly: axis_point=[x,y,z] plus "
+                    "axis_vector=[dx,dy,dz] builds the line and revolves about it",
+                    "Or pass the name of a catia_gsd_line as 'axis' - the sketch "
+                    "frame is then out of the question",
+                ],
+                data={"volume_before_mm3": round(before, 1),
+                      "volume_after_mm3": round(after, 1),
+                      "axis": axis_text,
+                      "rolled_back": bool(gone)},
+            ) from None
         detail = ""
         if before is not None and after is not None:
             removed = before - after
             detail = f" Removed {removed:.1f} mm3 ({before:.1f} -> {after:.1f})."
-            if abs(removed) < 1e-6:
-                detail += " WARNING: nothing was removed - check the profile side of the axis."
         swept = (f"{angle}deg on one side of the profile plane"
                  if not second else
                  f"{angle}deg + {second}deg the other side "
                  f"(total {angle + second}deg, centred on the profile plane)")
         return (
-            f"Groove created: {swept} about "
-            f"{self._axis_label(axis_mode, sketch, self._sketch_axes(sketch))}."
-            f"{detail} "
-            f"Feature: '{groove.Name}'"
+            f"Groove created: {swept} about {axis_text}."
+            f"{(' ' + normal_text + '.') if normal_text else ''}"
+            f"{side_note}{detail} Feature: '{groove.Name}'"
         )
 
     def _remove_feature(self, part: Any, feature: Any,

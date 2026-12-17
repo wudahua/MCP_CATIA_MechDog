@@ -2377,6 +2377,8 @@ class DiagnosticsTools:
                               or "AddBiEltCst" in str(entry.get("member", ""))]
         constraints_available = not constraint_members
         return {
+            # the same fact under the name the 2026-12-17 report asked for
+            "constraints_available": constraints_available,
             "assembly_constraints": constraints_available,
             "assembly_constraints_because": (
                 "available" if constraints_available else

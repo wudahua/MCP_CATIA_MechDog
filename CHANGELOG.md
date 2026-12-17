@@ -2,6 +2,63 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.197] — 2026-12-17 · the close-by-name was dead, the rollback lost the name, the groove was silent
+
+Three bugs of the 2026-12-17 report (B32 gear pump) — each reproduced live on
+B30 before the fix.
+
+### issue 5 · `catia_close_sketch(sketch_name=...)` could never work
+
+0.3.193 added `sketch_name` and tested it only at source level. The lookup
+used `part.Sketches` — a collection that does NOT exist on this build (pywin32
+answers `<unknown>.Sketches`); sketches live on the BODIES
+(`part.Bodies.Item(i).Sketches`), which every other reader walks. Measured
+live 2026-12-17: `catia_create_sketch(name='SK_probe')` then
+`catia_close_sketch(sketch_name='SK_probe')` failed with exactly the
+reporter's text; after the fix it closes. Not a run_plan asymmetry — a bare
+call failed the same way. The lookup is now `_sketch_lookup(part, wanted)`
+(bodies), and the not-found refusal lists the names it saw.
+
+### issue 4 · pocket rollback read `sketch.Name` after CATIA deleted the sketch
+
+After a NO_MATERIAL rollback that takes the sketch, the dead handle answers
+`.Name` with the auto-number it had before the rename (草图.2) — not the name
+the drawing record is keyed by (SK_selfx) — so the reply said "this session
+holds no drawing record for it" about a sketch that HAD one. Measured live:
+before the call Name = SK_selfx, after = 草图.2; the record sits under
+`doc::SK_selfx`. The name is now read BEFORE `_remove_feature` (as the three
+other rollback paths already did): the sketch is rebuilt as 草图.3 and the
+SK_selfx alias resolves to it, measured.
+
+### issue 2 · a groove that removed nothing answered ok:true
+
+`_groove` appended a WARNING and left the dead node in the tree. Now a
+zero-volume groove rolls back and raises **`GROOVE_NO_MATERIAL`**, carrying the
+axis (direction included), the sketch's plane normal and which side of the
+axis the profile's own coordinates sit on (positive / negative / crosses).
+
+- New **`axis_point` + `axis_vector`** on `catia_groove` and `catia_shaft`:
+  builds a line in the part and revolves about it (measured live: 1413.7 mm3
+  cut). Validated before CATIA is touched.
+- The success reply also names the plane normal and the profile side.
+
+### issue 1 · a machine-readable predicate
+
+`catia_diagnose.capabilities` now also publishes `constraints_available`
+(the same value as `assembly_constraints`), and the
+`catia_set_component_transform` replies (single and batch) carry
+`constraints_available: false` next to `parameterised`.
+
+### Not in this release
+
+- issue 3 (chamfer/fillet tangent chain / auto-group), issue 6 (sketch
+  union), issue 7 (mirror feature) — feature-level, not done this round.
+- issue 8 (anchor prefilter) — measured dead end: batching via
+  `SystemService.Evaluate` is slower (2.4 s / 24 distances vs 60 ms in Python),
+  and no cheap per-edge geometry exists to prefilter on.
+
+**20 new tests · 3010 passed · 164 tools.**
+
 ## [0.3.196] — 2026-12-16 · touching loops named, and a joined-gap threshold you can set
 
 Two of the "not fixed this round" items from the 2026-12-16 report, now taken:

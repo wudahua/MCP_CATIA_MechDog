@@ -2193,6 +2193,10 @@ class AssemblyTools:
                 "is an absolute placement, and moving this instance will not "
                 "move the parts mated to it"
             ),
+            # the machine-readable predicate the 2026-12-17 report (issue 1)
+            # asked for: false on this build, by the same measurement as
+            # catia_diagnose.capabilities.assembly_constraints
+            "constraints_available": False,
             "requested": {
                 "position_components": [round(v, 9) for v in values],
                 "translation": [round(v, 6) for v in translation],
@@ -2372,6 +2376,7 @@ class AssemblyTools:
                 "absolute placements, and moving one instance will not move the "
                 "parts mated to it"
             ),
+            "constraints_available": False,
         }
         if convention is not None:
             reply["rotation_convention"] = {
