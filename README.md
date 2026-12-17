@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.197
+# MCP_CATIA_MechDog 0.3.198
 
-![version](https://img.shields.io/badge/version-0.3.197-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.198-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.197**——修 2026-12-17 报告的三条真 bug：① `catia_close_sketch(sketch_name=...)` 自 0.3.193 起从未能用（查 `part.Sketches` 不存在，报 `<unknown>.Sketches`；草图在 `part.Bodies.Item(i).Sketches`，现已改，并按名列出可用草图）；② pocket 回滚在 CATIA 删掉草图**之后**才读 `sketch.Name`（读到改名前自动号 草图.2），导致「no drawing record」误报，现改为回滚前取名字，草图可按记录重建；③ `catia_groove` 零切除现在是失败：回滚 + `GROOVE_NO_MATERIAL`，并公布旋转轴方向、草图法向、剖面在轴的哪一侧；新增 `axis_point`/`axis_vector`。另加 `constraints_available: false` 机读字段。`tests` **3010**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.198**——补上 2026-12-17 报告 issue 3：`catia_chamfer` 批量不再逐边建特征，改为**一条特征收全部边**（`AddNewChamfer` 起头 + `Chamfer.AddElementToChamfer` 追加，与 0.3.170 起圆角用 `AddObjectToFillet` 同形）。B30 实测 20×20×10 方块 12 棱 0.25×45°：修前逐边 4/12 且报 PARTIAL，修后 **12/12**、只剩一个 `倒角.1`、切除 6.1667 mm³（解析 6.25）。issue 6（草图布尔并集）是功能请求；issue 7 逐特征镜像接口只有 `AddObjectToMirror`（只收整身，实测不可表达）；issue 8 锚点预筛是性能项、暂无便宜路线。`tests` **3013**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -27,7 +27,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**3010** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**3013** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 

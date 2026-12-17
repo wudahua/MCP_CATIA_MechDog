@@ -2,6 +2,57 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.198] — 2026-12-17 · a chamfer batch is ONE feature now (AddElementToChamfer)
+
+Issue 3 of the 2026-12-17 report: 13 edges of a wedge key asked for a 0.25
+chamfer, and `catia_chamfer(length=0.25)` with no edges built **3/13** — one
+feature per edge, adjacent edges that share a corner refusing.
+
+### The missing call was `Chamfer.AddElementToChamfer`
+
+The fillet batch has built ONE feature for many edges since 0.3.170
+(`AddObjectToFillet`). The chamfer side never called its equivalent — read out
+of `PartTypeLib.tlb` on B30: `Chamfer.AddElementToChamfer(iElementToChamfer)`.
+`_chamfer_many` now builds the same shape the CATIA UI does with a multi-edge
+selection: seed `AddNewChamfer(edge1)`, `AddElementToChamfer` for the rest, one
+update.
+
+Measured on B30 2026-12-17, 20x20x10 box, 12 edges, 0.25 x 45 deg:
+
+| | edges done | features left | removed |
+|---|---|---|---|
+| before (per-edge retry) | 4/12 | 4 | (raised PARTIAL) |
+| after (one feature) | **12/12** | **倒角.1** | 6.1667 mm3 (analytic 6.25) |
+
+- If the single feature cannot start (every seed refused), the sequential
+  per-edge retry still runs, as before.
+- An edge `AddElementToChamfer` refuses is neither "done" nor "failed": the
+  reply names the edges and names `AddElementToChamfer` (the sentence used to
+  say `AddObjectToFillet` for any feature, which is the fillet's call).
+- The all-edges head sentence now says the edges are handed to ONE chamfer
+  feature; the old wording claimed the whole-feature call does not build (true
+  for a feature/body reference, which is what was measured).
+
+3 new offline tests on a fake ShapeFactory: one AddNewChamfer + N-1
+AddElementToChamfer + one UpdateObject; the chain-refused edge wording; the
+fallback retry still runs when the one-feature build cannot start.
+
+### Still not done, and why
+
+- **issue 6** (sketch-level 2D union of overlapping loops) — a capability
+  request, not a defect: the close/pocket replies already name the two loops
+  that intersect.
+- **issue 7** (per-feature mirror) — the `Mirror` interface exposes only
+  `MirroringPlane`, `MirroringObject`, `AddObjectToMirror`; measured earlier on
+  B30 (2026-11-22): `AddObjectToMirror` appends to a list that already holds the
+  body, `Object`/`MirroringObject` cannot be set. No feature-level mirror exists
+  to call.
+- **issue 8** (edge-anchor prefilter) — performance, P2; the batch route was
+  measured slower (2.4 s / 24 distances via `SystemService.Evaluate` against
+  60 ms in Python), and no cheap per-edge geometry was found.
+
+**3 new tests · 3013 passed · 164 tools.**
+
 ## [0.3.197] — 2026-12-17 · the close-by-name was dead, the rollback lost the name, the groove was silent
 
 Three bugs of the 2026-12-17 report (B32 gear pump) — each reproduced live on

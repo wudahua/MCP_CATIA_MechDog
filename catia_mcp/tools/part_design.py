@@ -7602,7 +7602,8 @@ class PartDesignTools:
                        build_all: Any = None,
                        batch_skipped: list[int] | None = None,
                        chain_mode: bool = False,
-                       budget_override: float | None = None) -> str:
+                       budget_override: float | None = None,
+                       join_call: str = "AddObjectToFillet") -> str:
         """Create one fillet per (name, ref), then rebuild once.
 
         ``add`` is injectable for tests; it may return the new feature (in which
@@ -7946,17 +7947,23 @@ class PartDesignTools:
             if len(not_added) > 8:
                 shown_names += f" and {len(not_added) - 8} more"
             head += (f". {len(not_added)} of the {len(names)} edge(s) were refused "
-                     "by AddObjectToFillet while the single feature was being "
+                     f"by {join_call} while the single feature was being "
                      f"assembled ({shown_names}), and the feature built and "
                      "updated anyway. The measured cause is the round started on a "
                      "neighbouring edge running along a tangent chain and already "
                      "covering them: on a 1 mm stadium plate at R0.5 the four "
                      "1 mm seam edges were refused for exactly that reason, and "
                      "the eight others removed 0.994x of what they account for "
-                     "(2026-12-11 report, P1-1). Those edges are ROUNDED, as part "
-                     "of the chain - they are not in `done` because this call did "
-                     "not add them one by one. Do not build them again: a second "
-                     "fillet on a covered edge fails and takes the tree with it")
+                     "(2026-12-11 report, P1-1). "
+                     + ("Those edges are ROUNDED, as part of the chain - they are "
+                        "not in `done` because this call did not add them one by "
+                        "one. Do not build them again: a second fillet on a "
+                        "covered edge fails and takes the tree with it"
+                        if join_call == "AddObjectToFillet" else
+                        "Those edges are BEVELLED as part of the chain - they are "
+                        "not in `done` because this call did not add them one by "
+                        "one. Do not build them again: a second chamfer on a "
+                        "covered edge fails and takes the tree with it"))
         if failed:
             head += ". Rejected: " + "; ".join(
                 f"{n} -> {m}" for n, m in failed[:8])
@@ -8675,12 +8682,13 @@ class PartDesignTools:
                          if entry["length"] is not None)
         too_short = [value for value in lengths if value < 2 * length]
 
-        head = (f"All {total} edge(s) of '{body.Name}' were OFFERED to one bevel "
-                f"each: enumerated rather than taken from the feature, because "
-                f"CATIA's whole-feature chamfer call does not build on B30 "
-                f"(measured: feature reference and body reference both fail at "
-                f"construction on a 2-edge cylinder and a 12-edge rectangle). How "
-                f"many TOOK is in the next sentence. ")
+        head = (f"All {total} edge(s) of '{body.Name}' were OFFERED: the edges "
+                f"are enumerated and handed to ONE chamfer feature (what the "
+                f"CATIA UI does with a multi-edge selection), because a "
+                f"whole-feature chamfer call on a feature/body reference does "
+                f"not build on B30 (measured: both fail at construction on a "
+                f"2-edge cylinder and a 12-edge rectangle). How many TOOK is in "
+                f"the next sentence. ")
         if lengths and too_short:
             # 2*L is where two bevels of this size meet at a shared corner, so
             # the count is a warning about corners, not a proof about any one
@@ -8849,6 +8857,42 @@ class PartDesignTools:
             created.append(feature)
             return feature
 
+        # ONE FEATURE FOR EVERY EDGE (2026-12-17 report, issue 3). The same
+        # shape the fillet has had since 0.3.170: Chamfer.AddElementToChamfer
+        # appends edges to a feature, which is what selecting several edges in
+        # the CATIA UI does. Measured on B30 2026-12-17: a 12-edge box with
+        # `catia_chamfer(length=0.25)` answered 4/12 done after the one-at-a-time
+        # retry (shared-corner chamfers refuse as separate features); the same
+        # 12 edges in ONE feature - seed AddNewChamfer(edge1), AddElementToChamfer
+        # for the other 11, one update - built, and removed 6.1667 mm3 against
+        # 6.25 mm3 of analytic estimate. The 2026-12-17 report's P06 (wedge key,
+        # 13 edges, 0.25 chamfer, 3/13 done) is the same shape.
+        batch_skipped: list[int] = []
+
+        def build_chamfer_all(one_refs: list[Any]) -> Any:
+            feature = None
+            seed = 0
+            seed_error: Exception | None = None
+            for index, ref in enumerate(one_refs):
+                try:
+                    feature = sf.AddNewChamfer(
+                        ref, 1, mode, 0, length, sixth)
+                except Exception as error:      # noqa: BLE001 - next seed
+                    seed_error = error
+                    batch_skipped.append(index)
+                    continue
+                seed = index
+                break
+            if feature is None:
+                raise seed_error or RuntimeError(
+                    "not one of the selected edges could start a chamfer")
+            for index in range(seed + 1, len(one_refs)):
+                try:
+                    feature.AddElementToChamfer(one_refs[index])
+                except Exception:               # noqa: BLE001 - refused by chain
+                    batch_skipped.append(index)
+            return feature
+
         before_volume = self._mass_probe(part, body)[0]
         # A bevel has the same failure mode as a fillet - the call says it built
         # and the body says otherwise - so it is measured the same way. Mode 1
@@ -8858,12 +8902,16 @@ class PartDesignTools:
                       for value in lengths] if length2 else
                      [None for _ in lengths])
         try:
-            reply = self._apply_fillets(length, names, refs, add, part=part,
-                                        label="Chamfer",
-                                        resolve=lambda: self._resolve_edge_specs(body, specs),
-                                        sequential_retry=sequential_retry,
-                                        strict=strict, body=body,
-                                        estimates=estimates)
+            reply = self._apply_fillets(
+                length, names, refs, add, part=part,
+                label="Chamfer",
+                resolve=lambda: self._resolve_edge_specs(body, specs),
+                sequential_retry=sequential_retry,
+                strict=strict, body=body,
+                estimates=estimates,
+                build_all=build_chamfer_all if len(refs) > 1 else None,
+                batch_skipped=batch_skipped,
+                join_call="AddElementToChamfer")
         except CodedError as refusal:
             # A PARTIAL BEVEL STILL OWES THE READ-BACK. Since 0.3.161 the
             # all-edges path raises when some edges refuse instead of returning
