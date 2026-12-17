@@ -80,6 +80,6 @@ def test_the_note_is_wired_into_both_no_material_replies() -> None:
     import inspect
 
     assert inspect.getsource(PartDesignTools._pocket).count(
-        "_touching_loops_note(sketch)") == 1
+        "_touching_loops_note(sketch, sketch_name)") == 1
     assert inspect.getsource(PartDesignTools._pocket_two_sided).count(
-        "_touching_loops_note(sketch)") == 1
+        "_touching_loops_note(sketch, sketch_name)") == 1

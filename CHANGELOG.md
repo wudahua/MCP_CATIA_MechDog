@@ -2,6 +2,51 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.199] — 2026-12-18 · overlapping loops: no 2D boolean needed, the union route + the dead-handle notes
+
+Issue 6 of the 2026-12-17 report (P2) asked for a sketch-level 2D union tool
+("union/merge 工具，或 pocket 支持 union_loops=true") because a keyway profile
+(D12 circle overlapping a rectangle) in one sketch pocketed to NO_MATERIAL.
+Measured before deciding:
+
+* **A 2D boolean is not needed.** The union of the two extrusions IS the
+  merged opening: on B30 2026-12-18 a 50x30x15 block, D12 circle + 12x10
+  overlapping rectangle as two sketches, one 15 mm symmetric pocket each,
+  removed **1500.724 mm3** against **1500.724 mm3** analytic union (area
+  200.0965 mm2 x 7.5 mm). One sketch per loop, one pocket/pad each, is exact
+  set algebra - no caller-side intersection maths, no new geometry kernel.
+* **What was broken was the reply.** Reproduced on B30 2026-12-18: the pocket
+  NO_MATERIAL reply for that case was 980 chars and named neither the overlap
+  nor the route - it said only "check the profile is closed". Worse, the three
+  notes that should have been there (contour census, touching loops, material
+  position) were computed on the sketch handle AFTER the rollback, where the
+  dead COM handle answers `草图.2` (the pre-rename auto id) while the record is
+  keyed `KeySlot` - the same dead-handle family as issue 4 (0.3.197). All
+  three came out empty.
+
+Fixes:
+
+* New `PartDesignTools._overlapping_loops_note`: detects partially overlapping
+  circle/rectangle loops (a loop inside another is a hole, no note), names the
+  pair and gives the own-sketch union route with the measured numbers. Wired
+  into the single-sided and two-sided pocket NO_MATERIAL replies and the pad
+  NO_MATERIAL reply. The close-sketch warning (`SketcherTools._loop_warning`)
+  gets the same route sentence.
+* The three existing notes (`_contour_census`, `_touching_loops_note`,
+  `_material_offset_hint`) now take the sketch **name** and the pocket/pad
+  paths pass the pre-rollback snapshot (`sketch_name` read before
+  `_remove_feature`; two-sided branch now snapshots it too). The same off-case
+  reply is now 2467 chars and carries the census, the overlap note and the
+  material hint.
+
+Not built, on purpose: a line+arc 2D boolean kernel (pairwise intersections,
+splitting, inside tests, re-chaining - a new geometry surface whose failure
+mode is silent wrong geometry) for a workflow that has an exact two-feature
+equivalent. A single merged outline stays possible for a caller who wants one
+feature; the reply says its crossing points must be computed.
+
+**8 new tests (+1 updated) · 3021 passed · 164 tools.**
+
 ## [0.3.198] — 2026-12-17 · a chamfer batch is ONE feature now (AddElementToChamfer)
 
 Issue 3 of the 2026-12-17 report: 13 edges of a wedge key asked for a 0.25

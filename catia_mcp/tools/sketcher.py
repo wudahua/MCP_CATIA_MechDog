@@ -3794,7 +3794,15 @@ class SketcherTools:
             "builds a solid nobody meant. Total loop area "
             f"{total:.1f} mm2 is NOT the profile area when they overlap. Note that "
             "catia_sketch_rectangle already draws a COMPLETE rectangle, so a "
-            "rectangular frame is four LINES, not two rectangle calls."
+            "rectangular frame is four LINES, not two rectangle calls. To pocket "
+            "or pad their UNION instead: draw each loop in its OWN sketch and "
+            "apply the feature once per sketch - the union of the two extrusions "
+            "is exactly the merged opening and needs no hand-computed outline "
+            "(measured on B30 2026-12-18: a D12 circle and a 12x10 rectangle "
+            "overlapping in one 50x30x15 block, one 15 mm symmetric pocket per "
+            "sketch, removed 1500.724 mm3 against 1500.724 mm3 analytic union). "
+            "A single sketch needs one merged outline whose crossing points you "
+            "compute."
         ) + notes
 
     def _profile_breaks(self) -> dict[str, Any]:

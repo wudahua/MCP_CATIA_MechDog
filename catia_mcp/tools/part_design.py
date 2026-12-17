@@ -4709,6 +4709,7 @@ class PartDesignTools:
                 "pad node was flipped and re-updated, and neither orientation grew "
                 "the body."
                 + recovery
+                + self._overlapping_loops_note(sketch, sketch_name)
                 + " Four things do this:\n"
                 "  · the sketch plane sits ON the material boundary and the sweep "
                 "runs INTO the body, so the whole sweep is absorbed - move the "
@@ -5133,9 +5134,10 @@ class PartDesignTools:
                    "close the document without saving)")
                 + f" (volume stayed {before:.1f} mm3)."
                 + recovery
-                + self._contour_census(sketch)
-                + self._touching_loops_note(sketch)
-                + self._material_offset_hint(sketch)
+                + self._contour_census(sketch, sketch_name)
+                + self._touching_loops_note(sketch, sketch_name)
+                + self._overlapping_loops_note(sketch, sketch_name)
+                + self._material_offset_hint(sketch, sketch_name)
                 + " Two usual causes: the "
                 "profile does not intersect the solid (a face sketch whose "
                 "local coordinates do not land on the material - put the sketch "
@@ -5380,6 +5382,11 @@ class PartDesignTools:
             if insert is not None:
                 self._insert_rejected(part, body, pocket, sketch, insert,
                                       update_error, before, after)
+            # the notes below are read from the record by NAME, and CATIA may
+            # take the sketch with the rollback - read the name first (the
+            # 2026-12-18 finding on the single-sided branch: dead handles answer
+            # 草图.2, the pre-rename auto id, and every note came out empty)
+            sketch_name = getattr(sketch, "Name", None)
             gone = self._remove_feature(part, pocket, body)
             stayed = (f"The volume stayed {before:.1f} mm3."
                       if before is not None else
@@ -5387,9 +5394,10 @@ class PartDesignTools:
             raise FeatureRejected(
                 f"The two-sided pocket removed no material ({stayed}) and was "
                 f"rolled back{'' if gone else ' (it could not be removed)'}."
-                + self._contour_census(sketch)
-                + self._touching_loops_note(sketch)
-                + self._material_offset_hint(sketch)
+                + self._contour_census(sketch, sketch_name)
+                + self._touching_loops_note(sketch, sketch_name)
+                + self._overlapping_loops_note(sketch, sketch_name)
+                + self._material_offset_hint(sketch, sketch_name)
                 + " Check "
                 "that the profile is closed and that the cut passes through "
                 "material on at least one of the two sides.",
@@ -5404,7 +5412,7 @@ class PartDesignTools:
                 f"{first_side + second_side:.3f} mm), removed {removed}. Feature: "
                 f"'{pocket.Name}'{placed}{append_note}")
 
-    def _material_offset_hint(self, sketch: Any) -> str:
+    def _material_offset_hint(self, sketch: Any, name: str | None = None) -> str:
         """Where the material is along this sketch's normal, when a cut finds none.
 
         A8 (2026-12-04 report): their P11 sketched on zx (y=0) while the solid sat
@@ -5421,7 +5429,8 @@ class PartDesignTools:
         """
         try:
             record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
-                f"{self.conn.active_document.Name}::{getattr(sketch, 'Name', '')}")
+                f"{self.conn.active_document.Name}::"
+                f"{name if name is not None else getattr(sketch, 'Name', '')}")
             placement = (record or {}).get("placement") or {}
             # The record's spelling, not a guess: sketch_frames.frame_of reads
             # 'base' + 'distance' (see BASES), and a hint that reads the wrong two
@@ -5464,7 +5473,7 @@ class PartDesignTools:
                 f"Put the sketch ON the material - offset {sign}{abs(low_mm if offset < low_mm else high_mm):.3f} "
                 f"reaches the near face - or allow the cut to run both ways.")
 
-    def _contour_census(self, sketch: Any) -> str:
+    def _contour_census(self, sketch: Any, name: str | None = None) -> str:
         """Name every closed contour the sketch's record holds, and where it is.
 
         The 2026-12-02 report (F-5) lost two Ø24 holes to a `NO_MATERIAL` that
@@ -5480,12 +5489,12 @@ class PartDesignTools:
         COUNTED, not dropped, so "3 contours" never secretly means "3 of 5".
         """
         try:
-            name = str(sketch.Name)
+            sketch_name = name if name is not None else str(sketch.Name)
             document = str(self.conn.active_document.Name)
         except Exception:  # noqa: BLE001 - a note, not a measurement
             return ""
         record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
-            f"{document}::{name}") or {}
+            f"{document}::{sketch_name}") or {}
         elements = record.get("elements") or []
         if not elements:
             return ""
@@ -5540,7 +5549,89 @@ class PartDesignTools:
                      "note can place.")
         return note
 
-    def _touching_loops_note(self, sketch: Any) -> str:
+    def _overlapping_loops_note(self, sketch: Any, name: str | None = None) -> str:
+        """Two closed loops that PARTIALLY overlap in one sketch - and the union route.
+
+        2026-12-17 report, issue 6 (P2): a keyway (D12 circle overlapping a
+        rectangle) in one sketch closed with a warning, then pocketed to
+        NO_MATERIAL - and the pocket reply said only "check the profile is
+        closed" (the census/touching notes were read off a dead handle after
+        the rollback, so they came out empty too). Measured on B30 2026-12-18:
+        the same pair as TWO sketches, one pocket each, removed 1500.724 mm3
+        against 1500.724 mm3 analytic union - the union of two extrusions IS
+        the merged opening, so no 2D boolean kernel is needed. This names the
+        loops and gives that route; a single merged outline is possible but its
+        crossing points have to be computed.
+
+        A loop INSIDE another (a plate with a bore) is a hole, not an overlap,
+        and returns "" - pad/pocket build it as one profile.
+        """
+        try:
+            document = str(self.conn.active_document.Name)
+        except Exception:                       # noqa: BLE001 - a note, not a measurement
+            return ""
+        sketch_name = name if name is not None else str(sketch.Name)
+        record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
+            f"{document}::{sketch_name}") or {}
+        elements = record.get("elements") or []
+        if not elements:
+            return ""
+        loops: list[dict[str, Any]] = []
+        for element in elements:
+            kind = str(element.get("kind"))
+            try:
+                if kind == "rectangle":
+                    left, right = sorted((float(element["x1"]), float(element["x2"])))
+                    bottom, top = sorted((float(element["y1"]), float(element["y2"])))
+                    loops.append({"kind": "rectangle",
+                                  "box": (left, bottom, right, top),
+                                  "area": (right - left) * (top - bottom)})
+                elif kind == "circle":
+                    radius = float(element["radius"])
+                    cx, cy = float(element["cx"]), float(element["cy"])
+                    loops.append({"kind": "circle",
+                                  "box": (cx - radius, cy - radius,
+                                          cx + radius, cy + radius),
+                                  "area": math.pi * radius * radius})
+            except (KeyError, TypeError, ValueError):
+                continue
+        if len(loops) < 2:
+            return ""
+
+        def inside(inner: tuple[float, ...], outer: tuple[float, ...]) -> bool:
+            return (inner[0] >= outer[0] and inner[2] <= outer[2]
+                    and inner[1] >= outer[1] and inner[3] <= outer[3])
+
+        overlapping: list[tuple[int, int]] = []
+        for i in range(len(loops)):
+            for j in range(i + 1, len(loops)):
+                a, b = loops[i]["box"], loops[j]["box"]
+                if not (a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]):
+                    continue
+                if inside(a, b) or inside(b, a):
+                    continue
+                overlapping.append((i, j))
+        if not overlapping:
+            return ""
+        pairs = "; ".join(
+            f"loop {i + 1} ({loops[i]['kind']}, {loops[i]['area']:.1f} mm2) overlaps "
+            f"loop {j + 1} ({loops[j]['kind']}, {loops[j]['area']:.1f} mm2)"
+            for i, j in overlapping[:4])
+        return (
+            f" OVERLAPPING LOOPS: this sketch holds {len(loops)} closed loop(s) and "
+            f"{len(overlapping)} pair(s) of them partially overlap: {pairs}. Two "
+            "loops that cross without one containing the other make a "
+            "self-intersecting profile, so CATIA builds no cut from them in one "
+            "sketch. To pocket (or pad) their UNION: draw each loop in its OWN "
+            "sketch and apply the feature once per sketch - the union of the two "
+            "extrusions is exactly the merged opening and needs no hand-computed "
+            "outline (measured on B30 2026-12-18: a D12 circle and a 12x10 "
+            "rectangle overlapping in one 50x30x15 block, one pocket per sketch, "
+            "removed 1500.724 mm3 against 1500.724 mm3 analytic union). A single "
+            "merged outline in one sketch also works, but its crossing points "
+            "have to be computed by the caller.")
+
+    def _touching_loops_note(self, sketch: Any, name: str | None = None) -> str:
         """Loops that MEET at a corner are not separable regions for a cut.
 
         2026-12-16 report, P0-3: 54 triangles drawn as 162 lines, each tri
@@ -5556,12 +5647,12 @@ class PartDesignTools:
         an empty record returns "" rather than a claim about the sketch.
         """
         try:
-            name = str(sketch.Name)
+            sketch_name = name if name is not None else str(sketch.Name)
             document = str(self.conn.active_document.Name)
         except Exception:                       # noqa: BLE001 - a note, not a measurement
             return ""
         record = (getattr(self.conn, "sketch_outlines", None) or {}).get(
-            f"{document}::{name}") or {}
+            f"{document}::{sketch_name}") or {}
         elements = record.get("elements") or []
         if not elements:
             return ""
