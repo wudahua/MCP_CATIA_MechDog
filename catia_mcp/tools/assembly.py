@@ -662,8 +662,27 @@ class AssemblyTools:
                                 "undo that (reported 2026-11-21, P1-12)."
                             ),
                         },
+                        "file_path_map": {
+                            "type": "object",
+                            "additionalProperties": {"type": "string"},
+                            "description": (
+                                "REPAIR-EVERYTHING mode: map each broken part to its "
+                                "rebuilt .CATPart path and send NO component_name / "
+                                "file_path. Keys may be instance names "
+                                "('P01_Base.1'), part stems ('P01_Base') or part "
+                                "numbers; a stem key covers every broken instance of "
+                                "that part. The tool finds every broken instance by "
+                                "itself, matches each to a key (exact instance name "
+                                "first, then stem), repairs the matched ones one "
+                                "after another the same way a named replace does, "
+                                "and reports unmatched instances by name. All paths "
+                                "are checked to exist BEFORE the first change. "
+                                "(2026-12-22 report: rebuilding several parts left "
+                                "one broken instance per part, and repairing them "
+                                "took one call per part.)"
+                            ),
+                        },
                     },
-                    "required": ["component_name", "file_path"],
                 },
             },
             {
@@ -2761,6 +2780,19 @@ class AssemblyTools:
         path = str(args.get("file_path") or "").strip()
         wanted = args.get("component_name")
         keep_name = bool(args.get("keep_name"))
+        # REPAIR-BY-MAP mode (2026-12-22 report, issue 2 suggestion 1): find the
+        # broken instances the assembly already marks, match each to a path, and
+        # repair them all in one call. Kept as a parameter of this tool rather
+        # than a new tool name: same machinery, same measured semantics.
+        mapping = args.get("file_path_map")
+        if mapping is not None:
+            if wanted not in (None, "", []) or path:
+                raise ArgumentRejected(
+                    "'file_path_map' is the repair-all mode and takes the broken "
+                    "instances from the assembly itself - do not send "
+                    "component_name or file_path with it. Nothing was changed.",
+                    code="BAD_ARGUMENT", stage="validate")
+            return self._repair_component_links(product, mapping, keep_name)
         if isinstance(wanted, (list, tuple)):
             self._check_replace_target(path)
             return self._replace_components(product, list(wanted), path, keep_name)
@@ -2768,6 +2800,191 @@ class AssemblyTools:
         self._check_replace_target(path)
         return self._replace_sentence(
             self._replace_one(product, target, path, keep_name), path)
+
+    def _repair_component_links(self, product: Any, mapping: Any,
+                                keep_name: bool) -> str:
+        """Repair every broken instance named by a ``{name: path}`` map.
+
+        2026-12-22 report, issue 2 suggestion 1: rebuilding several part files
+        left one broken instance per part (``P01_Base.1`` with
+        ``ReferenceProduct.Parent could not be read``), and the repair was one
+        ``catia_replace_component`` call per part. This walks the assembly for
+        broken instances itself, matches each to a key of ``file_path_map``
+        (exact instance name, then part stem, then PartNumber), and replays the
+        same insert -> copy pose -> read back -> remove -> rename sequence per
+        instance.
+
+        Nothing is inserted until EVERY mapped path is checked to exist, and a
+        broken instance with no matching key is reported by name instead of
+        being guessed at.
+        """
+        if not isinstance(mapping, dict) or not mapping:
+            raise ArgumentRejected(
+                "'file_path_map' must be an object of {instance or part: path}. "
+                "Nothing was changed.", code="BAD_ARGUMENT", stage="validate")
+        cleaned: dict[str, str] = {}
+        folded: dict[str, str] = {}
+        for key, value in mapping.items():
+            name = str(key or "").strip()
+            target_path = str(value or "").strip()
+            if not name or not target_path:
+                raise ArgumentRejected(
+                    f"file_path_map entry {key!r}: {value!r} is incomplete - both a "
+                    "name and a .CATPart path are required. Nothing was changed.",
+                    code="BAD_ARGUMENT", stage="validate")
+            cleaned[name] = target_path
+            folded[name.casefold()] = target_path
+        for target_path in cleaned.values():
+            self._check_replace_target(target_path)
+
+        # WHICH INSTANCES ARE BROKEN: the same reading catia_list_components
+        # uses - an instance whose ReferenceProduct.Parent cannot be read.
+        broken: list[tuple[str | None, str | None]] = []
+        products = product.Products
+        for index in range(1, int(products.Count) + 1):
+            comp = products.Item(index)
+            try:
+                _ = comp.ReferenceProduct.Parent
+                continue
+            except Exception:          # noqa: BLE001 - this IS the broken link
+                pass
+            try:
+                comp_name = str(comp.Name)
+            except Exception:          # noqa: BLE001 - unnamed broken instance
+                comp_name = None
+            try:
+                part_number = str(comp.PartNumber)
+            except Exception:          # noqa: BLE001 - usually the same failure
+                part_number = None
+            broken.append((comp_name, part_number))
+
+        if not broken:
+            reply = {
+                "mode": "file_path_map",
+                "broken_before": 0,
+                "repaired": 0,
+                "unmatched": [],
+                "remaining_broken": [],
+                "components": [],
+                "note": ("no broken instance in the active assembly - every "
+                         "component resolves its part. Nothing was changed."),
+            }
+            return json.dumps(reply, indent=2, ensure_ascii=False)
+
+        matched: list[tuple[str, str]] = []
+        unmatched: list[str] = []
+        for comp_name, part_number in broken:
+            path = None
+            if comp_name:
+                path = folded.get(comp_name.casefold())
+                if path is None:
+                    stem = comp_name.rsplit(".", 1)[0]
+                    path = folded.get(stem.casefold())
+            if path is None and part_number:
+                path = folded.get(part_number.casefold())
+            if path is None:
+                unmatched.append(comp_name or "<unnamed broken instance>")
+                continue
+            if comp_name is None:
+                unmatched.append("<unnamed broken instance>")
+                continue
+            matched.append((comp_name, path))
+
+        if not matched:
+            raise ArgumentRejected(
+                f"file_path_map matched none of the {len(broken)} broken "
+                "instance(s): "
+                + ", ".join(unmatched[:8])
+                + ". Keys given: "
+                + ", ".join(list(cleaned)[:8])
+                + ". Keys may be instance names ('P01_Base.1'), part stems or "
+                "part numbers. Nothing was changed.",
+                code="REPAIR_MAP_UNMATCHED", stage="validate",
+                data={"broken": unmatched, "map_keys": list(cleaned)})
+
+        done: list[dict[str, Any]] = []
+        for index, (comp_name, path) in enumerate(matched):
+            try:
+                target = self._resolve_component(product, comp_name)
+                done.append(self._replace_one(product, target, path, keep_name))
+            except Exception as error:  # noqa: BLE001 - reported with what landed
+                remaining = [name for name, _ in matched[index:]]
+                raise CodedError(
+                    f"Repaired {len(done)} of {len(matched)} broken instance(s), "
+                    f"then '{comp_name}' failed: {error} The remaining "
+                    f"{len(matched) - index} matched instance(s) were NOT attempted "
+                    f"({', '.join(remaining) or 'none'}). The batch stops there on "
+                    "purpose: a replace that fails its pose check leaves BOTH "
+                    "instances in the tree, so continuing would add unknown state. "
+                    "catia_list_components shows what is there now.",
+                    code="REPAIR_INCOMPLETE", stage="execute",
+                    modified=(True if done else getattr(error, "modified", None)),
+                    data={"repaired": [fact["component"] for fact in done],
+                          "failed_at": comp_name,
+                          "not_attempted": remaining,
+                          "unmatched": unmatched},
+                    next_actions=[
+                        "Run catia_list_components(include_reference=true) and "
+                        "repeat the file_path_map call with what is still broken",
+                    ]) from error
+
+        remaining_broken: list[str] = []
+        try:
+            for index in range(1, int(products.Count) + 1):
+                comp = products.Item(index)
+                try:
+                    _ = comp.ReferenceProduct.Parent
+                except Exception:      # noqa: BLE001 - still broken
+                    try:
+                        remaining_broken.append(str(comp.Name))
+                    except Exception:  # noqa: BLE001
+                        remaining_broken.append("<unnamed>")
+        except Exception:              # noqa: BLE001 - a courtesy field
+            pass
+        tree_changed = any(fact.get("tree_order_changed") for fact in done)
+        worst = max((fact["max_pose_difference_mm"] for fact in done), default=0.0)
+        note = ("Insert -> copy pose -> read back -> remove -> rename, the same "
+                "sequence a named replace runs. Every pose was read back before "
+                "its old instance was removed. Not saved yet: call "
+                "catia_save_document.")
+        if unmatched:
+            note += (" UNMATCHED broken instance(s) left alone: "
+                     + ", ".join(unmatched[:8])
+                     + " - no key in file_path_map named them (a key may be the "
+                       "instance name, its part stem, or its part number).")
+        if tree_changed:
+            note += (" TREE ORDER CHANGED: a repaired instance is appended and the "
+                     "old one removed, so it can land at a different index than "
+                     "before; catia_colorize_assembly assigns palette colours IN "
+                     "TREE ORDER.")
+        self.conn.refresh_display()
+        reply = {
+            "mode": "file_path_map",
+            "broken_before": len(broken),
+            "requested": len(matched),
+            "repaired": len(done),
+            "failed": 0,
+            "keep_name": keep_name,
+            "max_pose_difference_mm": worst,
+            "tree_order_changed": tree_changed,
+            "components": [
+                {"component": fact["component"],
+                 "replaced_by": fact["replaced_by"],
+                 "inserted_as": fact["inserted_as"],
+                 "name_kept": fact["name_kept"],
+                 "tree_index_before": fact.get("tree_index_before"),
+                 "tree_index_after": fact.get("tree_index_after"),
+                 "tree_order_changed": fact.get("tree_order_changed"),
+                 "max_pose_difference_mm": fact["max_pose_difference_mm"],
+                 "reference_path": fact["reference_path"],
+                 "colour_note": fact["colour_note"]}
+                for fact in done
+            ],
+            "unmatched": unmatched,
+            "remaining_broken": remaining_broken,
+            "note": note,
+        }
+        return json.dumps(reply, indent=2, ensure_ascii=False)
 
     @staticmethod
     def _check_replace_target(path: str) -> None:
@@ -2846,6 +3063,7 @@ class AssemblyTools:
                     ]) from error
         self.conn.refresh_display()
         worst = max((fact["max_pose_difference_mm"] for fact in done), default=0.0)
+        tree_changed = any(fact.get("tree_order_changed") for fact in done)
         reply: dict[str, Any] = {
             "count": len(names),
             "replaced": len(done),
@@ -2853,11 +3071,15 @@ class AssemblyTools:
             "file_path": path,
             "keep_name": keep_name,
             "max_pose_difference_mm": worst,
+            "tree_order_changed": tree_changed,
             "components": [
                 {"component": fact["component"],
                  "replaced_by": fact["replaced_by"],
                  "inserted_as": fact["inserted_as"],
                  "name_kept": fact["name_kept"],
+                 "tree_index_before": fact.get("tree_index_before"),
+                 "tree_index_after": fact.get("tree_index_after"),
+                 "tree_order_changed": fact.get("tree_order_changed"),
                  "max_pose_difference_mm": fact["max_pose_difference_mm"],
                  "reference_path": fact["reference_path"],
                  "colour_note": fact["colour_note"]}
@@ -2868,7 +3090,14 @@ class AssemblyTools:
                      "was removed, so 'replaced' means the new instance sits where "
                      "the old one did. The constraints that referenced the old "
                      "instances went with them: this is a rebuild, not a re-point. "
-                     "Not saved yet: call catia_save_document."),
+                     + ("TREE ORDER CHANGED: an instance that was not last is now "
+                        "appended at the end of the tree (its old slot closed up) "
+                        "- catia_colorize_assembly assigns palette colours IN "
+                        "TREE ORDER, so a palette applied before this call no "
+                        "longer maps to the same parts; re-apply with "
+                        "catia_set_color by instance name or colour again. "
+                        if tree_changed else "")
+                     + "Not saved yet: call catia_save_document."),
         }
         return json.dumps(reply, indent=2, ensure_ascii=False)
 
@@ -2882,6 +3111,14 @@ class AssemblyTools:
         """
         products = product.Products
         old_name = str(target.Name)
+        old_index = None
+        try:
+            for position in range(1, int(products.Count) + 1):
+                if str(products.Item(position).Name) == old_name:
+                    old_index = position
+                    break
+        except Exception:              # noqa: BLE001 - the note is a courtesy
+            old_index = None
         before = self._position_components(target.Position)
         doc = self.conn.active_document
         old_colour = None
@@ -3044,6 +3281,16 @@ class AssemblyTools:
                 else:
                     rename_note = f"CATIA kept '{applied}' instead of '{old_name}'"
         final_name = str(new.Name)
+        new_index = None
+        try:
+            for position in range(1, int(products.Count) + 1):
+                if str(products.Item(position).Name) == final_name:
+                    new_index = position
+                    break
+        except Exception:              # noqa: BLE001 - the note is a courtesy
+            new_index = None
+        tree_changed = (old_index is not None and new_index is not None
+                        and old_index != new_index)
         self.conn.refresh_display()
         return {
             "component": old_name,
@@ -3052,6 +3299,9 @@ class AssemblyTools:
             "name_kept": name_kept,
             "keep_name_requested": keep_name,
             "rename_note": rename_note,
+            "tree_index_before": old_index,
+            "tree_index_after": new_index,
+            "tree_order_changed": tree_changed,
             "max_pose_difference_mm": drift,
             "colour_note": colour_note,
             "reference_path": resolved,
@@ -3090,6 +3340,17 @@ class AssemblyTools:
                 f"{fact['reference_note']}. Treat the assembly as still linked to "
                 "the old file until catia_list_components(include_reference=true) "
                 "shows otherwise.\n")
+        tree_note = ""
+        if fact.get("tree_order_changed"):
+            tree_note = (
+                f"  - TREE ORDER CHANGED: the rebuilt instance is appended and the "
+                f"old one removed, so it now sits at index "
+                f"{fact.get('tree_index_after')} (was "
+                f"{fact.get('tree_index_before')}). catia_colorize_assembly hands "
+                "out the palette IN TREE ORDER, so colours applied before this call "
+                "no longer map to the same parts - re-apply with catia_set_color by "
+                "instance name, or call catia_colorize_assembly again and check its "
+                "mapping.\n")
         return (
             head
             + "Two things to know:\n"
@@ -3097,6 +3358,7 @@ class AssemblyTools:
             "is a rebuild, not a re-point (this build exposes no replace member). "
             "Re-create the constraints against the new instance.\n"
             + reference_sentence
+            + tree_note
             + "Not saved yet: call catia_save_document."
         )
 

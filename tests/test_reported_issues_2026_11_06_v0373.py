@@ -370,4 +370,6 @@ def test_a_single_part_keeps_the_old_wording():
     tools = _visibility_tools(part_doc, {"P01.CATPart": _part("P01", [sketch])},
                               {})
     reply = tools._set_visibility("草图.1", False)
-    assert reply == "'草图.1' (sketch) is now hidden."
+    assert reply.startswith("'草图.1' (sketch) is now hidden.")
+    # 0.3.200 appends the save state: visibility is session state until saved
+    assert "Unsaved" in reply and "catia_save_document" in reply

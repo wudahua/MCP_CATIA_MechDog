@@ -2,6 +2,67 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.200] — 2026-12-22 · repair broken links in one call, say when the tree moved, and do not skip a visibility-only save
+
+The 2026-12-22 report (a return mechanism, 8 parts + 1 product): one P1 gap in
+the rebuild-broken-links workflow, one P2 state/save ambiguity, one P3 cluster.
+
+### issue 2 · repair broken instances across parts in ONE call (`file_path_map`)
+
+`catia_replace_component` takes **`file_path_map`** now: `{name: path}` and no
+`component_name`/`file_path`. It finds every broken instance itself
+(`ReferenceProduct.Parent` unreadable), matches each to a key - exact instance
+name first, then part stem, then part number - checks every mapped path exists
+BEFORE the first insert, repairs the matches one after another with the same
+insert -> copy pose -> read back -> remove -> rename sequence, and reports
+`components` / `unmatched` / `remaining_broken` as JSON.
+
+Measured on B30 2026-12-18: rebuilt VIS5_A.CATPart at the same path, reopened
+VIS5_P.CATProduct -> `broken: 1 [VIS5_A.1]`; `file_path_map={"VIS5_A": path}`
+answered `broken_before:1, repaired:1, unmatched:[], remaining_broken:[]`,
+pose difference 0.0, list_components after -> broken gone.
+`inputSchema.required` is dropped (was `component_name`+`file_path`), because
+there are now two valid input shapes.
+
+### issue 2 · a replace that moves the tree says so
+
+`_replace_one` records its tree index before and after; single and batch replies
+carry `tree_order_changed` and say it in words with the palette consequence.
+Measured on B30 2026-12-18: swapping the FIRST of [VIS4_A.1, VIS4_B.1] leaves
+the tree as [VIS4_B.1, VIS4_A.1], and the old reply never mentioned it -
+`catia_colorize_assembly` assigns palette colours IN TREE ORDER.
+
+`catia_new_part(overwrite=true)` description now warns that overwriting a part
+file an assembly references breaks its instances (CATIA identifies a part by an
+internal id), and names the repair call.
+
+### issue 3 · a visibility-only change is not lost by `already_saved`
+
+The reporter hid construction geometry, then saves answered `already_saved` /
+`all_saved` and the sketches came back on reopen. B30 measurement 2026-12-18:
+`VisProperties.SetShow` DOES flip `Document.Saved` to False and hide -> save ->
+close -> reopen keeps the sketch hidden (`GetShow` (0,1)) - so the report's B32
+build differs. Both behaviours are now covered:
+
+* `catia_set_visibility` (single node and `kind=...`) records every changed
+  document in `conn.visibility_dirty`; replies name the pending documents and
+  how to save them;
+* `planner._save_touched` no longer skips such a document as `already_saved`
+  even when `Document.Saved` reads True (state `saved`, `visibility_changed:
+  true`); the `.saved` assertion reports False with the reason;
+* `catia_save_document` clears the document from that set on success.
+
+### Not changed in this release
+
+* issue 1 (assembly constraints): CATIA kernel limit; `catia_diagnose.capabilities`
+  and the constraint tools' refusals already state it. The virtual-mate idea
+  (suggestion 3) is a new feature, not done.
+* issue 4.1 (`crop_tree`), 4.2 (`colorize_assembly` dict map - partly mitigated
+  by the tree-order warning + `catia_set_color` by name), 4.3 (open_document
+  guidance): not done.
+
+**14 new tests (+3 updated) · 3035 passed · 164 tools.**
+
 ## [0.3.199] — 2026-12-18 · overlapping loops: no 2D boolean needed, the union route + the dead-handle notes
 
 Issue 6 of the 2026-12-17 report (P2) asked for a sketch-level 2D union tool

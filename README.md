@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.199
+# MCP_CATIA_MechDog 0.3.200
 
-![version](https://img.shields.io/badge/version-0.3.199-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.200-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.199**——回应 2026-12-17 报告 issue 6（重叠闭环）：**不做 2D 布尔并集**（实测两特征等价：50×30×15 块上 D12 圆 + 12×10 相交矩形分两草图和两个 15 mm 对称 pocket，切除 1500.724 mm³ 对解析并集 1500.724）；改为修回执与缺陷：① pocket/pad 的 NO_MATERIAL 新增 `OVERLAPPING LOOPS` 提示（点名相交环对 + 每环各自草图各 pocket 一次的并集路线 + 实测数字），`catia_close_sketch` 的重叠告警也补同一句；② 修复回滚后三条提示（轮廓清单/接触环/材料位置）读死句柄（读到改名前 草图.2、record 挂在原名）而全空的问题——回滚前快照 `sketch_name` 并透传（980 字空回执 → 2467 字带全部提示）。`tests` **3021**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
+当前正式版 **0.3.200**——回应 2026-12-22 报告：① `catia_replace_component` 新增 **`file_path_map`** 一键修复模式（自动找出所有 broken 实例，按实例名/零件名/零件号匹配路径，先校验全部路径存在再逐个替换，返回 components/unmatched/remaining_broken）；B30 实测重建零件后 broken 1→0、位姿差 0.0、树序 index 1→2 并如实报 `tree_order_changed`。② 替换移到别的位置时单件/批量回执都明说 **TREE ORDER CHANGED** 并提醒调色板按树序会错位；`catia_new_part(overwrite=true)` 描述补「覆盖被装配引用的零件会断链及修复法」。③ 可见性改动记入 `visibility_dirty`：回执点名待保存文档，`run_plan` 的保存步骤不再因 `Document.Saved` 仍为 True 而跳过，保存成功后清除。`tests` **3035**。 · [变更日志](CHANGELOG.md) · [Releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases)
 
 > 让 AI 客户端通过 MCP，在 CATIA V5 里建**原生可编辑的实体特征**——并且每一步都能量回来。
 
@@ -27,7 +27,7 @@ MCP_CATIA_MechDog 是运行在你自己 Windows 电脑上的本地 MCP 服务（
 - **面普查一次调用**：`catia_list_faces(group_by='radius')` 给「平面 / 圆柱按半径 / 环面 / 球面 / 锥面 / 其他」，每桶带面数与面积。跨内核比**桶**不比总数：CATIA 会合并相切面（同一零件 50 面 vs 源件 62 面，平面 11=11、圆柱 30=30）。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一个测量失败，不会把失败写成成功。
 - **能力可发现**：诊断文字旁边给一行能直接粘贴的调用；「有工具但没人知道怎么调」和「没有这个工具」一样是缺陷。
-- **离线可测**：**3021** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
+- **离线可测**：**3035** 个测试不需要 CATIA，`pytest` 在本机就能跑全绿；真机验收脚本在 `scripts/b30_*`。
 
 ## 环境要求
 

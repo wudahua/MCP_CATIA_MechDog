@@ -14922,6 +14922,29 @@ class PartDesignTools:
             "save the product if it has to survive the session."
         )
 
+    def _note_visibility_unsaved(self, labels: Any) -> None:
+        """Remember documents whose visibility changed and is not saved yet.
+
+        2026-12-22 report, issue 3: on B32 SP6 ``catia_set_visibility(
+        kind='construction', show=false)`` was followed by a save that answered
+        ``already_saved`` / ``all_saved`` and the sketches came back on reopen -
+        ``Document.Saved`` stayed True across the visibility change there. On
+        B30 the flag DOES flip (measured 2026-12-18: False right after hide,
+        True after doc.Save(), hidden kept across close/reopen), so this set
+        makes the save path independent of that difference: run_plan's save step
+        and its .saved assertions read it.
+        """
+        try:
+            store = getattr(self.conn, "visibility_dirty", None)
+            if store is None:
+                store = set()
+                setattr(self.conn, "visibility_dirty", store)
+            for label in labels:
+                if label:
+                    store.add(str(label))
+        except Exception:  # noqa: BLE001 - bookkeeping only
+            pass
+
     def _set_visibility(self, name: str, show: bool) -> str:
         """Show or hide a tree node BY NAME, in one part or in a whole assembly.
 
@@ -14950,6 +14973,10 @@ class PartDesignTools:
         self.conn.ensure_connected()
         component = self._set_component_visibility(name, show)
         if component is not None:
+            try:
+                self._note_visibility_unsaved([str(self.conn.active_document.Name)])
+            except Exception:  # noqa: BLE001 - bookkeeping only
+                pass
             return component
         targets = self._visibility_parts()
         try:
@@ -15102,8 +15129,13 @@ class PartDesignTools:
                 f"set first (catia_set_visibility(name='{parent_set}', "
                 f"show=true))."
                 if (show and parent_set) else "")
+            self._note_visibility_unsaved([_label])
             return (f"'{name}' ({where}) is now {state}{extra}.{solid_note}"
-                    f"{parent_note}")
+                    f"{parent_note} Unsaved: visibility is a per-document session "
+                    f"state - catia_save_document(document='{_label}') writes it "
+                    "(Document.Saved may stay True after a visibility change on "
+                    "some builds; this session records the change so the save "
+                    "step still runs).")
 
         where = hits[0][1]
         children = sum(hit[2] for hit in hits)
@@ -15130,8 +15162,11 @@ class PartDesignTools:
                      + "): a surface-generated solid lives in the geometrical set, "
                      "not in the body, so the body has nothing to show back - "
                      "re-show the set instead.")
+        self._note_visibility_unsaved([hit[0] for hit in hits])
         return (f"'{name}' ({where}) is now {state} in {len(hits)} of "
-                f"{len(targets)} part(s) of '{active}': {labels}{extra}.{note}")
+                f"{len(targets)} part(s) of '{active}': {labels}{extra}.{note}"
+                " Unsaved: catia_save_document(document=...) writes the "
+                "visibility of each part.")
 
     # A solid made BY a surface operation is a GSD element, and it lives in the
     # geometrical set that owns it - not in the body. Hiding that set therefore
@@ -15517,15 +15552,24 @@ class PartDesignTools:
             " too. It could, and the cause was this call hiding the loft's own"
             " entry in body.HybridShapes - fixed, and the measurement is in the"
             " code comment.)" + skipped)
+        self._note_visibility_unsaved(touched)
         if len(targets) == 1:
-            return (f"{body} now {'shown' if show else 'hidden'}." + vanish)
+            return (f"{body} now {'shown' if show else 'hidden'}." + vanish
+                    + f" Unsaved: visibility is a per-document session state - "
+                    f"catia_save_document(document='{touched[0]}') writes it.")
         return (f"{body} now {'shown' if show else 'hidden'} in {len(touched)} of "
                 f"{len(targets)} part(s) of '{active}': "
                 + ", ".join(touched[:8])
                 + (f", ... ({len(touched) - 8} more)" if len(touched) > 8 else "")
                 + ". Nothing was saved: this is each part document's session "
                 "state - save the parts (catia_save_document) if you need it "
-                "persisted." + vanish)
+                "persisted. Visibility pending save for: "
+                + ", ".join(touched[:8])
+                + (f", ... ({len(touched) - 8} more)" if len(touched) > 8 else "")
+                + " - this session records that change, so catia_save_document("
+                  "document=...) calls doc.Save() on them and run_plan's save "
+                  "step will not skip them as already_saved even if "
+                  "Document.Saved still reads True." + vanish)
 
     def _boolean(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()

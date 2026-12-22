@@ -413,7 +413,10 @@ def test_replace_component_is_registered_and_documented_as_a_rebuild():
 
     tool = [d for d in AssemblyTools(connection=None).get_tool_definitions()
             if d["name"] == "catia_replace_component"][0]
-    assert tool["inputSchema"]["required"] == ["component_name", "file_path"]
+    # 0.3.200: neither component_name nor file_path is required any more,
+    # because file_path_map is the other valid input shape
+    assert "file_path_map" in tool["inputSchema"]["properties"]
+    assert not tool["inputSchema"].get("required")
     text = tool["description"]
     assert "NO native replace" in text
     assert "constraint" in text.lower()

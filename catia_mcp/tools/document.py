@@ -142,7 +142,18 @@ class DocumentTools:
                                 "the call reports the existing file instead of "
                                 "overwriting it - and until 0.3.106 that refusal "
                                 "told callers to pass this parameter while the "
-                                "schema did not have it."
+                                "schema did not have it. OVERWRITING A PART FILE "
+                                "THAT AN ASSEMBLY REFERENCES BREAKS ITS INSTANCES: "
+                                "CATIA identifies a part by an internal id, not by "
+                                "path, so after the rebuild the assembly's "
+                                "components keep their pose but cannot resolve "
+                                "their part (reopening does not mend them; "
+                                "measured 2026-11-21/2026-12-22). Close the "
+                                "assembly first, and after rebuilding repair the "
+                                "instances with catia_replace_component("
+                                "component_name=[...], file_path=..., "
+                                "keep_name=true) or repair several parts in one "
+                                "call with file_path_map={...}."
                             ),
                         },
                         "ascii_fallback": {
@@ -1851,6 +1862,36 @@ class DocumentTools:
             except OSError:  # noqa: BLE001 - a leftover temp file is not a failure
                 pass
 
+    def _clear_visibility_dirty(self, document: str | None = None) -> None:
+        """Forget pending visibility changes once this document was saved.
+
+        ``catia_set_visibility`` records the documents it changed in
+        ``conn.visibility_dirty`` because a build can keep ``Document.Saved``
+        True across a visibility change (2026-12-22 report on B32). This runs
+        after a successful save and removes the saved document from that set.
+        """
+        try:
+            store = getattr(self.conn, "visibility_dirty", None)
+            if not store:
+                return
+            names: set[str] = set()
+            if document:
+                names.add(str(document).strip().casefold())
+                stem = str(document).strip().replace("\\", "/").rsplit("/", 1)[-1]
+                names.add(stem.casefold())
+                names.add(stem.rsplit(".", 1)[0].casefold())
+            try:
+                names.add(str(self.conn.active_document.Name).strip().casefold())
+            except Exception:  # noqa: BLE001 - nothing active
+                pass
+            for entry in list(store):
+                folded = str(entry).strip().casefold()
+                stem = folded.rsplit(".", 1)[0]
+                if folded in names or stem in names:
+                    store.discard(entry)
+        except Exception:  # noqa: BLE001 - bookkeeping only
+            pass
+
     def _save_document(self, file_path: str | None = None,
                        overwrite: bool = False,
                        ascii_fallback: bool = False,
@@ -2029,6 +2070,7 @@ class DocumentTools:
                     raise
                 self._trace({"step": "bare_save", "ok": True,
                              "document": str(name)})
+                self._clear_visibility_dirty(document)
                 return f"Document '{name}' saved"
             if existing and not overwrite:
                 raise ArgumentRejected(
@@ -2083,6 +2125,7 @@ class DocumentTools:
                     note = (f" (replaced the existing file: {existing})"
                             if existing else
                             " (new file - nothing was overwritten)")
+                    self._clear_visibility_dirty(document)
                     return (
                         f"Document saved as: {target}{note} (through an ASCII "
                         "staging file: this document had never been saved, and a "
@@ -2129,6 +2172,7 @@ class DocumentTools:
                     target = self._save_via_ascii_staging(doc, str(file_path))
                 except Exception:  # noqa: BLE001 - the FIRST failure is the report
                     raise first_error from None
+                self._clear_visibility_dirty(document)
                 return (
                     f"Document saved as: {target} (moved here from an ASCII staging "
                     "file: the first SaveAs to this path was refused - "
@@ -2139,6 +2183,7 @@ class DocumentTools:
             # whether it just replaced something (reported 2026-10-25).
             note = (f" (replaced the existing file: {existing})" if existing
                     else " (new file - nothing was overwritten)")
+            self._clear_visibility_dirty(document)
             return f"Document saved as: {target}{note}{fallback_note}"
         if not self._document_has_path(doc):
             # doc.Save() on a never-saved document raises E_FAIL and retrying it
@@ -2162,6 +2207,7 @@ class DocumentTools:
                 "part its path right after catia_new_part avoids the question.)"
             )
         name = dialogs.save(doc)
+        self._clear_visibility_dirty(document)
         return f"Document '{name}' saved"
 
     @staticmethod

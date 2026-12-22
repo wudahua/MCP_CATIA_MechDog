@@ -1998,6 +1998,17 @@ class PlannerTools:
         except Exception as error:  # noqa: BLE001
             return None, (f"Document.Saved is not readable on this document "
                           f"({str(error)[:60]})")
+        vis_pending = False
+        try:
+            vis_pending = str(doc.Name) in (getattr(
+                self.conn, "visibility_dirty", None) or set())
+        except Exception:  # noqa: BLE001 - bookkeeping only
+            vis_pending = False
+        if flag and vis_pending:
+            return False, ("the model reads as saved, but visibility was changed "
+                           "in this session after the last save (Document.Saved "
+                           "stays True after catia_set_visibility on some builds) "
+                           "- the file on disk still has the old visibility")
         if flag:
             return True, None
         try:
@@ -2050,8 +2061,16 @@ class PlannerTools:
                 row["path"] = str(doc.FullName or "") or None
             except Exception:  # noqa: BLE001
                 row["path"] = None
+            vis_pending = False
             try:
-                if bool(doc.Saved):
+                vis_pending = str(doc.Name) in (getattr(
+                    self.conn, "visibility_dirty", None) or set())
+            except Exception:  # noqa: BLE001 - bookkeeping only
+                vis_pending = False
+            if vis_pending:
+                row["visibility_changed"] = True
+            try:
+                if not vis_pending and bool(doc.Saved):
                     row["state"] = "already_saved"
                     report["documents"].append(row)
                     continue

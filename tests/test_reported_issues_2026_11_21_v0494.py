@@ -133,7 +133,9 @@ def test_the_schema_offers_keep_name_and_a_list_of_instances():
     assert properties["keep_name"]["default"] is False
     assert "array" in properties["component_name"]["type"]
     # The single-instance call is unchanged: this is an addition, not a rewrite.
-    assert tool["inputSchema"]["required"] == ["component_name", "file_path"]
+    # (0.3.200 removed 'required' because file_path_map is a second valid shape.)
+    assert "file_path_map" in properties
+    assert not tool["inputSchema"].get("required")
 
 
 def test_the_description_tells_a_breaking_caller_what_repairs_it():
