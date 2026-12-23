@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.200
+# MCP_CATIA_MechDog 0.3.201
 
-![version](https://img.shields.io/badge/version-0.3.200-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.201-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.200**（2026-12-22 PATCH，公开工具 164 / 14 组，离线测试 3035）。本版回应 2026-12-22 的「简易回程机构」报告：`catia_replace_component` 新增 **`file_path_map`** 一键修复模式，自动找出所有 broken 实例并按实例名/零件名/零件号匹配修复（B30 实测 broken 1→0、位姿差 0.0）；替换导致树序变化时，在单件与批量回执中如实报告 `tree_order_changed`；`catia_new_part(overwrite=true)` 说明补上「覆盖被装配引用的零件会断链」；可见性改动记入 `visibility_dirty`，仅隐藏构造几何后的保存不再被 `Document.Saved` 误判为 `already_saved` 跳过。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.3.200)
+当前正式版 **0.3.201**（2026-12-23 PATCH，公开工具 164 / 14 组，离线测试 3043）。本版修的是按《Sport_Glasses_v0161 贴合式镜框太阳眼镜》在 B30 实建时踩到的四处 MCP 缺陷：① `catia_set_visibility(name=<实体名>)` 不再因实体对 GSD 集合返回 `None` 而在 `_solid_carriers` 抛 `'NoneType' object has no attribute 'Count'`；② `catia_gsd_extrude` 对草图引用/多曲线 Extract 的失败改为可操作报错并写明「profile 必须是 3D GSD 曲线/线框」及 `catia_gsd_extract` + `catia_gsd_join` 路线；③ `catia_gsd_sweep` 对多曲线草图引导线的失败改报 `SWEEP_GUIDE_NOT_SINGLE_CURVE`（同一截面沿单弧/沿提取并 join 的三段曲线均扫掠成功）；④ `catia_gsd_split` 失败文案与 next_actions 补上实测可行的「闭合轮廓拉伸成帷幕面再以面剪裁」路线。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.3.201)
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
@@ -23,7 +23,7 @@
 - **切多了会自己退回来**：圆角/倒角建完立刻读体积，与边长能支撑的解析预算比对，超过 3 倍就回滚、逐条点名并回 `FILLET_OVERCUT`；确实要切整条链才传 `allow_overcut=true`，回执里的 `chain_mm` 会说明它走了多长。
 - **草图可回改，删特征不丢草图**：`catia_sketch_edit` 重开已关闭的草图，`catia_sketch_delete_element` 删掉画错的一条，零件随之重建；`catia_delete_feature` 快照并重建被级联删除的草图；`catia_sketch_copy` 把轮廓复述到另一个平面，`catia_sketch_strokes` 一次画完整个字形轮廓。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一项测量失败，不会把失败写成成功；装配约束等本机做不到的能力会在调用 CATIA 前当场拒答，`catia_probe_assembly_constraints` 一次调用给出判定。
-- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；3035 个测试不需要 CATIA，`pytest` 在本机就能跑全绿。
+- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；3043 个测试不需要 CATIA，`pytest` 在本机就能跑全绿。
 
 ---
 
@@ -188,6 +188,6 @@ python -m venv .venv
 
 ## 参与开发与许可证
 
-- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3035 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
+- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3043 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
 - **问题反馈**：欢迎在 [GitHub Issues](https://github.com/wudahua/MCP_CATIA_MechDog/issues) 提交使用反馈、环境适配日志或功能建议。
 - **许可证**：[MIT](LICENSE)。上游版权（Adam M'HAMDI、Ondřej Schiller、Chong Zhu）保留在 `LICENSE` 中；本 fork 的改动范围见 [FORK.md](FORK.md) 与 [CHANGELOG.md](CHANGELOG.md)。CATIA 软件与许可不包含在本项目中。

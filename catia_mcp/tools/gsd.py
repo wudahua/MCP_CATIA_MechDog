@@ -76,6 +76,14 @@ _SPLIT_FAILURE_ACTIONS = (
     "To remove material inside a closed curve on a curved surface, build a "
     "solid tool body and call catia_boolean(operation='remove') - its depth "
     "follows an axis, not the surface normal",
+    "To trim a NON-PLANAR surface by a CLOSED OUTLINE SKETCH (a front-view "
+    "outline), extrude the outline into a surface and split by THAT surface: "
+    "one single-curve sketch per outline piece -> catia_gsd_extract each -> "
+    "catia_gsd_join into one closed wire -> catia_gsd_extrude along the sketch "
+    "normal past both sides -> catia_gsd_split(element=surface, cutter=<the "
+    "extruded surface>). Measured on B30 2026-12-23 on the Sport_Glasses "
+    "surface: the raw outline sketch as cutter failed, the extruded surface "
+    "split it cleanly (3146.53 mm2 kept inside, reverse flips the side)",
     "Only for a PLANE patch is measuring points the right next step: "
     "catia_measure_distance other than 0.0000 mm there means the contour is "
     "not on the surface at all",
@@ -1533,7 +1541,14 @@ class GSDTools:
                 "name": "catia_gsd_sweep",
                 "description": (
                     "Create a swept surface by sweeping a profile curve along a guide curve "
-                    "(explicit sweep)."
+                    "(explicit sweep). THE GUIDE MUST BE ONE CURVE (a GSD curve, or a "
+                    "sketch that holds exactly one curve): measured on B30 2026-12-23, "
+                    "AddNewSweepExplicit answers 'update failed' when the guide sketch "
+                    "holds several curves (two tangent arcs + one line failed), while "
+                    "the same profile sweeps cleanly along a single arc or along the "
+                    "three curves extracted one by one and joined with catia_gsd_join. "
+                    "A multi-curve guide sketch therefore needs catia_gsd_extract per "
+                    "single-curve sketch + catia_gsd_join into one curve first."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -2331,7 +2346,14 @@ class GSDTools:
                 "name": "catia_gsd_extrude",
                 "description": (
                     "Extrude a profile (curve/sketch) into a surface along a direction "
-                    "vector. limit1/limit2 are the extents on each side (mm)."
+                    "vector. limit1/limit2 are the extents on each side (mm). THE PROFILE "
+                    "MUST BE A 3D GSD CURVE / WIRE: measured on B30 2026-12-23, "
+                    "AddNewExtrude accepts a GSD circle/spline and an Extract of a "
+                    "single-curve sketch, but a raw Sketch reference and the Extract of a "
+                    "multi-curve sketch both fail with a bare 'update failed' (nothing "
+                    "left in the tree). For a multi-curve outline draw each piece as a "
+                    "single-curve sketch, extract each (catia_gsd_extract) and join them "
+                    "with catia_gsd_join into one closed wire first."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -2593,7 +2615,13 @@ class GSDTools:
                     "Where the centre of a part is not flat, do not split at all: "
                     "catia_gsd_circ_pattern(cap_center=true, cap_curve=<the hole's "
                     "own edge>) caps the hole in its OWN border shape and needs no "
-                    "coplanar disc. Splitting twice "
+                    "coplanar disc. TRIMMING A NON-PLANAR SURFACE BY A CLOSED "
+                    "OUTLINE SKETCH: measured on B30 2026-12-23, passing the "
+                    "outline sketch as the cutter fails; extrude the outline into "
+                    "a surface (catia_gsd_extrude along the sketch normal, past "
+                    "both sides) and split by that SURFACE instead - it keeps the "
+                    "region whose projection lies inside the outline, and "
+                    "reverse=true keeps the other side. Splitting twice "
                     "on the same element does NOT stack: do both cuts from the "
                     "original, not from the first result."
                 ),
@@ -6341,10 +6369,33 @@ class GSDTools:
         profile_ref = self._ref(args["profile"])
         guide_ref = self._ref(args["guide"])
         sweep = self._factory().AddNewSweepExplicit(profile_ref, guide_ref)
-        return self._finish(
-            sweep, args.get("name"),
-            f"Swept surface created: profile '{args['profile']}' along guide '{args['guide']}'.",
-        )
+        try:
+            return self._finish(
+                sweep, args.get("name"),
+                f"Swept surface created: profile '{args['profile']}' along guide '{args['guide']}'.",
+            )
+        except RuntimeError as error:
+            raise PreconditionRejected(
+                f"CATIA rejected the explicit sweep of '{args['profile']}' along "
+                f"'{args['guide']}' at update and the feature was removed again. "
+                "Measured on B30 2026-12-23 (Sport_Glasses_v0161): AddNewSweepExplicit "
+                "sweeps fine along a SINGLE curve and fails with this same bare "
+                "'update failed' when the guide is a sketch holding SEVERAL curves - "
+                "a sketch with two tangent arcs + one line failed, while (a) the same "
+                "profile along its first arc alone and (b) the three curves placed in "
+                "three single-curve sketches, extracted with catia_gsd_extract and "
+                "joined with catia_gsd_join into ONE curve, both swept (area 5351.16 "
+                "mm2 against the source's 5350.96). So check the guide first: it has "
+                "to be one curve. Nothing this call created was left behind. "
+                f"Original error: {error}",
+                code="SWEEP_GUIDE_NOT_SINGLE_CURVE", stage="execute", modified=False,
+                next_actions=[
+                    "Make the guide ONE curve: draw each piece in its own single-curve "
+                    "sketch, extract them with catia_gsd_extract and join them with "
+                    "catia_gsd_join, then pass that joined curve as 'guide'",
+                    "Or build a GSD spline through the guide's sampled points "
+                    "(catia_gsd_spline) and sweep along that single curve",
+                ]) from error
 
     #: start_angle (deg) -> unit offset around a helix axis (see catia_helix).
     _HELIX_START_DIRECTION = {
@@ -8559,10 +8610,33 @@ class GSDTools:
 
         direction = factory.AddNewDirectionByCoord(dx, dy, dz)
         extrude = factory.AddNewExtrude(profile_ref, limit1, limit2, direction)
-        return self._finish(
-            extrude, args.get("name"),
-            f"Extruded surface created: {limit1} mm along [{dx}, {dy}, {dz}].",
-        )
+        try:
+            return self._finish(
+                extrude, args.get("name"),
+                f"Extruded surface created: {limit1} mm along [{dx}, {dy}, {dz}].",
+            )
+        except RuntimeError as error:
+            raise PreconditionRejected(
+                f"CATIA rejected the extrusion of '{args['profile']}' at update and "
+                "the feature was removed again. Measured on B30 2026-12-23 "
+                "(Sport_Glasses_v0161): AddNewExtrude takes a 3D GSD curve / wire as "
+                "its profile. A GSD circle/spline and an Extract of a SINGLE-curve "
+                "sketch extruded fine; a raw Sketch reference and the Extract of a "
+                "MULTI-curve sketch both failed with this same bare 'update failed'. "
+                "Fix the profile, not the limits: call catia_gsd_extract on a "
+                "single-curve sketch, or draw a multi-curve outline as one sketch per "
+                "curve, extract each and join them with catia_gsd_join into one wire. "
+                f"Original error: {error}",
+                code="EXTRUDE_PROFILE_NOT_CURVE", stage="execute", modified=False,
+                next_actions=[
+                    "For a single-curve sketch: catia_gsd_extract(element=sketch, "
+                    "propagation=1) and pass that extract as 'profile'",
+                    "For a multi-curve outline (lines + splines): one single-curve "
+                    "sketch per piece -> catia_gsd_extract each -> catia_gsd_join "
+                    "into ONE wire -> pass the join as 'profile'",
+                    "Or build the profile as a GSD curve directly (catia_gsd_spline / "
+                    "catia_gsd_circle) and extrude that",
+                ]) from error
 
     def _revolve(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -8901,7 +8975,14 @@ class GSDTools:
                 "edge>) - it caps with the hole's OWN border and needs no coplanar "
                 "disc; (d) to remove material inside a curve on a curved surface, a "
                 "solid tool body through catia_boolean(remove) - with the caveat "
-                "that its depth follows an axis, not the surface normal. "
+                "that its depth follows an axis, not the surface normal; (e) to "
+                "trim a NON-PLANAR surface by a CLOSED OUTLINE SKETCH, extrude the "
+                "outline into a surface and split by THAT surface - one single-curve "
+                "sketch per outline piece, catia_gsd_extract each, catia_gsd_join "
+                "them into one closed wire, catia_gsd_extrude along the sketch "
+                "normal past both sides, then split by the extruded surface "
+                "(measured on B30 2026-12-23: the raw sketch cutter failed, the "
+                "extruded surface kept 3146.53 mm2 inside the outline). "
                 "Nothing this call created was left behind. One more measurement: "
                 "after a failed update even an unrelated point refuses to update in "
                 "this document, so do not read a second failure as a second cause.",

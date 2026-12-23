@@ -2,6 +2,60 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.201] — 2026-12-23 · four MCP defects met while building Sport_Glasses_v0161 from its TXT
+
+The 2026-12-23 modelling run (Sport_Glasses_v0161, frame + two lenses, 3 solids
+in one CATPart on B30) hit four places where the MCP surface stopped or lied
+while doing what the spec needed. All four were reproduced on B30 the same day
+and are pinned offline in `tests/test_glasses_modeling_2026_12_23.py`.
+
+### catia_set_visibility(name=<body>) crashed with AttributeError
+
+Hiding a solid body (`Lens_R` of the built part) applied the visibility and
+then raised `'NoneType' object has no attribute 'Count'` from `_solid_carriers`:
+a Part Design Body answers `None` for the GSD collections (`HybridShapes`,
+`HybridSketches`, `HybridBodies`) instead of raising. `_solid_carriers` and
+`_hide_set_contents` now skip a `None` collection; hiding `Lens_R` / `Lens_L`
+reports the read-back state instead of crashing.
+
+### catia_gsd_extrude: a sketch profile fails with a bare 'update failed'
+
+Measured on B30 2026-12-23: `AddNewExtrude` takes a 3D GSD curve/wire. A GSD
+circle/spline and an Extract of a SINGLE-curve sketch extrude fine; a raw Sketch
+reference and the Extract of a MULTI-curve sketch both fail with CATIA's bare
+`方法 UpdateObject 失败`, and the description said "curve/sketch". The failure
+is now `EXTRUDE_PROFILE_NOT_CURVE` with the measured distinction and the recipe
+(one single-curve sketch per piece -> `catia_gsd_extract` each ->
+`catia_gsd_join` into one wire), and the schema says "THE PROFILE MUST BE A 3D
+GSD CURVE / WIRE". The glasses leg curve (N04, 141.68 mm B-spline) extruded to
+14167.90 mm2; the closed frame outline (4 joined extracts) extruded to the
+curtain surface used below.
+
+### catia_gsd_sweep: a multi-curve guide sketch fails the same way
+
+Measured on B30 2026-12-23 in the same part: `AddNewSweepExplicit` sweeps the
+R55 arc profile cleanly along a single arc (2596.26 mm2) or a straight guide,
+but a guide sketch holding two tangent arcs + one line fails at update with
+`方法 UpdateObject 失败`. The three curves drawn in three single-curve sketches,
+extracted one by one and joined with `catia_gsd_join`, sweep to 5351.16 mm2
+(the source's F01 three patches sum to 5350.96 mm2). The failure is now
+`SWEEP_GUIDE_NOT_SINGLE_CURVE`, with the join recipe and the measured area, and
+the schema states the single-curve requirement.
+
+### catia_gsd_split: trimming a non-planar surface by an outline sketch
+
+Passing the closed outline sketch S03 (2 lines + 2 splines, drawn in 4
+single-curve sketches, extracted and joined into one wire) as the cutter of the
+swept surface failed at update. Extruding that wire along the front-plane
+normal (60 mm each side) into a curtain surface and splitting by THAT surface
+worked: 3146.53 mm2 kept inside the outline (3146.53 + 2204.63 = 5351.16 total)
+with `reverse=true`. The split failure message and `_SPLIT_FAILURE_ACTIONS` now
+carry this route (e) with the measured numbers, and the schema documents it.
+
+### Tests
+
+3043 passed (was 3035): +8 in `tests/test_glasses_modeling_2026_12_23.py`.
+
 ## [0.3.200] — 2026-12-22 · repair broken links in one call, say when the tree moved, and do not skip a visibility-only save
 
 The 2026-12-22 report (a return mechanism, 8 parts + 1 product): one P1 gap in

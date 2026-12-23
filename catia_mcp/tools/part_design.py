@@ -15188,6 +15188,13 @@ class PartDesignTools:
                 items = getattr(node, collection)
             except Exception:  # noqa: BLE001 - the set does not hold this kind
                 continue
+            # A BODY commonly answers None for a GSD collection instead of
+            # raising (measured on B30 2026-12-23: hiding the body 'Lens_R' of
+            # the Sport_Glasses part raised AttributeError 'NoneType' object
+            # has no attribute 'Count' right here, after the visibility had
+            # already been applied - so the tool crashed while reporting it).
+            if items is None:
+                continue
             for index in range(1, items.Count + 1):
                 try:
                     child = items.Item(index)
@@ -15229,6 +15236,10 @@ class PartDesignTools:
             try:
                 items = getattr(node, collection)
             except Exception:  # noqa: BLE001 - the set does not hold this kind
+                continue
+            # None is what a solid body answers for these GSD collections on
+            # B30 (measured 2026-12-23 while hiding the Sport_Glasses bodies).
+            if items is None:
                 continue
             for i in range(1, items.Count + 1):
                 try:
