@@ -2,6 +2,51 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.204] — 2026-12-24 · catia_gsd_split runtime facts and non-convex cutter warning
+
+The 2026-12-23 report (GSD surface split anomalies) left one functional item
+open after 0.3.203: the description had the non-convex warning, but the runtime
+reply carried neither the result's measurements nor the cutter's provenance.
+
+### Result facts on every successful split
+
+`catia_gsd_split` now measures the split surface after the update and appends
+to the message and `data`:
+
+    area_mm2   Measurable.Area x 1e6 (mm2)
+    faces      Topology.Face cells found on the split result
+    edges      Topology.Edge (boundary) cells found on the split result
+
+Measured on B30 2026-12-24 in a fresh part: a 100x100 plane split by a notched
+closed spline extruded +/-20 gave 6689.4983 mm2, 1 face, 5 boundary edges;
+a convex 8-point control gave 706.8430 mm2, 1 face, 1 boundary edge.
+
+### Non-convex cutter warning (A1 runtime)
+
+`catia_gsd_spline(closed=true)` records whether its through-point loop is
+convex (Newell plane + consistent turn test), `catia_gsd_extrude` copies that
+record onto the extruded surface, and the split looks the cutter up:
+
+* closed non-convex spline extrusion -> `data.nonconvex_cutter=true`,
+  `data.cutter_profile={profile, closed, convex}`, a WARNING in the message and
+  `warnings[0]` naming the profile, the 2026-12-23 measured failure (3-face strip,
+  40,959.4 mm3 sheet keeping the base's own border), and the workaround
+  (convex outline split + notches in the solid stage via catia_pad ->
+  catia_boolean(remove));
+* convex control -> `nonconvex_cutter=false`, no warning;
+* joined multi-piece curve, open spline, or a cutter from an earlier session /
+  reopened file -> no claim is made (`cutter_profile` absent).
+
+Scope kept honest: convexity is judged on the SPLINE'S THROUGH POINTS, not on
+evaluated curve samples; recording is session-scoped (CATIA has no reverse
+dependency query); the guard WARNS and measures rather than auto-selecting a
+`keep_region` inside/outside region - no reliable CATIA API for that was
+measured.
+
+### Tests
+
+3065 passed (was 3058): +7 in `tests/test_split_nonconvex_guard_2026_12_24.py`.
+
 ## [0.3.203] — 2026-12-23 · GSD split facts, planner orphans, fillet fingerprint, delete-batch refusal
 
 The 2026-12-23 report on 0.3.202 (GSD surface split anomalies and toolchain

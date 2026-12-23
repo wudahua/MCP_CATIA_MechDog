@@ -2645,7 +2645,15 @@ class GSDTools:
                     "catia_gsd_split(element='Base', cutter='C1', name='Cut1') "
                     "then catia_gsd_split(element='Cut1', cutter='C2', "
                     "name='Cut2'). Running both cuts from 'Base' gives two "
-                    "surfaces that were each cut once, NOT one surface cut twice."
+                    "surfaces that were each cut once, NOT one surface cut twice. "
+                    "RUNTIME FACTS (0.3.204): a successful split reports area_mm2, "
+                    "faces and boundary edge count in the message and data. When "
+                    "the cutter was built by catia_gsd_extrude in THIS session "
+                    "from a closed NON-CONVEX spline (through-point test recorded "
+                    "at creation), data.nonconvex_cutter=true and a WARNING names "
+                    "the profile and the convex-outline workaround. Convexity of "
+                    "a curve joined from several pieces or from disk is reported "
+                    "unknown, not guessed."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -4739,6 +4747,18 @@ class GSDTools:
             f"3D spline created through {count} points"
             f"{' (closed)' if closed else ''}.{note}{points_note}",
         )
+        # 0.3.204 (2026-12-23 report A1): remember whether a CLOSED spline's
+        # through-point loop is convex, so an extrusion of it can be flagged at
+        # split time. CATIA offers no reverse dependency query, so the creator
+        # is the only one that knows which spline an extrusion came from.
+        if closed:
+            sample = coords if element else points
+            self._note_gsd_shape(
+                self._result_element_name(text, args.get("name")),
+                {"kind": "spline", "closed": True,
+                 "convex": self._closed_points_convex(sample),
+                 "point_count": count})
+
         # AFTER the build, because the measurement is taken against the finished
         # curve: midpoints of the ORIGINAL sides, which is where an interpolating
         # spline bulges, plus three corners it must pass through (the calibration
@@ -8698,7 +8718,7 @@ class GSDTools:
         direction = factory.AddNewDirectionByCoord(dx, dy, dz)
         extrude = factory.AddNewExtrude(profile_ref, limit1, limit2, direction)
         try:
-            return self._finish(
+            result = self._finish(
                 extrude, args.get("name"),
                 f"Extruded surface created: {limit1} mm along [{dx}, {dy}, {dz}].",
             )
@@ -8724,6 +8744,9 @@ class GSDTools:
                     "Or build the profile as a GSD curve directly (catia_gsd_spline / "
                     "catia_gsd_circle) and extrude that",
                 ]) from error
+        self._note_extrude(result, args.get("name"), str(args["profile"]),
+                           [dx, dy, dz], limit1, limit2)
+        return result
 
     def _revolve(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -8971,6 +8994,212 @@ class GSDTools:
         except Exception:  # noqa: BLE001 - an unmeasurable pair is not a zero
             return None
 
+    @staticmethod
+    def _closed_points_convex(points: Any) -> bool | None:
+        """Convexity of a closed loop through 3D points: True/False/None."""
+        if not isinstance(points, (list, tuple)) or len(points) < 3:
+            return None
+        coords: list[list[float]] = []
+        for point in points:
+            xyz = GSDTools._as_xyz(point)
+            if xyz is None:
+                return None
+            coords.append(xyz)
+        n = len(coords)
+        # Newell's normal: works for a planar loop and gives a best-fit plane
+        # for a slightly twisted one, so the 2D turn test below never needs a
+        # support plane to be supplied.
+        nx = ny = nz = 0.0
+        for index in range(n):
+            x1, y1, z1 = coords[index]
+            x2, y2, z2 = coords[(index + 1) % n]
+            nx += (y1 - y2) * (z1 + z2)
+            ny += (z1 - z2) * (x1 + x2)
+            nz += (x1 - x2) * (y1 + y2)
+        norm = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if norm <= 1e-12:
+            return None
+        normal = (nx / norm, ny / norm, nz / norm)
+        axis = (0.0, 0.0, 1.0) if abs(normal[2]) < 0.9 else (1.0, 0.0, 0.0)
+        e1 = (normal[1] * axis[2] - normal[2] * axis[1],
+              normal[2] * axis[0] - normal[0] * axis[2],
+              normal[0] * axis[1] - normal[1] * axis[0])
+        length1 = math.sqrt(sum(value * value for value in e1))
+        if length1 <= 1e-12:
+            return None
+        e1 = tuple(value / length1 for value in e1)
+        e2 = (normal[1] * e1[2] - normal[2] * e1[1],
+              normal[2] * e1[0] - normal[0] * e1[2],
+              normal[0] * e1[1] - normal[1] * e1[0])
+        flat = [(x * e1[0] + y * e1[1] + z * e1[2],
+                 x * e2[0] + y * e2[1] + z * e2[2]) for x, y, z in coords]
+        positive = negative = False
+        for index in range(n):
+            ax, ay = flat[index - 1]
+            bx, by = flat[index]
+            cx, cy = flat[(index + 1) % n]
+            ux, uy = bx - ax, by - ay
+            vx, vy = cx - bx, cy - by
+            cross = ux * vy - uy * vx
+            scale = math.hypot(ux, uy) * math.hypot(vx, vy)
+            if scale <= 1e-12:
+                continue
+            if cross > 1e-6 * scale:
+                positive = True
+            elif cross < -1e-6 * scale:
+                negative = True
+            if positive and negative:
+                return False
+        if not (positive or negative):
+            return None
+        return True
+
+    def _doc_key_name(self, name: str) -> str:
+        try:
+            document = str(self.conn.active_document.Name)
+        except Exception:  # noqa: BLE001 - a bare mock or no document
+            document = "?"
+        return f"{document}::{name}"
+
+    def _note_gsd_shape(self, name: str | None, record: dict[str, Any]) -> None:
+        if not name:
+            return
+        store = getattr(self.conn, "gsd_shape_notes", None)
+        if not isinstance(store, dict):
+            store = {}
+            try:
+                setattr(self.conn, "gsd_shape_notes", store)
+            except Exception:  # noqa: BLE001 - a frozen/odd connection
+                return
+        store[self._doc_key_name(str(name))] = record
+
+    def _get_gsd_shape(self, name: str | None) -> dict[str, Any] | None:
+        if not name:
+            return None
+        store = getattr(self.conn, "gsd_shape_notes", None)
+        if not isinstance(store, dict):
+            return None
+        record = store.get(self._doc_key_name(str(name)))
+        return dict(record) if isinstance(record, dict) else None
+
+    @staticmethod
+    def _result_element_name(result: Any, fallback: str | None) -> str:
+        if isinstance(result, dict):
+            data = result.get("data")
+            if isinstance(data, dict) and data.get("element"):
+                return str(data["element"])
+        return str(fallback) if fallback else ""
+
+    def _note_extrude(self, result: Any, wanted_name: str | None,
+                      profile: str, direction: list[float],
+                      limit1: float, limit2: float) -> None:
+        surface = self._result_element_name(result, wanted_name)
+        if not surface:
+            return
+        profile_record = self._get_gsd_shape(profile)
+        closed = convex = None
+        if isinstance(profile_record, dict) and profile_record.get("kind") == "spline":
+            closed = profile_record.get("closed")
+            if closed is True:
+                convex = profile_record.get("convex")
+        self._note_gsd_shape(surface, {
+            "kind": "extrude",
+            "profile": profile,
+            "profile_closed": closed,
+            "profile_convex": convex,
+            "direction": [float(value) for value in direction],
+            "limit1": float(limit1),
+            "limit2": float(limit2),
+        })
+
+    def _split_result_facts(self, shape: Any) -> tuple[float | None, int | None, int | None]:
+        area = self._shape_area_mm2(shape)
+        faces = edges = None
+        try:
+            selection = self.conn.hso
+        except Exception:  # noqa: BLE001 - a mock may not carry the HSO
+            selection = None
+        if selection is not None:
+            try:
+                for kind, key in (("Face", "faces"), ("Edge", "edges")):
+                    count = None
+                    try:
+                        selection.Clear()
+                        selection.Add(shape)
+                        search_topology(selection, kind)
+                        count = int(selection.Count)
+                    except Exception:  # noqa: BLE001 - each count is optional
+                        count = None
+                    if key == "faces":
+                        faces = count
+                    else:
+                        edges = count
+            finally:
+                try:
+                    selection.Clear()
+                except Exception:  # noqa: BLE001 - nothing left to clear
+                    pass
+        return (round(area, 4) if area is not None else None, faces, edges)
+
+    def _add_split_facts(self, result: Any, split: Any,
+                          args: dict[str, Any]) -> None:
+        cutter = str(args.get("cutter"))
+        record = self._get_gsd_shape(cutter)
+        profile_record = None
+        if isinstance(record, dict) and record.get("kind") == "extrude":
+            profile_record = {
+                "profile": record.get("profile"),
+                "closed": record.get("profile_closed"),
+                "convex": record.get("profile_convex"),
+            }
+        nonconvex = bool(profile_record and profile_record.get("closed") is True
+                         and profile_record.get("convex") is False)
+        area, faces, edges = self._split_result_facts(split)
+        pieces = []
+        if area is not None:
+            pieces.append(f"area {area:.4f} mm2")
+        if faces is not None:
+            pieces.append(f"{faces} face(s)")
+        if edges is not None:
+            pieces.append(f"{edges} boundary edge(s)")
+        facts_note = (". Result: " + ", ".join(pieces) + ".") if pieces else ""
+        warning = ""
+        if nonconvex:
+            warning = (
+                f" WARNING: cutter '{cutter}' is an extrusion of the CLOSED "
+                f"NON-CONVEX profile '{profile_record.get('profile')}' (through "
+                "points turn both ways). On a curved base this route can return a "
+                "mixed region rather than one clean side (2026-12-23 B30 report: a "
+                "notched outline gave a 3-face narrow strip and a 40,959.4 mm3 "
+                "sheet that still carried the base's own border). Check area_mm2 "
+                "and the boundary before catia_gsd_thick_surface; for a notched outline "
+                "split by a CONVEX outline and cut the notches in the solid stage "
+                "(closed spline sketch -> catia_pad -> catia_boolean(remove)).")
+        if isinstance(result, dict):
+            data = result.get("data")
+            if not isinstance(data, dict):
+                data = {}
+                result["data"] = data
+            if area is not None:
+                data["area_mm2"] = area
+            if faces is not None:
+                data["faces"] = faces
+            if edges is not None:
+                data["edges"] = edges
+            if profile_record is not None:
+                data["cutter_profile"] = profile_record
+                data["nonconvex_cutter"] = nonconvex
+            if facts_note or warning:
+                result["message"] = str(result.get("message", "")) + facts_note + warning
+            if warning:
+                warnings = result.get("warnings")
+                if not isinstance(warnings, list):
+                    warnings = []
+                warnings.append(warning.strip())
+                result["warnings"] = warnings
+        return None
+
+
     def _split(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
         elem_ref = self._ref(args["element"])
@@ -9014,7 +9243,7 @@ class GSDTools:
                 if orientation == 1 else
                 "the side the cutter's normal points away from (orientation -1)")
         try:
-            return self._finish(
+            result = self._finish(
                 split, args.get("name"),
                 f"Split of '{args['element']}' by '{args['cutter']}' created, "
                 f"keeping {side}; reverse=true swaps the two.",
@@ -9078,6 +9307,8 @@ class GSDTools:
                 code="SPLIT_FAILED", stage="execute", modified=False,
                 next_actions=list(_SPLIT_FAILURE_ACTIONS),
             ) from error
+        self._add_split_facts(result, split, args)
+        return result
 
     def _trim(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()

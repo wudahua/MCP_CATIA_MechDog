@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.3.203
+# MCP_CATIA_MechDog 0.3.204
 
-![version](https://img.shields.io/badge/version-0.3.203-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.3.204-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.203**（2026-12-23 PATCH，公开工具 164 / 14 组，离线测试 3058）。本版回应 2026-12-23《GSD 曲面分割异常与工具链边界缺陷》报告：①（P0）`catia_run_plan` 的 `orphans` / `orphans_call` 只列**失败步骤自己残留**的节点，成功步骤建立的特征单列为 `kept_features_from_succeeded_steps` 且不再提供删除调用；②（P1）`plan_file` 里的 `stop_on_error` 现在会被读取，`stop_on_error=false` 跑完全部步骤后 `saved.status` 报 `partial_success_unsaved` 且 message 写明「ran to the end」；③（B3）`catia_fillet` 指纹长度容差 0.01→1e-4 mm，90.5516/90.5518 两条对称边可分辨；④（B4）`partial_ok` 部分成功的特征不再被写成 `ALSO LEFT BEHIND`，`ThickSurface` 边界不再被误诊为「分段草图」；⑤（B5）`catia_delete_feature` 批量中有名字没删掉时改为拒绝（`DELETE_INCOMPLETE` / `BODY_NOT_FEATURE`），不再被计划当成 ok:true；⑥（B6）`catia_get_bounding_box(body=..., method='mesh')` 导出前临时隐藏并恢复可见几何图形集；⑦（B2/B1）`NO_MATERIAL` 材料范围改用实体末特征引用、写明草图原点/法向，`catia_solid_loft` 失败提示补 `closing_points`；⑧（C1/C2）`catia_set_color` 新增 `transparency`（0–100，实测走 `VisProperties.SetRealOpacity`），`catia_get_parameters` 新增 `feature` 过滤；`catia_gsd_split` 描述按 B30 实测改写内外方向并给出串联切割 2 步示例（非凸轮廓分割限制如实写明）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.3.203)
+当前正式版 **0.3.204**（2026-12-24 PATCH，公开工具 164 / 14 组，离线测试 3065）。本版继续收口 2026-12-23《GSD 曲面分割异常与工具链边界缺陷》报告中的 A1 非凸轮廓运行时盲区：`catia_gsd_split` 成功回执现在报告实测 **面积 `area_mm2`、面数 `faces`、边界边数 `edges`**（消息与 `data` 双写）；当 cutter 是本次会话 `catia_gsd_extrude` 由**闭合非凸样条**拉伸而来（创建时按通过点记录凸性），回执带强警告并令 `data.nonconvex_cutter=true`、`data.cutter_profile={profile,closed,convex}`，提示先核对面积与边界再 `catia_gsd_thick_surface`，并给出「凸轮廓 split + 实体阶段切凹口」路线。凸轮廓对照组不告警；无记录/多段拼接/开源文件的曲线报 unknown 不猜；未做 `keep_region` 自动选区。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.3.204)
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
@@ -23,7 +23,7 @@
 - **切多了会自己退回来**：圆角/倒角建完立刻读体积，与边长能支撑的解析预算比对，超过 3 倍就回滚、逐条点名并回 `FILLET_OVERCUT`；确实要切整条链才传 `allow_overcut=true`，回执里的 `chain_mm` 会说明它走了多长。
 - **草图可回改，删特征不丢草图**：`catia_sketch_edit` 重开已关闭的草图，`catia_sketch_delete_element` 删掉画错的一条，零件随之重建；`catia_delete_feature` 快照并重建被级联删除的草图；`catia_sketch_copy` 把轮廓复述到另一个平面，`catia_sketch_strokes` 一次画完整个字形轮廓。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一项测量失败，不会把失败写成成功；装配约束等本机做不到的能力会在调用 CATIA 前当场拒答，`catia_probe_assembly_constraints` 一次调用给出判定。
-- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；3058 个测试不需要 CATIA，`pytest` 在本机就能跑全绿。
+- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；3065 个测试不需要 CATIA，`pytest` 在本机就能跑全绿。
 
 ---
 
@@ -188,6 +188,6 @@ python -m venv .venv
 
 ## 参与开发与许可证
 
-- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3058 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
+- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3065 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
 - **问题反馈**：欢迎在 [GitHub Issues](https://github.com/wudahua/MCP_CATIA_MechDog/issues) 提交使用反馈、环境适配日志或功能建议。
 - **许可证**：[MIT](LICENSE)。上游版权（Adam M'HAMDI、Ondřej Schiller、Chong Zhu）保留在 `LICENSE` 中；本 fork 的改动范围见 [FORK.md](FORK.md) 与 [CHANGELOG.md](CHANGELOG.md)。CATIA 软件与许可不包含在本项目中。
