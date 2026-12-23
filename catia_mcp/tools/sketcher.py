@@ -2164,6 +2164,38 @@ class SketcherTools:
         "zx": "H = Z, V = X, normal = Y",
     }
 
+    @staticmethod
+    def _origin_note(placement: dict[str, Any] | None) -> str:
+        """World origin of a datum-support sketch, from the recorded placement.
+
+        0.3.203 (2026-12-23 report B2): the reply already stated the H/V/normal 
+        RULE ('zx: H = Z, V = X, normal = Y'); the origin is the other half a 
+        caller needs to check a coordinate mapping before drawing. The sketch's 
+        own GetAbsoluteAxisData takes by-ref arguments that this automation 
+        interface cannot call (measured, same wall as Plane.GetFirstAxis), so 
+        the origin is computed from the placement this server itself applied."""
+        if not isinstance(placement, dict):
+            return ""
+        if str(placement.get("base")) == "frame":
+            origin = placement.get("origin")
+            if isinstance(origin, (list, tuple)) and len(origin) == 3:
+                return (f" Origin in world coordinates: ({float(origin[0]):g}, "
+                        f"{float(origin[1]):g}, {float(origin[2]):g}) mm.")
+            return ""
+        base = str(placement.get("base") or "").lower()
+        try:
+            distance = float(placement.get("distance") or 0.0)
+        except (TypeError, ValueError):
+            return ""
+        origins = {"xy": (0.0, 0.0, distance), "yz": (distance, 0.0, 0.0),
+                   "zx": (0.0, distance, 0.0)}
+        origin = origins.get(base)
+        if origin is None:
+            return ""
+        return (f" Origin in world coordinates: ({origin[0]:g}, {origin[1]:g}, "
+                f"{origin[2]:g}) mm.")
+
+
     @classmethod
     def _axis_note(cls, plane: Any, placement: dict[str, Any] | None = None) -> str:
         """What H/V mean here - and for a rotated plane, the actual vectors.
@@ -3084,7 +3116,9 @@ class SketcherTools:
                 where = where.replace(provisional, final)
 
         return (f"Sketch '{sketch.Name}' created on {where}. "
-                f"{self._axis_note(plane, placement)}. Ready for geometry."
+                f"{self._axis_note(plane, placement)}."
+                + self._origin_note(placement)
+                + " Ready for geometry."
                 + request_note + rename_note)
 
     def _rename_frame_scaffold(self, sketch: Any) -> str:

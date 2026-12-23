@@ -5464,7 +5464,23 @@ class PartDesignTools:
             body = self._prepare_body(part) if hasattr(self, "_prepare_body") else None
             holder = body if body is not None else conn_part.MainBody
             spa = part.Parent.GetWorkbench("SPAWorkbench")
-            reference = part.CreateReferenceFromObject(holder)
+            # 0.3.203 (2026-12-23 report B2): the reference used to be the
+            # BODY, and a plane-to-body distance on this build also sees the
+            # body's unconsumed sketches - the sketch on y=-60 made the
+            # 'material' span read y -60.000..20.103, which turned a real
+            # NO_MATERIAL into 'the plane is INSIDE the material range'.
+            # The tip (last) feature carries the accumulated solid and no
+            # sketch wires: measured on B30 in the 2026-12-23 glasses run,
+            # body reference y +0.02..1.02 wrong, last-feature reference
+            # matched the mesh (0.195 mm chord).
+            reference_object = holder
+            try:
+                tip_shapes = holder.Shapes
+                if int(tip_shapes.Count) > 0:
+                    reference_object = tip_shapes.Item(int(tip_shapes.Count))
+            except Exception:  # noqa: BLE001 - fall back to the body
+                reference_object = holder
+            reference = part.CreateReferenceFromObject(reference_object)
             ruler = MeasurementTools(self.conn)
             low = ruler._extreme_along(part, spa, reference, f"-{axis}", 0.001)
             high = ruler._extreme_along(part, spa, reference, f"+{axis}", 0.001)
@@ -5475,8 +5491,15 @@ class PartDesignTools:
         if low_mm is None or high_mm is None:
             return ""
         where = f"the material spans {axis} {low_mm:.3f}..{high_mm:.3f} mm"
+        origin = {"xy": (0.0, 0.0, offset), "yz": (offset, 0.0, 0.0),
+                  "zx": (0.0, offset, 0.0)}.get(plane)
+        plane_note = (
+            f" Sketch plane: origin ({origin[0]:g}, {origin[1]:g}, {origin[2]:g}) "
+            f"mm, H/V/normal = {axis} datum plane, normal along {axis}."
+            if origin is not None else "")
         if low_mm <= offset <= high_mm:
-            return (f" WHERE THE MATERIAL IS: {where}, and this sketch's plane sits "
+            return (f" WHERE THE MATERIAL IS: {where} (solid envelope, tip "
+                    f"feature reference).{plane_note} This sketch's plane sits "
                     f"at {axis}={offset:.3f} - INSIDE that range, so the plane is "
                     "not the problem: the profile is (closed? on the material's "
                     "side?) or the extent is (try through_all, or a depth that "
@@ -5484,7 +5507,8 @@ class PartDesignTools:
         gap = low_mm - offset if offset < low_mm else offset - high_mm
         direction = "above" if offset < low_mm else "below"
         sign = "" if offset < low_mm else "-"
-        return (f" WHERE THE MATERIAL IS: {where}; this sketch's plane sits at "
+        return (f" WHERE THE MATERIAL IS: {where} (solid envelope, tip feature "
+                f"reference).{plane_note} This sketch's plane sits at "
                 f"{axis}={offset:.3f}, which is {gap:.3f} mm {direction} the solid. "
                 f"Put the sketch ON the material - offset {sign}{abs(low_mm if offset < low_mm else high_mm):.3f} "
                 f"reaches the near face - or allow the cut to run both ways.")
@@ -6836,8 +6860,14 @@ class PartDesignTools:
             candidates = list(table)
         if length is not None and candidates:
             fill(candidates)
+            # 0.3.203 (2026-12-23 report B3): 0.01 mm was 100x coarser than
+            # the 4-decimal stamp in the fingerprint, so two edges 0.000158 mm
+            # apart (90.551617 and 90.551775, L90.5516 vs L90.5518) BOTH matched
+            # either fingerprint and answered 'matches 2 edges'. The stamp is
+            # rounded to 4 decimals (max error 5e-5), so 1e-4 separates them.
+            # A tie still falls back to nearest below when no edge is that close.
             close = [e for e in candidates if e["length"] is not None
-                     and abs(e["length"] - length) <= 0.01]
+                     and abs(e["length"] - length) <= 1e-4]
             if close:
                 candidates = close
             elif len(candidates) > 1:
@@ -7784,15 +7814,33 @@ class PartDesignTools:
         features_before = (self._body_feature_names(body)
                            if body is not None else None)
 
+        def created_names() -> list[str]:
+            """Feature names the features CREATED BY THIS CALL carry now."""
+            out: list[str] = []
+            for feature in created:
+                try:
+                    out.append(str(feature.Name))
+                except Exception:                # noqa: BLE001 - gone or renamed
+                    pass
+            return out
+
         def leftovers() -> list[str]:
-            """Features in the tree now that were not there when the call began."""
+            """Stray features: new names that this call did NOT report done."""
+            # 0.3.203 (2026-12-23 report B4): this used to be every new name,
+            # which included the fillets the call had just BUILT and reported
+            # in `done` - so partial_ok=true with 4/8 built printed 'ALSO LEFT
+            # BEHIND: 倒圆角.23 ... - this call changed the tree even though no
+            # edge was reported done' about the four good fillets themselves,
+            # and offered them in data.features_left for deletion.
             if features_before is None:
                 return []
             try:
                 present = self._body_feature_names(body)
             except Exception:                    # noqa: BLE001 - then say nothing
                 return []
-            return [name for name in present if name not in features_before]
+            built = set(created_names())
+            return [name for name in present
+                    if name not in features_before and name not in built]
 
         build_started = time.perf_counter()
         if build_all is not None:
@@ -8089,7 +8137,7 @@ class PartDesignTools:
             hint = self._coplanar_hint([n for n, _ in failed])
             if hint:
                 head += hint
-            segmented = self._segmented_outline_hint([n for n, _ in failed])
+            segmented = self._segmented_outline_hint([n for n, _ in failed], part)
             if segmented:
                 head += segmented
         if overcut:
@@ -8147,6 +8195,7 @@ class PartDesignTools:
         if strict and len(done) < len(names) and (failed or not not_added):
             self._raise_batch_failure(label, radius, names, done, failed, head,
                                       context=context, left=leftovers(),
+                                      built=created_names(),
                                       reasons=self._edge_failure_reasons(
                                           failed, radius, lengths, names))
         return head
@@ -8331,7 +8380,8 @@ class PartDesignTools:
                              failed: list[tuple[str, str]], head: str,
                              context: str = "",
                              left: list[str] | None = None,
-                             reasons: list[dict[str, Any]] | None = None) -> None:
+                             reasons: list[dict[str, Any]] | None = None,
+                             built: list[str] | None = None) -> None:
         """A batch that did not do what it was asked is a FAILURE, not a sentence.
 
         Reported on 2026-11-14 (0.3.126) and again on 2026-11-16 (0.3.138): a
@@ -8374,8 +8424,9 @@ class PartDesignTools:
         left = list(left or [])
         raise CodedError(
             context + head
-            + (f" ALSO LEFT BEHIND: {', '.join(left[:4])} - this call changed the "
-               "tree even though no edge was reported done." if left else ""),
+            + (f" ALSO LEFT BEHIND: {', '.join(left[:4])} - this call created "
+               "these feature(s) but did not report them as applied."
+               if left else ""),
             code=code,
             modified=bool(done) or bool(left),
             next_actions=[
@@ -8392,6 +8443,7 @@ class PartDesignTools:
                 "requested": requested,
                 "done": len(done),
                 "applied": list(done),
+                "applied_features": list(built or []),
                 "features_left": left,
                 "rejected": [name for name, _ in failed],
                 # The dict shape is what 0.3.175 published; the per-edge detail
@@ -8484,7 +8536,8 @@ class PartDesignTools:
     _FINGERPRINT_FACE = re.compile(r"([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\.(\d+);")
 
     @classmethod
-    def _segmented_outline_hint(cls, labels: list[str]) -> str:
+    def _segmented_outline_hint(cls, labels: list[str],
+                                part: Any = None) -> str:
         """Name the SEGMENTED OUTLINE when that is why a fillet was refused.
 
         The 2026-11-13 report (P1-1) paid for this the hard way: a hole cut from a
@@ -8508,6 +8561,15 @@ class PartDesignTools:
         """
         if len(labels) < 3:
             return ""
+        # 0.3.203 (2026-12-23 report B4): the fingerprint faces of an edge cut by
+        # a ThickSurface are 'ThickSurface.7;1|Sketch.4;1' - the old code took
+        # the most frequent face name (ThickSurface.7) and printed the
+        # SEGMENTED OUTLINE paragraph for an edge that came from a THICK
+        # SURFACE and a sketch that was already ONE closed spline. With the
+        # part in hand the hint fires only for a real Sketch with more than one
+        # geometric element (single-element sketches and non-sketch owners get
+        # no such advice). Without a part (unit tests / direct calls) only
+        # sketch-looking names qualify.
         counts: dict[str, int] = {}
         for label in labels:
             named = {f"{m.group(1)}.{m.group(2)}"
@@ -8523,6 +8585,24 @@ class PartDesignTools:
         # outline, where "redraw it as one spline" is not the fix). The reporter's
         # case was 12/12.
         if hits < 3 or hits != len(labels):
+            return ""
+        if part is not None:
+            obj = None
+            try:
+                obj = part.FindObjectByName(owner)
+            except Exception:                # noqa: BLE001 - unreadable owner
+                obj = None
+            if obj is None:
+                return ""
+            elements = getattr(obj, "GeometricElements", None)
+            if elements is None:             # a ThickSurface / Pad / ... not a sketch
+                return ""
+            try:
+                if int(elements.Count) <= 1:
+                    return ""                  # already ONE curve: not segmented
+            except Exception:                # noqa: BLE001 - unknown count, no claim
+                return ""
+        elif not any(tag in owner for tag in ("Sketch", "草图")):
             return ""
         return (
             f" {hits} of these {len(labels)} edge(s) all come from the same profile "
@@ -11266,8 +11346,31 @@ class PartDesignTools:
                 # the names it would have guessed are not the ones in the tree.
                 summary = ("Expanded " + "; ".join(pattern_notes) + ". "
                            + summary)
-            return (summary + " " + " ".join(done) + scaffold_note + update_note
+            text = (summary + " " + " ".join(done) + scaffold_note + update_note
                     + self._rebuild_cascaded_sketches(sketches_before))
+            if failed:
+                # 0.3.203 (2026-12-23 report B5): a batch that could not delete
+                # some name used to be a plain ok:true string, so
+                # catia_run_plan marked the step ok and summary:true hid it
+                # entirely - three solid BODY names asked of
+                # catia_delete_feature deleted nothing and the plan reported
+                # success while new bodies with the same names were created
+                # afterwards. Any undeleted name now refuses; a body name is
+                # reported as BODY_NOT_FEATURE and points at catia_delete_body.
+                code = ("BODY_NOT_FEATURE"
+                        if any("is a solid BODY" in message for message in failed)
+                        else "DELETE_INCOMPLETE")
+                raise CodedError(
+                    text, code=code, stage="execute",
+                    modified=bool(done or cascaded or quietly_gone),
+                    data={"deleted": list(done), "failed": list(failed_names),
+                          "failed_messages": list(failed)},
+                    next_actions=([
+                        "catia_delete_body(name=..., force=true) removes a solid"
+                        " BODY; catia_delete_feature only removes features,"
+                        " sketches and GSD elements"
+                    ] if code == "BODY_NOT_FEATURE" else None))
+            return text
         return (self._delete_one(args, None)
                 + self._rebuild_cascaded_sketches(sketches_before))
 
@@ -13493,6 +13596,23 @@ class PartDesignTools:
                    "catia_sketch_spline or catia_gsd_spline. No section in this "
                    "call was recorded as multi-element, so look at the second "
                    "cause instead")
+                # 0.3.203 (2026-12-23 report B1): two same-shaped CLOSED GSD
+                # splines on parallel planes refused a solid loft while the same
+                # sections lofted as a surface and padded from a sketch. A closed
+                # periodic spline takes its seam where CATIA chooses, and on a
+                # solid loft the two seams couple and can twist/self-intersect.
+                # The fixed seam is a tree point per section: closing_points.
+                + ("" if args.get("closing_points") or multi else
+                   " If every section is already ONE CLOSED curve (a closed "
+                   "catia_gsd_spline, not a sketch): two closed periodic splines "
+                   "take their parameter 0 where CATIA chooses, and on a solid "
+                   "loft two different seams couple the sides and can twist. Try "
+                   "closing_points=[...] - one tree point per section, all at the "
+                   "SAME angular station (make them with catia_gsd_point, e.g. "
+                   "the +Y extreme of each section). Measured on the 2026-12-23 "
+                   "report: 72-point closed GSD splines refused with the old "
+                   "message that never named closing_points; a closed "
+                   "catia_sketch_spline + catia_pad built the same cutter.")
                 + ". Second cause, seen with the surface loft on the same build: "
                 "the loft is session-sensitive, so retry once in a fresh session "
                 "before rebuilding the sections."

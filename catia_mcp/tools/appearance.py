@@ -182,6 +182,21 @@ class AppearanceTools:
                                 "not just the one named. Ignored in a part document."
                             ),
                         },
+                        "transparency": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100,
+                            "description": (
+                                "Optional: 0 = opaque, 100 = fully transparent. "
+                                "Written through VisProperties.SetRealOpacity "
+                                "(measured on B30 2026-12-23: SetRealOpacity(128, 1) "
+                                "reads back (0, 128), default (0, 255); the type "
+                                "library has NO SetTransparency - the member is "
+                                "SetRealOpacity / GetRealOpacity). Applied to the "
+                                "same target(s) as the colour and read back in the "
+                                "reply."
+                            ),
+                        },
                     },
                     "required": ["color"],
                 },
@@ -323,24 +338,69 @@ class AppearanceTools:
         self.conn.ensure_connected()
         rgb = parse_colour(args.get("color"))
         all_instances = bool(args.get("all_instances", False))
+        # 0.3.203 (2026-12-23 report C1): optional transparency 0..100. CATIA
+        # stores OPACITY (255 opaque, 0 clear) and the VisPropertySet type library
+        # member is SetRealOpacity / GetRealOpacity - there is no SetTransparency.
+        raw_transparency = args.get("transparency")
+        opacity: int | None = None
+        if raw_transparency is not None:
+            try:
+                transparency_value = float(raw_transparency)
+            except (TypeError, ValueError):
+                raise ArgumentRejected(
+                    f"transparency={raw_transparency!r} is not a number; use 0 "
+                    "(opaque) to 100 (fully transparent). Nothing was coloured."
+                    ) from None
+            if not 0.0 <= transparency_value <= 100.0:
+                raise ArgumentRejected(
+                    f"transparency={transparency_value:g} is outside 0..100: "
+                    "0 is opaque, 100 is fully transparent. Nothing was coloured."
+                    )
+            opacity = int(round((100.0 - transparency_value) * 255.0 / 100.0))
         kind, tree = self._tree()
         doc = self.conn.active_document
         doc_name = str(getattr(doc, "Name", "?"))
 
         if kind == "product":
             return (self._set_component_colour(tree, doc, doc_name, target, rgb,
-                                               all_instances)
+                                               all_instances, opacity)
                     + self._flush_display(doc))
         note = ""
         if all_instances:
             note = (" 'all_instances' means nothing in a part document and was "
                     "ignored.")
-        return (self._set_part_colour(tree, doc, doc_name, target, rgb) + note
-                + self._flush_display(doc))
+        return (self._set_part_colour(tree, doc, doc_name, target, rgb, opacity)
+                + note + self._flush_display(doc))
+
+    @staticmethod
+    def _opacity_note(selection: Any, node: Any, opacity: int) -> str:
+        """Write opacity on the selected node and report what CATIA read back."""
+        try:
+            selection.Clear()
+            selection.Add(node)
+            selection.VisProperties.SetRealOpacity(int(opacity), 1)
+            back = selection.VisProperties.GetRealOpacity()
+        except Exception as error:  # noqa: BLE001 - reported, not fatal
+            return (f" (opacity could not be set: "
+                    f"{str(error).splitlines()[0][:80]})")
+        if isinstance(back, (tuple, list)):
+            back = back[-1] if back else None
+        try:
+            read_back = int(back)
+        except (TypeError, ValueError):
+            read_back = None
+        if read_back is None:
+            return " (transparency written, read-back unavailable)"
+        transparency = round((255 - read_back) / 255.0 * 100.0, 1)
+        if read_back != int(opacity):
+            return (f" [transparency NOT taken: asked opacity {opacity}, read "
+                    f"back {read_back} -> {transparency:g}%]")
+        return f" [transparency {transparency:g}% (opacity {read_back}/255)]"
 
     def _set_component_colour(self, product: Any, doc: Any, doc_name: str,
                               target: Any, rgb: tuple[int, int, int],
-                              all_instances: bool) -> str:
+                              all_instances: bool,
+                              opacity: int | None = None) -> str:
         if target is None:
             available = [str(product.Products.Item(i).Name)
                          for i in range(1, int(product.Products.Count) + 1)]
@@ -360,10 +420,16 @@ class AppearanceTools:
                     other = product.Products.Item(index)
                     if self._part_key(other) == wanted:
                         back = apply_colour(selection, other, rgb)
-                        painted.append(f"{other.Name}{self._mismatch(rgb, back)}")
+                        extra = (self._opacity_note(selection, other, opacity)
+                                 if opacity is not None else "")
+                        painted.append(
+                            f"{other.Name}{self._mismatch(rgb, back)}{extra}")
             else:
                 back = apply_colour(selection, component, rgb)
-                painted.append(f"{component.Name}{self._mismatch(rgb, back)}")
+                extra = (self._opacity_note(selection, component, opacity)
+                         if opacity is not None else "")
+                painted.append(
+                    f"{component.Name}{self._mismatch(rgb, back)}{extra}")
         finally:
             try:
                 selection.Clear()
@@ -386,7 +452,8 @@ class AppearanceTools:
                 + "\nNot saved yet: call catia_save_document.")
 
     def _set_part_colour(self, part: Any, doc: Any, doc_name: str,
-                         target: Any, rgb: tuple[int, int, int]) -> str:
+                         target: Any, rgb: tuple[int, int, int],
+                         opacity: int | None = None) -> str:
         selection = doc.Selection
         if target is None:
             bodies = [part.Bodies.Item(index)
@@ -400,7 +467,9 @@ class AppearanceTools:
             try:
                 for body in bodies:
                     back = apply_colour(selection, body, rgb)
-                    lines.append(f"'{body.Name}'{self._mismatch(rgb, back)}")
+                    extra = (self._opacity_note(selection, body, opacity)
+                             if opacity is not None else "")
+                    lines.append(f"'{body.Name}'{self._mismatch(rgb, back)}{extra}")
             finally:
                 try:
                     selection.Clear()
@@ -427,13 +496,20 @@ class AppearanceTools:
         try:
             for each in nodes:
                 back = apply_colour(selection, each, rgb)
-                lines.append(f"'{name}'{self._mismatch(rgb, back)}")
+                extra = (self._opacity_note(selection, each, opacity)
+                         if opacity is not None else "")
+                lines.append(f"'{name}'{self._mismatch(rgb, back)}{extra}")
             # A set's colour does not reach its contents - each element carries
             # its own, exactly like visibility. Descend (bounded), so "the set is
             # grey" is true of what is inside it too.
             if where in ("geometrical set", "hybrid body"):
+                def colour_child(child: Any) -> Any:
+                    back = apply_colour(selection, child, rgb)
+                    if opacity is not None:
+                        self._opacity_note(selection, child, opacity)
+                    return back
                 contents = PartDesignTools._hide_set_contents(
-                    node, lambda child: apply_colour(selection, child, rgb), depth=0)
+                    node, colour_child, depth=0)
         finally:
             try:
                 selection.Clear()

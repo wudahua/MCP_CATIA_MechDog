@@ -66,7 +66,8 @@ def test_a_plan_that_kept_going_counts_every_failed_step():
                               total=5, stop_on_error=False)
     assert result["ok"] is False
     assert result["code"] == "STEP_FAILED"
-    assert result["message"] == ("2 of 5 steps failed: step 4 (catia_step4), "
+    assert result["message"] == ("2 of 5 planned steps failed; all 5 step(s) ran to "
+                                 "the end (stop_on_error=false): step 4 (catia_step4), "
                                  "step 5 (catia_step5)")
     # ... and the runs really did continue after the first failure.
     assert seen == [1, 2, 3, 4, 5]
@@ -77,7 +78,8 @@ def test_a_plan_that_kept_going_counts_every_failed_step():
 def test_three_failures_are_all_named():
     result, _ = _plan_with({2: "x", 4: "y", 5: "z"}, total=5,
                            stop_on_error=False)
-    assert result["message"].startswith("3 of 5 steps failed: ")
+    assert result["message"].startswith(
+        "3 of 5 planned steps failed; all 5 step(s) ran to the end ")
     for step in ("step 2 (catia_step2)", "step 4 (catia_step4)",
                  "step 5 (catia_step5)"):
         assert step in result["message"]
@@ -88,7 +90,9 @@ def test_a_single_failure_uses_the_same_count_form():
     branch on how many steps failed (reported 2026-10-27 - 2-of-15 read as
     "2 of 15 steps failed", 1-of-8 as "Step 6 (…) failed")."""
     result, _ = _plan_with({3: "nope"}, total=4, stop_on_error=False)
-    assert result["message"] == "1 of 4 steps failed: step 3 (catia_step3)"
+    assert result["message"] == (
+        "1 of 4 planned steps failed; all 4 step(s) ran to the end "
+        "(stop_on_error=false): step 3 (catia_step3)")
 
 
 def test_a_stopping_plan_names_the_step_that_stopped_it():

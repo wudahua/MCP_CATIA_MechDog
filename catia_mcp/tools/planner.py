@@ -828,6 +828,14 @@ class PlannerTools:
                         arguments.get("auto_save") is None:
                     arguments = dict(arguments)
                     arguments["auto_save"] = loaded["auto_save"]
+                # 0.3.203 (2026-12-23 report A3): a plan_file that said
+                # stop_on_error:false was ignored - the file's own key was
+                # never read, while a top-level argument was. Merge it the
+                # same way auto_save is merged (explicit argument wins).
+                if loaded.get("stop_on_error") is not None and \
+                        arguments.get("stop_on_error") is None:
+                    arguments = dict(arguments)
+                    arguments["stop_on_error"] = loaded["stop_on_error"]
             elif isinstance(loaded, list):
                 steps = loaded
             else:
@@ -945,6 +953,13 @@ class PlannerTools:
         # did not hold before" is worth saying to every caller of a failed plan -
         # the 2026-11-14 report had to find that out by looking at the tree.
         before_tree = self._snapshot_names()
+        # 0.3.203 (2026-12-23 report A2): per-step attribution. The old code
+        # compared only the start and the end of the plan and called every
+        # new name an orphan - so the features built by steps that SUCCEEDED
+        # were offered for deletion (`orphans_call`) when a later step failed.
+        # Each step now gets the names that appeared during THAT step.
+        step_created: dict[int, list[str]] = {}
+        last_tree = before_tree
         report: list[dict[str, Any]] = []
         failed_at: int | None = None
         #: Every document a step acted on, in the order the steps reached them.
@@ -956,6 +971,7 @@ class PlannerTools:
             tool = step["tool"]
             args = step.get("args") or {}
             entry: dict[str, Any] = {"index": index, "tool": tool, "id": step.get("id")}
+            step_before = last_tree
             started = time.perf_counter()
             try:
                 raw = self._router[tool].execute(tool, args)
@@ -1011,6 +1027,14 @@ class PlannerTools:
                     entry["measurements_error"] = f"{type(error).__name__}: {error}"
             entry["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 1)
             report.append(entry)
+            step_after = self._snapshot_names()
+            if (step_before is not None and step_after is not None
+                    and str(step_after.get("document"))
+                    == str(step_before.get("document"))):
+                step_created[index] = [
+                    name for name in step_after["names"]
+                    if name not in step_before["names"]]
+            last_tree = step_after
             try:
                 active = str(self.conn.app.ActiveDocument.Name)
             except Exception:  # noqa: BLE001 - a step may leave nothing active
@@ -1038,10 +1062,15 @@ class PlannerTools:
         # parts passed every volume assertion and were empty on disk, because only
         # the four plans ending in an explicit catia_save_document wrote anything.
         # So the plan saves what it touched, by default, and says what happened.
+        ran_to_the_end = (len(report) == len(steps))
+        failed_but_ran_to_the_end = (failed_at is not None
+                                     and not stop_on_error
+                                     and ran_to_the_end)
         saved_report = self._save_touched(
             touched,
             auto_save=bool(arguments.get("auto_save", True)),
-            failed=failed_at is not None)
+            failed=failed_at is not None,
+            completed=failed_but_ran_to_the_end)
         # WHAT THE FAILED PLAN LEFT BEHIND, and the chance to take it back.
         # Both are answered from the tree, not from the step reports: a step that
         # answered ok:true can still be the one that created the element, and a
@@ -1055,16 +1084,35 @@ class PlannerTools:
             str(step.get("tool")) in ("catia_new_part", "catia_new_product",
                                       "catia_new_drawing")
             and step.get("ok") for step in report)
+        residual_from_failed: list[str] = []
+        kept_from_succeeded: list[str] = []
         if failed_at is not None and before_tree is not None:
             created, document_changed = self._created_since(before_tree,
                                                             made_document)
+            final_tree = self._snapshot_names()
+            if final_tree is not None:
+                final_names = set(final_tree["names"])
+                failed_indices = {entry["index"] for entry in report
+                                  if not entry["ok"]}
+                residual_set: set[str] = set()
+                succeeded_set: set[str] = set()
+                for step_index, names_here in step_created.items():
+                    alive = [name for name in names_here if name in final_names]
+                    if step_index in failed_indices:
+                        residual_set.update(alive)
+                    else:
+                        succeeded_set.update(alive)
+                residual_from_failed = [name for name in created
+                                        if name in residual_set]
+                kept_from_succeeded = [name for name in created
+                                       if name in succeeded_set
+                                       and name not in residual_set]
             if created and rollback_wanted:
                 rollback_report = self._rollback(created)
         measurements: dict[str, Any] = {}
         assertions: list[dict[str, Any]] = []
         assertions_skipped_because = None
         measurements_note = None
-        ran_to_the_end = (len(report) == len(steps))
         if measure and failed_at is None:
             measurements = self._measure_part()
             assertions = self._check_all(arguments.get("expect"), measurements)
@@ -1143,20 +1191,41 @@ class PlannerTools:
                                     f"already built ({names}) were deleted again "
                                     "(rollback=true).")
                 else:
-                    # The 2026-12-02 report (F-10) burned two hand cleanups on
-                    # "delete them with catia_delete_feature(names=[...])": an
-                    # ellipsis is not a call. When the list is short enough to
-                    # read, the exact call goes in the sentence the caller reads
-                    # first; when it is long, data.orphans_call carries it whole.
-                    call = self._orphans_call(created)
-                    message += (f" {len(created)} element(s) this plan had already "
-                                f"built are STILL IN THE MODEL ({names}) - pass "
-                                "rollback=true to have a failed plan take its own "
-                                "work back, or delete them with "
-                                + (call if len(created) <= 6 else
-                                   "the call in data.orphans_call, which lists all "
-                                   f"{len(created)} names newest first")
-                                + ".")
+                    # 0.3.203 (2026-12-23 report A2): ONLY what the failed step(s)
+                    # left behind is an orphan. Elements built by the steps that
+                    # succeeded are the model itself - the old wording listed them
+                    # as orphans and handed out a delete call for them (a pocket
+                    # that failed at step 19 named three ThickSurface features and
+                    # a datum that earlier successful steps had built).
+                    if residual_from_failed:
+                        rnames = ", ".join(residual_from_failed[:4]) + (
+                            f", ... ({len(residual_from_failed) - 4} more)"
+                            if len(residual_from_failed) > 4 else "")
+                        rcall = self._orphans_call(residual_from_failed)
+                        message += (
+                            f" {len(residual_from_failed)} element(s) the FAILED "
+                            f"step(s) left in the tree are STILL IN THE MODEL "
+                            f"({rnames}) - pass rollback=true to have a failed plan "
+                            "take its own work back, or delete them with "
+                            + (rcall if len(residual_from_failed) <= 6 else
+                               "the call in data.orphans_call, which lists all "
+                               f"{len(residual_from_failed)} names newest first")
+                            + ".")
+                    if kept_from_succeeded:
+                        knames = ", ".join(kept_from_succeeded[:4]) + (
+                            f", ... ({len(kept_from_succeeded) - 4} more)"
+                            if len(kept_from_succeeded) > 4 else "")
+                        message += (
+                            f" {len(kept_from_succeeded)} element(s) built by the "
+                            f"steps that SUCCEEDED are in the model ({knames}); "
+                            "they are NOT orphans and are not offered for "
+                            "deletion.")
+                    if not residual_from_failed and not kept_from_succeeded:
+                        message += (
+                            f" {len(created)} element(s) appeared during the plan "
+                            f"({names}) but could not be attributed to a step "
+                            "(the document changed or the tree was unreadable), "
+                            "so no delete call is offered.")
             elif before_tree is not None:
                 message += " Nothing had been created in the document when it failed."
             if assertions_skipped_because:
@@ -1225,6 +1294,8 @@ class PlannerTools:
             # whether the key exists. "Nothing was created" and "I could not tell"
             # are different answers and get different statuses.
             data["created_features"] = created
+            data["kept_features_from_succeeded_steps"] = list(kept_from_succeeded)
+            data["residual_from_failed_step"] = list(residual_from_failed)
             switched = ""
             if document_changed:
                 # Said out loud because it changes what the list MEANS: these are
@@ -1261,18 +1332,29 @@ class PlannerTools:
                 data["rollback"] = rollback_report
             elif created:
                 data["created_features_status"] = "kept"
-                # The elements themselves, and the exact call that removes them,
-                # not a sentence about them (2026-12-02 report, F-10). Newest
-                # first: a feature cannot be deleted while a later one consumes
-                # it, and catia_delete_feature takes the list in one call.
-                data["orphans"] = list(created)
-                data["orphans_call"] = self._orphans_call(created)
-                data["created_features_note"] = (
-                    "these are IN THE MODEL NOW: the steps before the failure "
-                    "built them and nothing removed them. Add 'rollback': true to "
-                    "the same call to have a failed plan take its own work back, or "
-                    "run data.orphans_call - it is the exact catia_delete_feature "
-                    "call, with the names newest first." + switched)
+                # 0.3.203 (2026-12-23 report A2): the fields are split. Only
+                # the FAILED step's residual is an orphan and only that gets a
+                # delete call; the features of the succeeded steps are named
+                # separately and are NOT offered for deletion.
+                if residual_from_failed:
+                    data["orphans"] = list(residual_from_failed)
+                    data["orphans_call"] = self._orphans_call(residual_from_failed)
+                    data["created_features_note"] = (
+                        "these are IN THE MODEL NOW: the FAILED step(s) created "
+                        "them and they survived. Add 'rollback': true to the same "
+                        "call to have a failed plan take its own work back, or run "
+                        "data.orphans_call - it is the exact catia_delete_feature "
+                        "call, with the names newest first. Features built by the "
+                        "steps that succeeded are in "
+                        "kept_features_from_succeeded_steps and are NOT orphans."
+                        + switched)
+                else:
+                    data["created_features_note"] = (
+                        "nothing the FAILED step(s) created is left in the tree. "
+                        "Everything here was built by the steps that succeeded "
+                        "and is the model itself (also in "
+                        "kept_features_from_succeeded_steps): NOT orphans, and no "
+                        "delete call is offered for them." + switched)
             elif document_changed and not made_document:
                 data["created_features_status"] = "not_attributable"
                 data["created_features_note"] = (
@@ -1407,6 +1489,13 @@ class PlannerTools:
         listed = ", ".join(f"step {e['index']} ({e['tool']})" for e in failed)
         # One failure gets the same shape as two, because a script that parses this
         # message should not have to handle two grammars (reported 2026-10-27).
+        # 0.3.203 (2026-12-23 report A3): when stop_on_error=false let every
+        # step run, say so - '2 of 12 steps failed' read as if the other 10
+        # had not run.
+        if planned is not None and len(report) == planned:
+            return (f"{len(failed)} of {planned} planned steps failed; all "
+                    f"{planned} step(s) ran to the end (stop_on_error=false): "
+                    f"{listed}")
         return f"{len(failed)} of {len(report)} steps failed: {listed}"
 
     @staticmethod
@@ -2021,7 +2110,7 @@ class PlannerTools:
             + (f" ('{path}')" if path else " (and it has no path at all)"))
 
     def _save_touched(self, touched: list[str], auto_save: bool,
-                      failed: bool) -> dict[str, Any]:
+                      failed: bool, completed: bool = False) -> dict[str, Any]:
         """Save the documents the plan touched, and report each one.
 
         ``auto_save`` is on by default because the alternative is silent: a plan
@@ -2038,11 +2127,24 @@ class PlannerTools:
             report["status"] = "nothing_open"
             return report
         if failed:
-            report["status"] = "skipped_plan_failed"
-            report["note"] = (
-                "the plan failed, so nothing was saved on purpose: saving here "
-                "would put a half-built model on disk. The documents listed below "
-                "are open with whatever the steps before the failure built.")
+            # 0.3.203 (2026-12-23 report A3): stop_on_error=false that ran ALL
+            # steps is not 'plan aborted at step 2' - the status must not say
+            # skipped_plan_failed for a plan whose last step ran. Still not
+            # autosaved by default (partial model), but named accurately.
+            if completed:
+                report["status"] = "partial_success_unsaved"
+                report["note"] = (
+                    "the plan ran ALL its steps and some failed, so nothing was "
+                    "saved on purpose: saving would put a partially built model "
+                    "on disk. The documents are open with what the successful "
+                    "steps built; call catia_save_document if that state is "
+                    "what you want.")
+            else:
+                report["status"] = "skipped_plan_failed"
+                report["note"] = (
+                    "the plan failed, so nothing was saved on purpose: saving here "
+                    "would put a half-built model on disk. The documents listed below "
+                    "are open with whatever the steps before the failure built.")
             for name in touched:
                 state, _note = self._saved_state(name)
                 report["documents"].append({"document": name,

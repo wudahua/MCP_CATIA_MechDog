@@ -2,6 +2,133 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.203] — 2026-12-23 · GSD split facts, planner orphans, fillet fingerprint, delete-batch refusal
+
+The 2026-12-23 report on 0.3.202 (GSD surface split anomalies and toolchain
+boundary defects) is a long list. What was fixed here:
+
+### A2 (P0) catia_run_plan orphans no longer name the succeeded steps' work
+
+`orphans` / `orphans_call` were built from every name that appeared between the
+start and the end of the plan, so a pocket that failed at step 19 named three
+ThickSurface features that steps 1-18 had built correctly, and offered
+`catia_delete_feature(names=['加厚曲面.6', ... '加厚曲面.4'])` for them; a
+fillet at step 4 listed the 8 fillets of other successful steps. Each step now
+takes a snapshot before and after itself, and the reply splits the data:
+`residual_from_failed_step` (only what the failed step(s) created and is still
+present), `orphans` / `orphans_call` (built ONLY from that residual, omitted
+when empty), and `kept_features_from_succeeded_steps` (the successful steps'
+features, named as NOT orphans and not offered for deletion). rollback=true
+still rolls the whole plan's work back, as before, only when asked for.
+
+### A3 (P1) plan_file's stop_on_error is read; ran-to-end status is accurate
+
+A `plan_file` holding `stop_on_error:false` was ignored (only a top-level
+argument counted), so a 12-step plan stopped at step 2. It merges like
+auto_save now (explicit argument wins). When stop_on_error=false ran every
+step and some failed: the message reads "K of N planned steps failed; all N
+step(s) ran to the end (stop_on_error=false): ...", and
+`saved.status` is `partial_success_unsaved` (still not auto-saved by default)
+instead of `skipped_plan_failed`.
+
+### A1 / A4 catia_gsd_split description matched to B30 measurements
+
+The schema said the extruded-outline route "keeps the region whose projection
+lies inside the outline, reverse=true keeps the other side". On B30
+2026-12-23 it was the opposite for the reported part: reverse=false kept the
+OUTSIDE (thickened 0.9/0.9 -> 26,964.5 mm3), reverse=true kept the INSIDE lens
+region (3,307.86 mm3). The description now gives those numbers, says the side
+depends on the cutter orientation, warns that a NON-CONVEX outline came back
+as mixed regions on that route (documented workaround: split by a convex
+outline and cut notches in the solid stage), and replaces the contradictory
+"Splitting twice" sentence with a two-call example (the second call names the
+first result).
+
+### B1 solid loft LOFT_REJECTED names closing_points
+
+Two same-shaped 72-point closed GSD splines refused a solid loft and the
+message only suggested "not one curve" and "session-sensitive". When no
+section is multi-element and closing_points was not passed, the refusal now
+names closing_points=[...] (one tree point per section at the same angular
+station, e.g. the +Y extreme) and the measured workaround.
+
+### B2 NO_MATERIAL material span is the solid, not the sketch
+
+WHERE THE MATERIAL IS measured a plane-to-BODY distance, which on B30 also
+sees the body's unconsumed sketches: the sketch on y=-60 made the material
+span read y -60.000..20.103, turning a real miss into "the plane is INSIDE
+that range". The hint now uses the body's tip (last) feature reference (the
+accumulated solid, no sketch wires), states that the envelope is the solid's,
+and prints the sketch's world origin and normal. catia_create_sketch now also
+echoes the world origin of a datum-support sketch (the runtime
+GetAbsoluteAxisData takes by-ref arguments this automation interface cannot
+call, so it comes from the placement the server applied).
+
+### B3 fillet fingerprint tolerance 0.01 -> 1e-4 mm
+
+Two symmetric edges 90.551617 and 90.551775 (fingerprints L90.5516... and
+L90.5518...) both matched either fingerprint because the tie tolerance was
+0.01 mm. The stamp is rounded to 4 decimals (max 5e-5), so 1e-4 separates
+them; a length that moved (neighbour fillet) still falls back to nearest.
+
+### B4 fillet leftovers and the segmented-outline diagnosis
+
+`leftovers()` returned every feature created during the call, including the
+fillets the call had just built and reported in `done` - partial_ok=true with
+4/8 built printed "ALSO LEFT BEHIND: 倒圆角.23 ... even though no edge was
+reported done" and put those good features in data.features_left. It now
+excludes the created features, `data.applied_features` names them, and the
+sentence only appears for true strays. The SEGMENTED OUTLINE paragraph fired
+for `ThickSurface.7|Sketch.4` (the most frequent face name was the
+ThickSurface). With the part in hand the hint now fires only when the owner
+IS a Sketch object whose GeometricElements.Count > 1 - a ThickSurface owner or
+a single closed spline gets no such advice.
+
+### B5 delete_feature batch refuses when a name was not deleted
+
+names=['Frame_Body','Lens_L_Body','Lens_R_Body'] (solid bodies) returned a
+plain ok:true string ("Failed (3): ... is a solid BODY"), run_plan marked the
+step ok and summary:true hid the whole step, bodies stayed and the next
+catia_new_body made duplicate names. A batch with any undeleted name now
+raises: BODY_NOT_FEATURE when a body name was the reason (points at
+catia_delete_body force=true), DELETE_INCOMPLETE otherwise, with
+data.deleted / failed / failed_messages and modified = whether anything went.
+
+### B6 catia_get_bounding_box(body=..., method='mesh') hides GSD sets
+
+The STL export includes every visible element of the document, so body=
+'Frame_Body' returned y -100..60 from the trimming surface. With a body named,
+the visible geometrical sets are hidden for the export (solid-carrying
+elements stay, same helper as catia_check_surface) and restored afterwards;
+box_scope says so and the old warning is skipped when it worked.
+
+### C1 catia_set_color transparency (0-100)
+
+VisPropertySet has no SetTransparency: the type library member is
+SetRealOpacity(iOpacity, iInheritance) / GetRealOpacity (measured on B30
+2026-12-23: SetRealOpacity(128, 1) reads back (0, 128), default (0, 255)).
+catia_set_color takes an optional transparency 0..100 (mapped to opacity
+round((100 - t) * 255 / 100)), writes it on every coloured node (product
+instances, part bodies/nodes, set contents) and reports the read-back
+transparency per target or that it was not taken.
+
+### C2 catia_get_parameters(feature=...)
+
+A feature-name substring filter (e.g. feature='加厚曲面.4') so the full
+parameter path for catia_set_formula can be found without dumping the whole
+tree.
+
+### Not changed in this round (recorded)
+
+C3 clean screenshot (tree/grid/axis off), C4 Match Surface (absent from the
+B30 type library), C5 blend continuity/tension parameters, the stale
+server_info connected flag and the set_view retry are not addressed here.
+
+### Tests
+
+3058 passed (was 3045): +13 in tests/test_feedback_2026_12_23_round.py; 5
+existing tests updated for the new wording/refusal.
+
 ## [0.3.202] — 2026-12-23 · the shared guard learns two-level delegation; 26 tools get the operation envelope
 
 The 2026-12-22 and 2026-12-23 acceptance reports (P2, open since 0.3.191) showed

@@ -305,7 +305,16 @@ def test_batch_delete_aggregates_and_reports_each_failure():
 
     tools._delete_one = one
     tools._final_update_note = lambda removed: f"ONE update at the end: {removed}."
-    reply = tools.execute("catia_delete_feature", {"names": ["a", "bad", "c"]})
+    # 0.3.203 (2026-12-23 report B5): a batch with an undeleted name is a
+    # failure now (DELETE_INCOMPLETE), not a plain ok:true string that a plan
+    # marked as passed and summary:true hid.
+    from catia_mcp.results import CodedError
+    with pytest.raises(CodedError) as caught:
+        tools.execute("catia_delete_feature", {"names": ["a", "bad", "c"]})
+    reply = str(caught.value)
+    assert caught.value.code == "DELETE_INCOMPLETE"
+    assert caught.value.modified is True
+    assert caught.value.data["failed"] == ["bad"]
     # 0.3.52 counts what was removed, not what was asked for: a name that two
     # elements carried removes two of them, and "2 of 3" would hide that.
     assert "Deleted 2 element(s) for 3 name(s) given." in reply

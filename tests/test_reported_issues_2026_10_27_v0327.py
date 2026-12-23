@@ -260,7 +260,8 @@ def _plan(failing: dict[int, str], total: int, *, stop_on_error=False,
 
 def test_a_single_failure_uses_the_count_form_too():
     result, _ = _plan({6: "nope"}, 8)
-    assert result["message"].startswith("1 of 8 steps failed: ")
+    assert result["message"].startswith(
+        "1 of 8 planned steps failed; all 8 step(s) ran to the end ")
     assert "step 6 (catia_step6)" in result["message"]
 
 

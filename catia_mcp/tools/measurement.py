@@ -2825,6 +2825,18 @@ class MeasurementTools:
                             "type": "string",
                             "description": "Optional name filter (partial match)",
                         },
+                        "feature": {
+                            "type": "string",
+                            "description": (
+                                "Optional: only parameters whose full name contains "
+                                "this feature name (e.g. '加厚曲面.4'). Added 0.3.203 "
+                                "for the 2026-12-23 report C2: finding a GSD "
+                                "thickness parameter to bind with catia_set_formula "
+                                "was a hunt through the whole tree. Returns the full "
+                                "parameter name (path) so it can be pasted into "
+                                "catia_set_formula."
+                            ),
+                        },
                     },
                 },
             },
@@ -3089,7 +3101,8 @@ class MeasurementTools:
                     arguments.get("document") or arguments.get("document_name"),
                     int(arguments.get("top", 6)))
             case "catia_get_parameters":
-                return self._get_parameters(arguments.get("filter"))
+                return self._get_parameters(arguments.get("filter"),
+                                            arguments.get("feature"))
             case "catia_set_parameter":
                 return self._set_parameter(arguments["name"], arguments["value"])
             case "catia_update_part":
@@ -6697,7 +6710,8 @@ class MeasurementTools:
         """Bounding box of a Part, on the body a measurement means."""
         body, scope = self._measurable_body(part, body_name)
         reply = self._part_bbox_of_body(part, method, body,
-                                        allow_truncated=allow_truncated)
+                                        allow_truncated=allow_truncated,
+                                        named_body=body_name is not None)
         try:
             payload = json.loads(reply)
         except Exception:  # noqa: BLE001 - then it is already the answer
@@ -6707,7 +6721,8 @@ class MeasurementTools:
         return json.dumps(payload, indent=2)
 
     def _part_bbox_of_body(self, part: Any, method: str, body: Any,
-                           allow_truncated: bool = False) -> str:
+                           allow_truncated: bool = False,
+                           named_body: bool = False) -> str:
         """Bounding box of one body, reported as the part's box.
 
         Split from ``_part_bbox`` so the body decision is made in ONE place for
@@ -6894,7 +6909,34 @@ class MeasurementTools:
                     "the only route that has an answer here.)")
                 vertex_fallback = True
                 method = "mesh"
-        corners, triangles, copy_note = self._mesh_corners(part)
+        # 0.3.203 (2026-12-23 report B6): when the caller named a BODY,
+        # body='Frame_Body', the mesh route still exported the whole document
+        # and returned the envelope of visible GSD surfaces as well (y -100..60
+        # came from an Outer_Trim_Surf, not from the body). With a body named
+        # the visible geometrical sets are hidden for THIS export and restored
+        # afterwards - catia_check_surface already did exactly that.
+        hidden_records: list[tuple[Any, int]] = []
+        hide_info: dict[str, Any] | None = None
+        try:
+            hybrid_total = int(part.HybridBodies.Count)
+        except Exception:  # noqa: BLE001
+            hybrid_total = 0
+        if named_body and hybrid_total:
+            hidden_records, hide_info = _hide_construct_geometry(
+                part, getattr(self.conn, "hso", None))
+        try:
+            corners, triangles, copy_note = self._mesh_corners(part)
+        finally:
+            if hidden_records:
+                _restore_visibility(hidden_records,
+                                    getattr(self.conn, "hso", None))
+                try:
+                    self.conn.refresh_display()
+                except Exception:  # noqa: BLE001 - numbers already in hand
+                    pass
+        sets_handled = bool(named_body and hide_info
+                            and not hide_info.get("failed")
+                            and hide_info.get("elements", 0) > 0)
         # A Part document exports as ONE STL, and that STL contains every
         # VISIBLE element - surfaces, wireframe, the lot - because Body and Part
         # have no ExportData of their own (measured on B30 2026-11-03: only
@@ -6917,6 +6959,17 @@ class MeasurementTools:
         elif visible_sets is None:
             scope = ("the whole document as exported: the solid plus whatever "
                      "surfaces/wireframe are VISIBLE (their state could not be read)")
+        elif sets_handled:
+            kept_solid = hide_info.get("kept") or []
+            scope = (
+                "the solid only: "
+                + f"{hide_info.get('hidden', 0)} visible wireframe/surface "
+                  "element(s) in the geometrical set(s) were hidden for this "
+                  "mesh export and restored afterwards (body= was named) and "
+                + ("the element(s) carrying the solid stayed shown: "
+                   + ", ".join(f"'{name}'" for name in kept_solid[:4])
+                   if kept_solid else
+                   "no element in them carries a solid"))
         else:
             scope = ("the whole document as exported: the solid plus every VISIBLE "
                      "wireframe/surface element in its geometrical sets")
@@ -6984,7 +7037,8 @@ class MeasurementTools:
                 "export it in context - edits made since the last save are NOT in "
                 "these numbers (catia_save_document, then measure again)"
             )
-        if hybrid_count and (visible_sets is None or visible_sets > 0):
+        if (hybrid_count and (visible_sets is None or visible_sets > 0)
+                and not sets_handled):
             shown = ("their visibility could not be read" if visible_sets is None
                      else f"{visible_sets} of them are shown")
             warnings.append(
@@ -8179,7 +8233,8 @@ class MeasurementTools:
             result.update(extra)
         return json.dumps(result, indent=2)
 
-    def _get_parameters(self, name_filter: str | None = None) -> str:
+    def _get_parameters(self, name_filter: str | None = None,
+                          feature: str | None = None) -> str:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         params = part.Parameters
@@ -8190,6 +8245,9 @@ class MeasurementTools:
             name = param.Name
 
             if name_filter and name_filter.lower() not in name.lower():
+                continue
+            # 0.3.203 (2026-12-23 report C2): a feature-name substring filter.
+            if feature and str(feature).lower() not in name.lower():
                 continue
 
             info: dict[str, Any] = {"name": name}
