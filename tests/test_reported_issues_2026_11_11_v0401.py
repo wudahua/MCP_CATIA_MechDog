@@ -189,8 +189,8 @@ def _project_tools(source, exact, projected, element="草图.45"):
         AddNewProject=lambda a, b: types.SimpleNamespace())
     tools._get_geoset = lambda: types.SimpleNamespace(  # type: ignore[method-assign]
         AppendHybridShape=lambda shape: None)
-    tools._completed = lambda shape, name, message, geoset: message  # type: ignore[method-assign]
-    tools._finish = lambda shape, name, message: message  # type: ignore[method-assign]
+    tools._completed = lambda shape, name, message, geoset: {"message": message}  # type: ignore[method-assign]
+    tools._finish = lambda shape, name, message: {"message": message}  # type: ignore[method-assign]
     tools._curve_length_mm = lambda reference: projected  # type: ignore[method-assign]
     tools._source_length_mm = lambda name: (source, "measured on the sketch's 2 curves",
                                             exact)  # type: ignore[method-assign]
@@ -204,14 +204,14 @@ def _project_tools(source, exact, projected, element="草图.45"):
 
 def test_exact_source_reports_the_share_and_no_warning_when_whole() -> None:
     reply = _project_tools(50.0, True, 50.0)._project(
-        {"element": "草图.45", "support": "Wall"})
+        {"element": "草图.45", "support": "Wall"})["message"]
     assert "100.0 % of the 50.000 mm" in reply
     assert "WARNING" not in reply
 
 
 def test_exact_source_warns_when_only_part_landed() -> None:
     reply = _project_tools(63.96, True, 4.0)._project(
-        {"element": "草图.45", "support": "Wall"})
+        {"element": "草图.45", "support": "Wall"})["message"]
     assert reply.startswith(" WARNING")
     assert "6.3 %" in reply and "MINIMUM" in reply
 
@@ -221,7 +221,7 @@ def test_partial_source_reports_a_CEILING_not_a_measurement() -> None:
     "created" and nothing else. With a partial one it can only bound the share
     from above, and an upper bound hides fragments - so it warns."""
     reply = _project_tools(40.0, False, 8.0)._project(
-        {"element": "草图.45", "support": "Wall"})
+        {"element": "草图.45", "support": "Wall"})["message"]
     assert reply.startswith(" WARNING")
     assert "at most 20.0 %" in reply
     assert "LOWER bound" in reply
@@ -229,7 +229,7 @@ def test_partial_source_reports_a_CEILING_not_a_measurement() -> None:
 
 def test_unreadable_source_says_it_cannot_tell() -> None:
     reply = _project_tools(None, False, 4.0)._project(
-        {"element": "草图.45", "support": "Wall"})
+        {"element": "草图.45", "support": "Wall"})["message"]
     assert reply.startswith(" WARNING")
     assert "COMPLETENESS UNKNOWN" in reply
     assert "catia_surface_engrave" in reply
@@ -237,7 +237,7 @@ def test_unreadable_source_says_it_cannot_tell() -> None:
 
 def test_an_unmeasurable_projection_also_warns() -> None:
     reply = _project_tools(50.0, True, None)._project(
-        {"element": "草图.45", "support": "Wall"})
+        {"element": "草图.45", "support": "Wall"})["message"]
     assert "COMPLETENESS UNKNOWN" in reply
 
 

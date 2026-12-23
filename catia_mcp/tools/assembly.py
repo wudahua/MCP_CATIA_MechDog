@@ -19,6 +19,8 @@ from catia_mcp.results import (
     CodedError,
     ComponentNotFound,
     PreconditionRejected,
+    operation_result,
+    success_result,
 )
 
 
@@ -677,9 +679,13 @@ class AssemblyTools:
                                 "after another the same way a named replace does, "
                                 "and reports unmatched instances by name. All paths "
                                 "are checked to exist BEFORE the first change. "
+                                "SCOPE: TOP-LEVEL instances only (product.Products, "
+                                "the same range as catia_list_components) - it does "
+                                "not descend into nested sub-assemblies. "
                                 "(2026-12-22 report: rebuilding several parts left "
                                 "one broken instance per part, and repairing them "
-                                "took one call per part.)"
+                                "took one call per part; 2026-12-23 report P3-3: "
+                                "the range has to be stated, not assumed.)"
                             ),
                         },
                     },
@@ -1233,7 +1239,9 @@ class AssemblyTools:
         if count < 1:
             raise ArgumentRejected(f"count must be at least 1; got {count}.")
         if count == 1:
-            return self._add_component(file_path)
+            message = self._add_component(file_path)
+            return success_result("catia_add_component", message,
+                                  data={"inserted": 1, "requested": 1})
         import os
 
         done = 0
@@ -1281,9 +1289,12 @@ class AssemblyTools:
                   + ", ".join(f"{i}: {name}"
                               for i, name in enumerate(instances, start=1))
                   + "." if instances else "")
-        return (f"{done} instance(s) of '{os.path.basename(file_path)}' inserted"
-                f"{holds}.{listed} Each insert ran in its own isolated process, so a "
-                "CATIA dialog could not block the session. Last: " + last)
+        message = (f"{done} instance(s) of '{os.path.basename(file_path)}' inserted"
+                   f"{holds}.{listed} Each insert ran in its own isolated process, so a "
+                   "CATIA dialog could not block the session. Last: " + last)
+        return success_result("catia_add_component", message,
+                              data={"inserted": done, "requested": count,
+                                    "instances": instances})
 
     def _insert_blocked_hint(self, path: str) -> str:
         """Extra sentence when the refused file is already open in this session.
@@ -2575,8 +2586,25 @@ class AssemblyTools:
                 "file_path is required: the JSON pose table to write or read.")
 
         if mode == "capture":
-            return self._capture_poses(path)
-        return self._restore_poses(path, args)
+            message = self._capture_poses(path)
+            return success_result("catia_freeze_assembly", message,
+                                  data={"mode": "capture", "file": path})
+        payload = json.loads(self._restore_poses(path, args))
+        failed = int(payload.get("failed") or 0)
+        message = (f"Restored poses from '{path}': {payload.get('placed', 0)} "
+                   f"of {payload.get('count', 0)} instance(s) placed, "
+                   f"{failed} failed. " + str(payload.get("note") or ""))
+        # A restore that placed 9 of 10 is NOT ok: the invariant this code
+        # base keeps is that a partial success is a failure state, and the
+        # bare JSON it used to return left the caller to notice 'failed: 1'.
+        return operation_result(
+            tool="catia_freeze_assembly",
+            ok=failed == 0,
+            code="OK" if failed == 0 else "RESTORE_PARTIAL",
+            message=message,
+            modified=True,
+            data=payload,
+        )
 
     def _capture_poses(self, path: str) -> str:
         import datetime
@@ -2792,16 +2820,54 @@ class AssemblyTools:
                     "instances from the assembly itself - do not send "
                     "component_name or file_path with it. Nothing was changed.",
                     code="BAD_ARGUMENT", stage="validate")
-            return self._repair_component_links(product, mapping, keep_name)
+            raw = self._repair_component_links(product, mapping, keep_name)
+            payload = json.loads(raw)
+            failed = int(payload.get("failed") or 0)
+            return operation_result(
+                tool="catia_replace_component",
+                ok=failed == 0,
+                code="OK" if failed == 0 else "REPLACE_PARTIAL",
+                message=self._replace_reply_sentence(payload),
+                modified=True,
+                data=payload,
+            )
         if isinstance(wanted, (list, tuple)):
             self._check_replace_target(path)
-            return self._replace_components(product, list(wanted), path, keep_name)
+            raw = self._replace_components(product, list(wanted), path, keep_name)
+            payload = json.loads(raw)
+            failed = int(payload.get("failed") or 0)
+            return operation_result(
+                tool="catia_replace_component",
+                ok=failed == 0,
+                code="OK" if failed == 0 else "REPLACE_PARTIAL",
+                message=self._replace_reply_sentence(payload),
+                modified=True,
+                data=payload,
+            )
         target = self._resolve_component(product, wanted)
         self._check_replace_target(path)
-        return self._replace_sentence(
-            self._replace_one(product, target, path, keep_name), path)
+        fact = self._replace_one(product, target, path, keep_name)
+        return success_result("catia_replace_component",
+                              self._replace_sentence(fact, path), data=fact)
+
+    @staticmethod
+    def _replace_reply_sentence(payload: dict[str, Any]) -> str:
+        """One sentence for the file_path_map and batch replies (JSON modes)."""
+        if payload.get("mode") == "file_path_map":
+            return (
+                f"file_path_map repaired {payload.get('repaired', 0)} of "
+                f"{payload.get('broken_before', 0)} broken instance(s) "
+                f"({len(payload.get('unmatched', []))} unmatched, "
+                f"{len(payload.get('remaining_broken', []))} still broken). "
+                + str(payload.get("note") or ""))
+        return (
+            f"Replaced {payload.get('replaced', 0)} of "
+            f"{payload.get('count', 0)} instance(s) from "
+            f"'{payload.get('file_path', '')}'. "
+            + str(payload.get("note") or ""))
 
     def _repair_component_links(self, product: Any, mapping: Any,
+
                                 keep_name: bool) -> str:
         """Repair every broken instance named by a ``{name: path}`` map.
 
@@ -2866,8 +2932,11 @@ class AssemblyTools:
                 "unmatched": [],
                 "remaining_broken": [],
                 "components": [],
+                "scope": "top_level",
                 "note": ("no broken instance in the active assembly - every "
-                         "component resolves its part. Nothing was changed."),
+                         "component resolves its part. Nothing was changed. "
+                         "SCOPE: top-level instances only (product.Products; "
+                         "nested sub-assemblies were not scanned)."),
             }
             return json.dumps(reply, indent=2, ensure_ascii=False)
 
@@ -2945,8 +3014,9 @@ class AssemblyTools:
         worst = max((fact["max_pose_difference_mm"] for fact in done), default=0.0)
         note = ("Insert -> copy pose -> read back -> remove -> rename, the same "
                 "sequence a named replace runs. Every pose was read back before "
-                "its old instance was removed. Not saved yet: call "
-                "catia_save_document.")
+                "its old instance was removed. SCOPE: top-level instances only "
+                "(product.Products) - components inside nested sub-assemblies "
+                "were not scanned. Not saved yet: call catia_save_document.")
         if unmatched:
             note += (" UNMATCHED broken instance(s) left alone: "
                      + ", ".join(unmatched[:8])
@@ -2960,6 +3030,7 @@ class AssemblyTools:
         self.conn.refresh_display()
         reply = {
             "mode": "file_path_map",
+            "scope": "top_level",
             "broken_before": len(broken),
             "requested": len(matched),
             "repaired": len(done),

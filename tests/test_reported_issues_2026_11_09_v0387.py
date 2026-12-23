@@ -158,7 +158,7 @@ def _fill_tools(area: float | None, update_error: bool = False):
     def finish(_shape, _name, message):
         if update_error:
             raise RuntimeError("CATIA rejected the feature (update failed)")
-        return message
+        return {"message": message}
 
     tools._finish = finish                       # type: ignore[method-assign]
     tools._shape_area_mm2 = lambda _shape: area   # type: ignore[method-assign]
@@ -169,8 +169,8 @@ def _fill_tools(area: float | None, update_error: bool = False):
 def test_a_fill_publishes_the_area_that_says_it_closed_a_region():
     tools, _dropped = _fill_tools(area=100.0)
     reply = tools.execute("catia_gsd_fill", {"boundaries": ["S0", "S1"]})
-    assert "100.0000 mm2" in reply
-    assert "the boundary really closed a region" in reply
+    assert "100.0000 mm2" in reply["message"]
+    assert "the boundary really closed a region" in reply["message"]
 
 
 def test_a_degenerate_fill_is_taken_back_out_and_measured():
@@ -190,7 +190,7 @@ def test_a_degenerate_fill_is_taken_back_out_and_measured():
 def test_an_unmeasurable_area_is_not_treated_as_zero():
     tools, dropped = _fill_tools(area=None)
     reply = tools.execute("catia_gsd_fill", {"boundaries": ["S0"]})
-    assert "Fill surface created" in reply
+    assert "Fill surface created" in reply["message"]
     assert not dropped
 
 

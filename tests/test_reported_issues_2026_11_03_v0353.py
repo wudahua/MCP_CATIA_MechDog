@@ -156,7 +156,7 @@ def test_the_reply_admits_an_unchecked_name():
         Name = ""
 
     geoset = type("G", (), {"Name": "GSD_Set"})()
-    message = tools._completed(_Shape(), "P", "Surface created.", geoset)
+    message = tools._completed(_Shape(), "P", "Surface created.", geoset)["message"]
     assert "could not be checked" in message
     assert "two with that name" in message
     assert "'GSD_Set'" in message

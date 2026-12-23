@@ -158,7 +158,7 @@ def test_pocket_flips_to_the_side_that_has_material() -> None:
     """The v0.3.3 behaviour 0.3.4 lost: no direction given, so flip and cut."""
     world = _World(cut_orientation=1)
     tools, _ = _tools(world)
-    message = tools._pocket({"depth": 5})
+    message = tools._pocket({"depth": 5})["message"]
     assert "auto-flipped" in message
     assert "251.3" in message          # 8000 - 7748.7
     assert len(world.tree) == 1         # the cut is kept
@@ -188,7 +188,7 @@ def test_pocket_says_why_the_volume_could_not_be_checked() -> None:
     world = _World()
     tools, _ = _tools(world)
     tools._volume_probe = lambda part, body: (None, "the measurable's Volume failed: boom")  # type: ignore[method-assign]
-    message = tools._pocket({"depth": 5})
+    message = tools._pocket({"depth": 5})["message"]
     assert message.startswith("UNVERIFIED")
     assert "the measurable's Volume failed: boom" in message
     assert "this installation" not in message

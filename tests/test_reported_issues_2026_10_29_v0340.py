@@ -382,7 +382,7 @@ def _gsd():
 
 def test_two_section_ruled_loft_appends_the_blend_once():
     tools, geoset, factory = _gsd()
-    message = tools._ruled_loft(["section_a", "section_b"], "fan_blade")
+    message = tools._ruled_loft(["section_a", "section_b"], "fan_blade")["message"]
     assert factory.blends == 1
     assert len(geoset.appended) == 1
     assert "between 2 sections" in message

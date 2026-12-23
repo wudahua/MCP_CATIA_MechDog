@@ -68,7 +68,7 @@ def _tools(first=2.200, second=32.111, probe_survives=False,
     tools._factory = lambda: factory  # type: ignore[method-assign]
     tools._get_geoset = lambda: types.SimpleNamespace(  # type: ignore[method-assign]
         AppendHybridShape=lambda shape: None)
-    tools._completed = lambda shape, name, message, geoset: message  # type: ignore[method-assign]
+    tools._completed = lambda shape, name, message, geoset: {"message": message}  # type: ignore[method-assign]
     tools._ref = lambda name, *a, **k: f"ref:{name}"  # type: ignore[method-assign]
     tools._source_length_mm = lambda name: (66.671, "measured on the sketch's 8 curves",
                                             True)  # type: ignore[method-assign]
@@ -77,7 +77,7 @@ def _tools(first=2.200, second=32.111, probe_survives=False,
     def finish(shape, name, message):
         if fail_second:
             raise RuntimeError("CATIA rejected the feature (update failed)")
-        return message
+        return {"message": message}
 
     tools._finish = finish  # type: ignore[method-assign]
     tools._curve_length_mm = (  # type: ignore[method-assign]
@@ -87,7 +87,7 @@ def _tools(first=2.200, second=32.111, probe_survives=False,
 
 def test_a_projection_made_twice_keeps_the_second_pass() -> None:
     tools, factory = _tools()
-    reply = tools._project({"element": "草图.1", "support": "Bottle"})
+    reply = tools._project({"element": "草图.1", "support": "Bottle"})["message"]
     assert len(factory.made) == 2
     assert "32.111 mm" in reply and "48.2 %" in reply
     assert "projected TWICE and kept the second" in reply
@@ -96,14 +96,14 @@ def test_a_projection_made_twice_keeps_the_second_pass() -> None:
 
 def test_the_two_passes_agreeing_is_said_instead_of_the_long_story() -> None:
     tools, _factory = _tools(first=17.783, second=17.783)
-    reply = tools._project({"element": "草图.1", "support": "Wall"})
+    reply = tools._project({"element": "草图.1", "support": "Wall"})["message"]
     assert "Both passes of this projection measured the same" in reply
     assert "projected TWICE" not in reply
 
 
 def test_a_probe_that_cannot_be_removed_is_admitted() -> None:
     tools, _factory = _tools(probe_survives=True)
-    reply = tools._project({"element": "草图.1", "support": "Bottle"})
+    reply = tools._project({"element": "草图.1", "support": "Bottle"})["message"]
     assert "could not be removed again" in reply
 
 
@@ -132,6 +132,6 @@ def test_the_low_share_warning_no_longer_sends_callers_to_translate() -> None:
     """0.3.100 told callers to move the element closer; measured, a translated
     copy lands 3.5 % where the sketch lands 48.2 %."""
     tools, _factory = _tools(first=2.200, second=2.200)
-    reply = tools._project({"element": "草图.1", "support": "Bottle"})
+    reply = tools._project({"element": "草图.1", "support": "Bottle"})["message"]
     assert "Do NOT reach for catia_gsd_translate" in reply
     assert "Move the element closer" not in reply

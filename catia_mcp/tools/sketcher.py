@@ -24,6 +24,7 @@ from catia_mcp.results import (
     CodedError,
     PreconditionRejected,
     operation_result,
+    success_result,
 )
 from catia_mcp.sketch_frames import plane_angle_frame, point_world
 from catia_mcp.topo_search import topology_reference
@@ -5391,7 +5392,10 @@ class SketcherTools:
         self, cx: float, cy: float, width: float, height: float
     ) -> str:
         hw, hh = width / 2, height / 2
-        return self._draw_rectangle(cx - hw, cy - hh, cx + hw, cy + hh)
+        message = self._draw_rectangle(cx - hw, cy - hh, cx + hw, cy + hh)
+        return success_result(
+            "catia_sketch_centered_rectangle", message,
+            data={"center": [cx, cy], "width": width, "height": height})
 
     #: CatConstraintType values, measured on B30 2026-11-14 with one fresh sketch
     #: per case (scripts/b30_v0427_probe_radius_clean.py): **7** makes a RADIUS on

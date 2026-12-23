@@ -105,7 +105,7 @@ def test_project_still_reports_success_plainly() -> None:
     length of what landed, because a projection that keeps 6 % of the element is
     still "created" and every downstream tool then measures the fragment."""
     tools = _gsd()
-    tools._finish = lambda shape, name, message: message  # type: ignore[method-assign]
+    tools._finish = lambda shape, name, message: {"message": message}  # type: ignore[method-assign]
     tools._curve_length_mm = lambda reference: 63.96  # type: ignore[method-assign]
     tools._source_length_mm = lambda name: (63.96, "outline", True)  # type: ignore[method-assign]
     tools._ref = lambda name, *a, **k: None  # type: ignore[method-assign]
@@ -113,13 +113,13 @@ def test_project_still_reports_success_plainly() -> None:
         AddNewProject=lambda a, b: types.SimpleNamespace())
     tools._get_geoset = lambda: types.SimpleNamespace(  # type: ignore[method-assign]
         AppendHybridShape=lambda shape: None)
-    tools._completed = lambda shape, name, message, geoset: message  # type: ignore[method-assign]
+    tools._completed = lambda shape, name, message, geoset: {"message": message}  # type: ignore[method-assign]
     tools.conn = types.SimpleNamespace(
         ensure_connected=lambda: None,
         get_active_part=lambda: types.SimpleNamespace(
             CreateReferenceFromObject=lambda obj: obj,
             FindObjectByName=lambda name: None))
-    reply = tools._project({"element": "草图.8", "support": "yz"})
+    reply = tools._project({"element": "草图.8", "support": "yz"})["message"]
     assert reply.startswith("Projection of '草图.8' onto 'yz' created.")
     assert "63.960 mm long" in reply
     assert "WARNING" not in reply      # the whole thing landed
@@ -129,7 +129,7 @@ def test_project_warns_when_only_part_of_the_element_landed() -> None:
     """The 2026-11-10 bottle case: 63.96 mm outline -> 4.000 mm curve, and the
     reply said only "created". Measured on B30."""
     tools = _gsd()
-    tools._finish = lambda shape, name, message: message  # type: ignore[method-assign]
+    tools._finish = lambda shape, name, message: {"message": message}  # type: ignore[method-assign]
     tools._curve_length_mm = lambda reference: 4.0  # type: ignore[method-assign]
     tools._source_length_mm = lambda name: (63.96, "outline", True)  # type: ignore[method-assign]
     tools._ref = lambda name, *a, **k: None  # type: ignore[method-assign]
@@ -137,13 +137,13 @@ def test_project_warns_when_only_part_of_the_element_landed() -> None:
         AddNewProject=lambda a, b: types.SimpleNamespace())
     tools._get_geoset = lambda: types.SimpleNamespace(  # type: ignore[method-assign]
         AppendHybridShape=lambda shape: None)
-    tools._completed = lambda shape, name, message, geoset: message  # type: ignore[method-assign]
+    tools._completed = lambda shape, name, message, geoset: {"message": message}  # type: ignore[method-assign]
     tools.conn = types.SimpleNamespace(
         ensure_connected=lambda: None,
         get_active_part=lambda: types.SimpleNamespace(
             CreateReferenceFromObject=lambda obj: obj,
             FindObjectByName=lambda name: None))
-    reply = tools._project({"element": "草图.45", "support": "Face.13"})
+    reply = tools._project({"element": "草图.45", "support": "Face.13"})["message"]
     assert reply.startswith(" WARNING")
     assert "4.000 mm" in reply and "63.960 mm" in reply
     assert "6.3 %" in reply
@@ -260,7 +260,7 @@ def test_offset_no_longer_claims_a_centroid_measurement() -> None:
 def test_offset_surface_appends_the_note_and_keeps_the_message() -> None:
     source = inspect.getsource(GSDTools._offset_surface)
     assert "_offset_side_note" in source
-    assert "return reply + self._offset_side_note" in source
+    assert "reply[\"message\"] += self._offset_side_note" in source
 
 
 # ── diagnose publishes measured ceilings, not just declarations ───────

@@ -268,7 +268,7 @@ def _pattern_tools(monkeypatch, join_raises: bool = False):
         monkeypatch.setattr(tools, "_finish", explode)
     else:
         monkeypatch.setattr(tools, "_finish",
-                            lambda shape, name, message: message)
+                            lambda shape, name, message: {"message": message})
     return tools, rotations, joins
 
 
@@ -281,7 +281,7 @@ def test_pattern_rotates_by_the_derived_step(monkeypatch):
     assert rotations == [72.0, 144.0, 216.0, 288.0]   # count-1 copies
     assert joins[0][0] == "new"
     # The reply says what the tree will look like: no single pattern node.
-    assert "no single pattern node" in reply
+    assert "no single pattern node" in reply["message"]
 
 
 def test_pattern_without_join_still_returns_the_rotations(monkeypatch):
@@ -291,7 +291,7 @@ def test_pattern_without_join_still_returns_the_rotations(monkeypatch):
 
     assert rotations == [120.0, 240.0]
     assert joins == []           # no join attempted at all
-    assert "NOT joined" in reply
+    assert "NOT joined" in reply["message"]
 
 
 def test_a_refused_join_keeps_the_rotations_and_names_the_way_out(monkeypatch):

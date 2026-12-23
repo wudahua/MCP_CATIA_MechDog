@@ -120,4 +120,26 @@ def test_helix_checks_its_own_length_against_the_analytic_one() -> None:
     body = inspect.getsource(GSDTools._helix)
     assert "AddNewHelix" in body
     assert "expected_length" in body
-    assert "math.hypot(2 * math.pi * radius, pitch)" in body
+    assert "_cone_helix_length" in body
+    helper = inspect.getsource(GSDTools._cone_helix_length)
+    assert "math.hypot(2 * math.pi * radius, pitch)" in helper
+
+
+def test_cone_helix_length_matches_the_measured_taper_values() -> None:
+    """B30 2026-12-23: AddNewHelix takes iTaperAngle in DEGREES.
+
+    Measured on R3 / pitch0.75 / height4.5 (6 turns): taper 5 deg with
+    iTaperOutward=true gave 120.6031 mm (radius grows by height*tan5),
+    with false 105.7729 mm (shrinks); -5 deg with false grows again;
+    15 deg false gave 90.4917 mm; no taper 113.1868 mm.
+    """
+    assert GSDTools._cone_helix_length(3.0, 4.5, 0.75, 0.0, False) == pytest.approx(113.1868, abs=1e-4)
+    assert GSDTools._cone_helix_length(3.0, 4.5, 0.75, 5.0, True) == pytest.approx(120.6031, abs=1e-4)
+    assert GSDTools._cone_helix_length(3.0, 4.5, 0.75, 5.0, False) == pytest.approx(105.7729, abs=1e-4)
+    assert GSDTools._cone_helix_length(3.0, 4.5, 0.75, -5.0, False) == pytest.approx(120.6031, abs=1e-4)
+    assert GSDTools._cone_helix_length(3.0, 4.5, 0.75, 15.0, False) == pytest.approx(90.4917, abs=1e-4)
+    # 0.3.195 passed radians where CATIA reads degrees; the source must not
+    # convert the taper to radians again.
+    body = inspect.getsource(GSDTools._helix)
+    assert "taper = math.radians" not in body
+    assert "taper_degree" in body

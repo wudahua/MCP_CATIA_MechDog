@@ -139,7 +139,7 @@ def test_the_reply_says_the_name_had_to_change():
     tools._safe_update = lambda shape: updated.append(shape)
     geoset = _HybridBody("GSD_Set", [])
     shape = _Elem("Multi-sections Surface.1")
-    message = tools._completed(shape, "P", "Surface created.", geoset)
+    message = tools._completed(shape, "P", "Surface created.", geoset)["message"]
     assert shape.Name == "P.2"
     assert "already taken" in message and "'P.2'" in message
     assert updated == [shape]
@@ -158,7 +158,7 @@ def test_a_free_name_is_kept_as_given():
     tools._safe_update = lambda shape: None
     geoset = _HybridBody("GSD_Set", [])
     shape = _Elem("x")
-    message = tools._completed(shape, "P", "Surface created.", geoset)
+    message = tools._completed(shape, "P", "Surface created.", geoset)["message"]
     assert shape.Name == "P"
     assert "already taken" not in message
 

@@ -408,6 +408,33 @@ def reject_validation(*, tool: str, message: str, code: str,
     return payload
 
 
+def success_result(
+    tool: str,
+    message: str,
+    *,
+    data: dict[str, Any] | None = None,
+    modified: bool | None = True,
+    code: str = "OK",
+) -> dict[str, Any]:
+    """The one shape for a tool that succeeded: the operation envelope.
+
+    0.3.202. The 2026-12-23 acceptance report (P2, ten versions open)
+    counted 29 tools that answered SUCCESS as bare text while every
+    refusal came back as an envelope, so a caller had to special-case
+    the two paths. Building the success envelope in one helper keeps
+    ok/code/tool/message/data/effects in the same keys as a failure;
+    the sentence stays in `message` unchanged.
+    """
+    return operation_result(
+        tool=tool,
+        ok=True,
+        code=code,
+        message=message,
+        data=data or {},
+        modified=modified,
+    )
+
+
 def operation_result(
     *,
     tool: str,

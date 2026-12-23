@@ -81,6 +81,177 @@ def test_component_path_still_asks_for_a_session(server_without_catia):
     assert result.structuredContent["data"]["failure_stage"] == "connect"
 
 
+def _walk_without_nested(node):
+    """ast.walk that does not descend into nested functions or lambdas."""
+    import ast
+
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        current = stack.pop()
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                ast.Lambda, ast.ClassDef)):
+            continue
+        yield current
+        stack.extend(ast.iter_child_nodes(current))
+
+
+def _returns_of(fn):
+    import ast
+
+    return [node for node in _walk_without_nested(fn)
+            if isinstance(node, ast.Return) and node.value is not None]
+
+
+def bare_tools(tools_dir, skip=("planner",)) -> set[str]:
+    """Tool names whose success path can answer in a bare string.
+
+    This is the P2 ratchet of 0.3.191, rebuilt in 0.3.202 after the 2026-12-22
+    and 2026-12-23 acceptance reports showed the first version walked only ONE
+    delegation level: `execute -> _target` was inspected, `_target -> _helper`
+    was not, so the repo's main two-level shape (`execute -> _finish ->
+    _completed` in gsd.py, `execute -> _fillet -> _fillet_many ->
+    _apply_fillets` in part_design.py) was completely outside its view. A probe
+    tool `execute -> _a -> _b -> json.dumps({"ok": True})` passed CI for ten
+    versions (0.3.191 .. 0.3.201).
+
+    Now it follows `self.<method>()` recursively (visited set, depth limit 8),
+    and it also resolves what a returned local NAME was assigned from, plus
+    `operation_result(...)` / `success_result(...)` calls as dict envelopes -
+    without that last part the tools converted to the operation envelope in
+    0.3.202 would still have been classified bare or would have been invisible.
+
+    A tool is counted as BARE when one of its success returns is a string (an
+    f-string, a constant, `json.dumps`, a `return <name>` whose assignments are
+    strings) and NO return on the path produces a dict (a dict literal or an
+    operation_result / success_result call).
+    """
+    import ast
+    from pathlib import Path
+
+    tools_dir = Path(tools_dir)
+    envelope_calls = {"operation_result", "success_result"}
+    bare: set[str] = set()
+
+    def classify(expr, fn, methods, seen, depth):
+        if expr is None or depth > 8:
+            return False, False
+        if isinstance(expr, ast.Dict):
+            return True, False
+        if isinstance(expr, ast.JoinedStr):
+            return False, True
+        if isinstance(expr, ast.Constant):
+            return (False, True) if isinstance(expr.value, str) else (False, False)
+        if isinstance(expr, ast.IfExp):
+            left = classify(expr.body, fn, methods, seen, depth)
+            right = classify(expr.orelse, fn, methods, seen, depth)
+            return left[0] or right[0], left[1] or right[1]
+        if isinstance(expr, ast.BinOp):
+            left = classify(expr.left, fn, methods, seen, depth)
+            right = classify(expr.right, fn, methods, seen, depth)
+            return left[0] or right[0], left[1] or right[1]
+        if isinstance(expr, ast.Tuple):
+            has_dict = has_str = False
+            for element in expr.elts:
+                d, s = classify(element, fn, methods, seen, depth)
+                has_dict |= d
+                has_str |= s
+            return has_dict, has_str
+        if isinstance(expr, ast.NamedExpr):
+            return classify(expr.value, fn, methods, seen, depth)
+        if isinstance(expr, ast.Call):
+            func = expr.func
+            if isinstance(func, ast.Name):
+                if func.id in envelope_calls:
+                    return True, False
+                if func.id == "dumps":
+                    return False, True
+                return False, False
+            if isinstance(func, ast.Attribute):
+                if (isinstance(func.value, ast.Name)
+                        and func.value.id == "self" and func.attr != "execute"):
+                    if func.attr in methods:
+                        return classify_method(func.attr, methods, seen, depth + 1)
+                    return False, False
+                if func.attr in envelope_calls:
+                    return True, False
+                if func.attr == "dumps":
+                    return False, True
+                return False, False
+            return False, False
+        if isinstance(expr, ast.Name):
+            has_dict = has_str = False
+            for node in _walk_without_nested(fn):
+                targets, value = [], None
+                if isinstance(node, ast.Assign):
+                    targets, value = node.targets, node.value
+                elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                    targets, value = [node.target], node.value
+                elif isinstance(node, ast.AugAssign):
+                    targets, value = [node.target], node.value
+                for target in targets:
+                    if (isinstance(target, ast.Name) and target.id == expr.id
+                            and value is not None):
+                        d, s = classify(value, fn, methods, seen, depth + 1)
+                        has_dict |= d
+                        has_str |= s
+            return has_dict, has_str
+        return False, False
+
+    def classify_method(name, methods, seen, depth):
+        if name in seen or depth > 8:
+            return False, False
+        fn = methods.get(name)
+        if fn is None:
+            return False, False
+        has_dict = has_str = False
+        for node in _returns_of(fn):
+            d, s = classify(node.value, fn, methods, seen | {name}, depth)
+            has_dict |= d
+            has_str |= s
+        return has_dict, has_str
+
+    for path in sorted(tools_dir.glob("*.py")):
+        if path.stem in skip:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+            methods = {f.name: f for f in cls.body if isinstance(f, ast.FunctionDef)}
+            execute = methods.get("execute")
+            if execute is None:
+                continue
+            for node in ast.walk(execute):
+                if not isinstance(node, ast.match_case):
+                    continue
+                names: list[str] = []
+                pattern = node.pattern
+                if (isinstance(pattern, ast.MatchValue)
+                        and isinstance(pattern.value, ast.Constant)
+                        and isinstance(pattern.value.value, str)):
+                    names = [pattern.value.value]
+                elif isinstance(pattern, ast.MatchOr):
+                    for option in pattern.patterns:
+                        if (isinstance(option, ast.MatchValue)
+                                and isinstance(option.value, ast.Constant)
+                                and isinstance(option.value.value, str)):
+                            names.append(option.value.value)
+                for tool_name in names:
+                    target = None
+                    for stmt in ast.walk(ast.Module(body=node.body, type_ignores=[])):
+                        if isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call):
+                            func = stmt.value.func
+                            if (isinstance(func, ast.Attribute)
+                                    and isinstance(func.value, ast.Name)
+                                    and func.value.id == "self"):
+                                target = func.attr
+                                break
+                    if target and target in methods:
+                        has_dict, has_str = classify_method(
+                            target, methods, frozenset(), 0)
+                        if has_str and not has_dict:
+                            bare.add(tool_name)
+    return bare
+
+
 def test_no_tool_dispatch_returns_bare_text() -> None:
     """The ratchet P2 asks for: no NEW tool may answer success as bare text.
 
@@ -91,104 +262,70 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
     `catia_face_loops` (fixed 0.3.178) and `catia_relative_placement` (fixed
     0.3.190) shipped the defect.
 
-    A naive version of this test scanned `execute` for `return json.dumps(`
-    and passed while 76 of 162 tools still answered in bare strings, because
-    almost every tool returns `self._something()` and the string is built one
-    call down. It was a guard that could not fail, which is worse than none:
-    it said the property held. This version follows the dispatch table to the
-    method and reads THAT method's return shape, and holds the 76 that predate
-    the rule to a baseline. New tools have no baseline entry, so any new one
-    that returns a bare string fails here.
+    The first version of this test followed ONE delegation level and read only
+    literal returns in the target method. The 2026-12-22 and 2026-12-23
+    acceptance reports injected `execute -> _a -> _b -> json.dumps({"ok": True})`
+    and it passed for ten versions; 29 real tools (all GSD builders, pocket,
+    fillet, chamfer, replace_component, ...) were outside its view. In 0.3.202
+    `bare_tools()` walks `self.<method>()` recursively and resolves local names
+    and envelope calls; 26 of the 29 were converted to the operation envelope,
+    the rest are listed in BASELINE with the legacy bare-text tools.
+
+    BASELINE is the debt this repo still carries (111 tools that answer in bare
+    text before the rule existed, including the 76 originally pinned). New tools
+    have no entry: any new one that answers in a bare string fails here.
     """
-    import ast
     from pathlib import Path
 
     # Tools that answered in bare text before the rule existed, pinned so the
     # ratchet cannot slip: convert one and delete its line (the test below
     # fails on a stale entry, so the list cannot grow out of date).
     BASELINE = frozenset({
-        "catia_add_new_part", "catia_angle_constraint", "catia_apply_design_table",
-        "catia_boolean", "catia_check_surface", "catia_coincidence_constraint",
-        "catia_copy_component", "catia_create_parameter", "catia_delete_relation",
+        "catia_activate_document", "catia_add_new_part", "catia_angle_constraint",
+        "catia_apply_design_table", "catia_boolean", "catia_chamfer",
+        "catia_check_surface", "catia_circ_pattern", "catia_close_document",
+        "catia_coincidence_constraint", "catia_copy_component",
+        "catia_create_design_table", "catia_create_parameter",
+        "catia_create_sketch", "catia_delete_body", "catia_delete_relation",
         "catia_diagnose", "catia_draft", "catia_drawing_add_dimension",
-        "catia_drawing_add_table", "catia_drawing_add_text",
-        "catia_drawing_generate_dimensions", "catia_drawing_list_dimensions",
-        "catia_drawing_list_view_geometry", "catia_fit_all",
-        "catia_fix_constraint", "catia_get_active_document_info",
-        "catia_get_bounding_box", "catia_get_color",
-        "catia_get_component_transform", "catia_get_extreme_point",
-        "catia_get_inertia", "catia_get_parameters", "catia_groove",
-        "catia_gsd_circ_pattern", "catia_gsd_close_surface",
+        "catia_drawing_add_frame", "catia_drawing_add_table",
+        "catia_drawing_add_text", "catia_drawing_add_view",
+        "catia_drawing_detail_view", "catia_drawing_generate_dimensions",
+        "catia_drawing_list_dimensions", "catia_drawing_list_view_geometry",
+        "catia_drawing_projection_view", "catia_drawing_section_view",
+        "catia_drawing_set_sheet", "catia_edit_pad", "catia_export",
+        "catia_fillet", "catia_fit_all", "catia_fix_constraint",
+        "catia_get_active_document_info", "catia_get_bounding_box",
+        "catia_get_color", "catia_get_component_transform",
+        "catia_get_extreme_point", "catia_get_inertia", "catia_get_parameters",
+        "catia_groove", "catia_gsd_close_surface", "catia_gsd_create_geoset",
         "catia_gsd_list_elements", "catia_gsd_set_active_geoset",
         "catia_gsd_splines", "catia_gsd_thick_surface", "catia_hole",
         "catia_list_bodies", "catia_list_components", "catia_list_constraints",
         "catia_list_documents", "catia_list_edges", "catia_list_faces",
-        "catia_list_features", "catia_list_relations", "catia_measure_distance",
+        "catia_list_features", "catia_list_relations", "catia_measure_deviation",
+        "catia_measure_distance", "catia_mirror", "catia_move_body",
         "catia_move_component", "catia_new_body", "catia_new_drawing",
-        "catia_new_sheetmetal", "catia_offset_constraint", "catia_open_document",
-        "catia_pad", "catia_read_drawing", "catia_rename_component",
-        "catia_save_document", "catia_set_active_body",
+        "catia_new_part", "catia_new_product", "catia_new_sheetmetal",
+        "catia_offset_constraint", "catia_open_document", "catia_pad",
+        "catia_read_drawing", "catia_rect_pattern", "catia_rename_component",
+        "catia_reorder_feature", "catia_save_as_copy", "catia_save_document",
+        "catia_screenshot", "catia_set_active_body", "catia_set_color",
         "catia_set_component_transform", "catia_set_constraint_value",
         "catia_set_formula", "catia_set_parameter", "catia_set_part_number",
         "catia_set_view", "catia_set_visibility", "catia_shaft",
         "catia_shape_audit", "catia_sheetmetal_parameters", "catia_shell",
-        "catia_sketch_circle", "catia_sketch_constraint", "catia_sketch_edit",
-        "catia_sketch_get_geometry", "catia_sketch_line", "catia_sketch_point",
-        "catia_sketch_rectangle", "catia_surface_probe", "catia_text_strokes",
-        "catia_thickness", "catia_update_part",
+        "catia_sketch_arc", "catia_sketch_circle", "catia_sketch_constraint",
+        "catia_sketch_copy", "catia_sketch_delete_element", "catia_sketch_edit",
+        "catia_sketch_ellipse", "catia_sketch_get_geometry", "catia_sketch_line",
+        "catia_sketch_point", "catia_sketch_profile", "catia_sketch_rectangle",
+        "catia_sketch_strokes", "catia_solid_loft", "catia_split_solid",
+        "catia_surface_probe", "catia_text_strokes", "catia_thickness",
+        "catia_update_part", "catia_user_pattern",
     })
 
     tools_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools"
-    bare: set[str] = set()
-
-    def return_shapes(fn: ast.FunctionDef) -> tuple[bool, bool]:
-        has_dict = has_str = False
-        for node in ast.walk(fn):
-            if not isinstance(node, ast.Return) or node.value is None:
-                continue
-            value = node.value
-            if isinstance(value, ast.Dict):
-                has_dict = True
-            elif isinstance(value, (ast.JoinedStr,)):
-                has_str = True
-            elif isinstance(value, ast.Constant) and isinstance(value.value, str):
-                has_str = True
-            elif (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
-                  and value.func.attr == "dumps"):
-                has_str = True
-        return has_dict, has_str
-
-    for path in sorted(tools_dir.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
-            execute = next((f for f in cls.body
-                            if isinstance(f, ast.FunctionDef) and f.name == "execute"), None)
-            if execute is None:
-                continue
-            methods = {f.name: f for f in cls.body if isinstance(f, ast.FunctionDef)}
-            # Walk the match/case dispatch to pair a tool name with the method
-            # it returns.
-            for node in ast.walk(execute):
-                if not isinstance(node, getattr(ast, "match_case", ())) :
-                    continue
-                pattern = node.pattern
-                if not (isinstance(pattern, ast.MatchValue)
-                        and isinstance(pattern.value, ast.Constant)):
-                    continue
-                tool_name = pattern.value.value
-                target = None
-                for stmt in ast.walk(ast.Module(body=node.body, type_ignores=[])):
-                    if isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Call):
-                        fn = stmt.value.func
-                        if (isinstance(fn, ast.Attribute)
-                                and isinstance(fn.value, ast.Name)
-                                and fn.value.id == "self"):
-                            target = fn.attr
-                            break
-                if target and target in methods:
-                    has_dict, has_str = return_shapes(methods[target])
-                    if has_str and not has_dict:
-                        bare.add(tool_name)
+    bare = bare_tools(tools_dir)
 
     new_offenders = sorted(bare - BASELINE)
     assert not new_offenders, (
@@ -201,6 +338,51 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
     assert not stale, (
         "these baseline entries now answer in an envelope — delete them from "
         "BASELINE so the ratchet stays accurate:\n  " + "\n  ".join(stale))
+
+
+def test_two_level_delegation_probe_is_caught(tmp_path) -> None:
+    """The blind spot the 2026-12-22 report reproduced on 0.3.200, as a test.
+
+    A tool that delegates TWO levels down (`execute -> _a -> _b -> json.dumps`)
+    answered bare text while the one-level guard said 1 passed. This drives the
+    SAME analysis the ratchet uses against a probe file, so the guard cannot go
+    blind again: the bare probe must be found, and a control that returns the
+    operation envelope must not be.
+    """
+    probe = tmp_path / "probe_tools.py"
+    probe.write_text(
+        "import json\n"
+        "from catia_mcp.results import success_result\n"
+        "class ProbeTools:\n"
+        "    def execute(self, name, arguments):\n"
+        "        match name:\n"
+        "            case 'catia_zzz_probe_bare':\n"
+        "                return self._a()\n"
+        "            case 'catia_zzz_probe_three_deep':\n"
+        "                return self._level1()\n"
+        "            case 'catia_zzz_probe_envelope':\n"
+        "                return self._control()\n"
+        "    def _a(self):\n"
+        "        return self._b()\n"
+        "    def _b(self):\n"
+        "        return json.dumps({'ok': True})\n"
+        "    def _level1(self):\n"
+        "        return self._level2()\n"
+        "    def _level2(self):\n"
+        "        return self._level3()\n"
+        "    def _level3(self):\n"
+        "        return 'done'\n"
+        "    def _control(self):\n"
+        "        return success_result('catia_zzz_probe_envelope', 'done')\n",
+        encoding="utf-8",
+    )
+    found = bare_tools(tmp_path)
+    assert "catia_zzz_probe_bare" in found, (
+        "a two-level delegation returning json.dumps() must be caught - this "
+        "is the exact probe that passed CI from 0.3.191 to 0.3.201")
+    assert "catia_zzz_probe_three_deep" in found
+    assert "catia_zzz_probe_envelope" not in found, (
+        "the operation envelope control must not be flagged")
 
 
 def test_planner_envelope_is_the_one_exception_and_it_is_a_dict() -> None:

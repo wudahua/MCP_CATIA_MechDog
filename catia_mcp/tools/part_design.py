@@ -15,7 +15,8 @@ from typing import Any
 
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.update_errors import describe, failing_elements
-from catia_mcp.results import CodedError, FeatureRejected, PreconditionRejected
+from catia_mcp.results import (CodedError, FeatureRejected, PreconditionRejected,
+                               operation_result, success_result)
 from catia_mcp import sketch_frames
 from catia_mcp.sketch_frames import BASES, frame_of, point_world
 from catia_mcp.results import ArgumentOutOfRange, ArgumentRejected
@@ -5218,7 +5219,7 @@ class PartDesignTools:
                 # Unreachable while _settle and this measurement agree, but a
                 # race between them would otherwise report a success for a cut
                 # that did nothing.
-                return (
+                message = (
                     f"FEATURE_NO_EFFECT: pocket '{pocket.Name}' was created in "
                     f"the tree but removed no material"
                     + (" in the requested direction" if explicit_direction
@@ -5226,6 +5227,11 @@ class PartDesignTools:
                     + f" (volume stayed {before:.1f} mm3). Check that the "
                     "profile intersects the solid."
                 )
+                return operation_result(
+                    tool="catia_pocket", ok=False, code="FEATURE_NO_EFFECT",
+                    message=message, modified=False,
+                    data={"feature": str(pocket.Name),
+                          "volume_before_mm3": before})
             flip_note = (" (the requested side had no material, so the cut was "
                          "auto-flipped - catia_pad has always behaved this way)"
                          if flipped else "")
@@ -5257,19 +5263,25 @@ class PartDesignTools:
                 outcome += self._verify_insertion(
                     part, body, [pocket] + ([mirror] if mirror is not None else []),
                     insert)
-            return outcome + append_note
+            return success_result(
+                "catia_pocket", outcome + append_note,
+                data={"feature": str(pocket.Name),
+                      "mirror": str(mirror.Name) if mirror is not None else None,
+                      "removed_mm3": round(float(removed), 4)})
         # No volume, no verdict: say which measurement failed rather than
         # blaming "this installation" for a cut the same session may verify on
         # the next call. A raised update next to an unreadable volume is a
         # refusal, not an ok:true - see _unverified.
         extent = self._pocket_extent(through_all, depth, symmetric)
         why = volume_note or "the volume came back empty"
-        return self._unverified(
+        verdict = self._unverified(
             "pocket", str(pocket.Name), extent, why, update_error,
             ["catia_close_sketch on the profile: an open outline or one that "
              "crosses itself is the usual reason a cut will not rebuild",
              "a through_all cut whose sketch sits on a datum plane can come back "
              "empty while the same profile cuts with an explicit depth"])
+        return success_result("catia_pocket", verdict, code="UNVERIFIED",
+                              data={"feature": str(pocket.Name)})
 
     @staticmethod
     def _midplane_topology_note(mirror: Any) -> str:
@@ -5407,10 +5419,14 @@ class PartDesignTools:
                    and after is not None else "an unmeasured amount")
         placed = (self._verify_insertion(part, body, [pocket], insert)
                   if insert is not None else "")
-        return (f"Pocket created: {first_side:.3f} mm one way + "
-                f"{second_side:.3f} mm the other (total "
-                f"{first_side + second_side:.3f} mm), removed {removed}. Feature: "
-                f"'{pocket.Name}'{placed}{append_note}")
+        message = (f"Pocket created: {first_side:.3f} mm one way + "
+                   f"{second_side:.3f} mm the other (total "
+                   f"{first_side + second_side:.3f} mm), removed {removed}. Feature: "
+                   f"'{pocket.Name}'{placed}{append_note}")
+        return success_result("catia_pocket", message,
+                              data={"feature": str(pocket.Name),
+                                    "limit1_mm": first_side,
+                                    "limit2_mm": second_side})
 
     def _material_offset_hint(self, sketch: Any, name: str | None = None) -> str:
         """Where the material is along this sketch's normal, when a cut finds none.

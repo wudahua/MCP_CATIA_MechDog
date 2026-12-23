@@ -357,9 +357,9 @@ def test_replace_component_rebuilds_at_the_same_pose_and_removes_the_old(
                                                   [0.0, 1.0, 0.0],
                                                   [0.0, 0.0, 1.0]]
     assert old not in product.Products.items          # removed
-    assert "P01.2" in reply
-    assert "CONSTRAINT" in reply.upper()
-    assert "catia_save_document" in reply
+    assert "P01.2" in reply["message"]
+    assert "CONSTRAINT" in reply["message"].upper()
+    assert "catia_save_document" in reply["message"]
 
 
 def test_replace_component_refuses_a_missing_file(monkeypatch):

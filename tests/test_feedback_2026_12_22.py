@@ -120,8 +120,8 @@ def test_replacing_a_non_last_component_reports_the_order_change(tmp_path):
     reply = tools.execute("catia_replace_component", {
         "component_name": "A.1", "file_path": path, "keep_name": True})
 
-    assert "TREE ORDER CHANGED" in reply
-    assert "catia_colorize_assembly" in reply
+    assert "TREE ORDER CHANGED" in reply["message"]
+    assert "catia_colorize_assembly" in reply["message"]
     # It really moved: A is now last (measured order with the same fake).
     assert [c.Name for c in products.items] == ["B.1", "C.1", "A.1"]
 
@@ -134,7 +134,7 @@ def test_replacing_the_last_component_does_not_claim_an_order_change(tmp_path):
     reply = tools.execute("catia_replace_component", {
         "component_name": "B.1", "file_path": path, "keep_name": True})
 
-    assert "TREE ORDER CHANGED" not in reply
+    assert "TREE ORDER CHANGED" not in reply["message"]
     assert [c.Name for c in products.items] == ["A.1", "B.1"]
 
 
@@ -143,8 +143,8 @@ def test_batch_reply_carries_the_tree_order_flag(tmp_path):
     products = _Products([_component("A.1", path), _component("B.1", path)])
     tools = _tools(products)
 
-    reply = json.loads(tools.execute("catia_replace_component", {
-        "component_name": ["A.1"], "file_path": path, "keep_name": True}))
+    reply = tools.execute("catia_replace_component", {
+        "component_name": ["A.1"], "file_path": path, "keep_name": True})["data"]
     assert reply["tree_order_changed"] is True
     assert reply["components"][0]["tree_index_before"] == 1
     assert reply["components"][0]["tree_index_after"] == 2
@@ -159,9 +159,9 @@ def test_file_path_map_repairs_broken_instances_of_two_parts_in_one_call(tmp_pat
                           _Broken("P02_Lid.1")])
     tools = _tools(products)
 
-    reply = json.loads(tools.execute("catia_replace_component", {
+    reply = tools.execute("catia_replace_component", {
         "file_path_map": {"P01_Base": path_a, "P02_Lid.1": path_b},
-        "keep_name": True}))
+        "keep_name": True})["data"]
 
     assert reply["broken_before"] == 2
     assert reply["repaired"] == 2
@@ -179,8 +179,8 @@ def test_file_path_map_reports_unmatched_broken_instances_by_name(tmp_path):
     products = _Products([_Broken("P01_Base.1"), _Broken("P09_Mystery.1")])
     tools = _tools(products)
 
-    reply = json.loads(tools.execute("catia_replace_component", {
-        "file_path_map": {"P01_Base": path_a}, "keep_name": True}))
+    reply = tools.execute("catia_replace_component", {
+        "file_path_map": {"P01_Base": path_a}, "keep_name": True})["data"]
 
     assert reply["repaired"] == 1
     assert reply["unmatched"] == ["P09_Mystery.1"]
@@ -216,8 +216,8 @@ def test_file_path_map_with_no_broken_instance_changes_nothing(tmp_path):
     products = _Products([_component("A.1", path)])
     tools = _tools(products)
 
-    reply = json.loads(tools.execute("catia_replace_component", {
-        "file_path_map": {"A": path}}))
+    reply = tools.execute("catia_replace_component", {
+        "file_path_map": {"A": path}})["data"]
     assert reply["broken_before"] == 0
     assert reply["repaired"] == 0
     assert products.added == 0

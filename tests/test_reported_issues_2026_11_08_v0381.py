@@ -420,6 +420,7 @@ def test_replace_reports_the_reference_it_read_back(tmp_path):
 
     reply = tools.execute("catia_replace_component",
                           {"component_name": "P05.1", "file_path": str(target)})
+    reply = reply["message"]
     assert "read back, not assumed" in reply, reply
     assert str(target) in reply
     assert "not saved yet" in reply.lower()

@@ -163,9 +163,9 @@ def test_a_batch_takes_the_old_names_back(tmp_path):
     products = _Products([_component(f"P05.{i}", path) for i in (1, 2, 3)])
     tools = _tools(products)
 
-    reply = json.loads(tools.execute("catia_replace_component",
-                                     {"component_name": ["P05.1", "P05.2", "P05.3"],
-                                      "file_path": path, "keep_name": True}))
+    reply = tools.execute("catia_replace_component",
+                        {"component_name": ["P05.1", "P05.2", "P05.3"],
+                         "file_path": path, "keep_name": True})["data"]
     assert (reply["count"], reply["replaced"], reply["failed"]) == (3, 3, 0)
     assert [c["replaced_by"] for c in reply["components"]] == ["P05.1", "P05.2", "P05.3"]
     assert all(c["name_kept"] for c in reply["components"])
@@ -180,9 +180,9 @@ def test_without_keep_name_the_name_is_not_taken_back(tmp_path):
     products = _Products([_component(f"P05.{i}", path) for i in (1, 2)])
     tools = _tools(products)
 
-    reply = json.loads(tools.execute("catia_replace_component",
-                                     {"component_name": ["P05.1", "P05.2"],
-                                      "file_path": path}))
+    reply = tools.execute("catia_replace_component",
+                        {"component_name": ["P05.1", "P05.2"],
+                         "file_path": path})["data"]
     assert all(not c["name_kept"] for c in reply["components"])
     assert [c["replaced_by"] for c in reply["components"]] == ["NEW.1", "NEW.2"]
     assert reply["keep_name"] is False
@@ -278,7 +278,7 @@ def test_the_single_reply_says_the_name_was_set_back_and_read(tmp_path):
 
     reply = tools.execute("catia_replace_component",
                           {"component_name": "P05.1", "file_path": path,
-                           "keep_name": True})
+                           "keep_name": True})["message"]
     assert "replaced IN PLACE" in reply
     assert "'NEW.1'" in reply and "'P05.1'" in reply
     assert "read back" in reply
@@ -295,7 +295,7 @@ def test_a_name_catia_does_not_take_is_reported_not_assumed(tmp_path):
 
     reply = tools.execute("catia_replace_component",
                           {"component_name": "P05.1", "file_path": path,
-                           "keep_name": True})
+                           "keep_name": True})["message"]
     assert "was NOT restored" in reply
     assert "CATIA kept 'NEW.1' instead of 'P05.1'" in reply
     assert "catia_rename_component" in reply

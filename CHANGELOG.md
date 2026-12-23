@@ -2,6 +2,76 @@
 
 All notable changes to this project are documented here.
 
+## [0.3.202] — 2026-12-23 · the shared guard learns two-level delegation; 26 tools get the operation envelope
+
+The 2026-12-22 and 2026-12-23 acceptance reports (P2, open since 0.3.191) showed
+`tests/test_server_gate_offline_tools_2026_12_12.py::test_no_tool_dispatch_returns_bare_text`
+walked only ONE delegation level and read only literal returns, so the repo's
+two-level shape (`execute -> _finish -> _completed`, `execute -> _fillet ->
+_fillet_many -> _apply_fillets`) was outside its view: an injected
+`execute -> _a -> _b -> json.dumps({"ok": True})` probe passed CI for ten
+versions, and 29 real tools answered success as bare text while every refusal
+came back as an envelope.
+
+### The guard: recursive, alias-aware, with a negative-injection test
+
+`bare_tools()` in the test file follows `self.<method>()` recursively (visited
+set, depth limit 8), resolves `return <name>` through the assignments in the
+function, and counts `operation_result(...)` / `success_result(...)` as dict
+envelopes. `test_two_level_delegation_probe_is_caught` drives the same analysis
+against a probe file: a two-level and a three-level bare probe must be found,
+and the operation-envelope control must not.
+
+The first run with the stricter analysis found 111 bare tools: the 76 the weaker
+guard pinned (minus `catia_gsd_circ_pattern`, now an envelope), the 29 reported
+ones, and 33 legacy tools (catia_new_part, catia_create_sketch, catia_sketch_arc,
+catia_export, ...) that were bare all along and invisible to the one-level scan.
+BASELINE is now those 111 names; new tools still have no entry.
+
+### 26 of the 29 reported tools now return the operation envelope
+
+Success replies of these tools return `{ok, code, tool, message, data, ...}`
+(server turns it into structuredContent + JSON text; the sentence is unchanged):
+- 21 reported GSD builders, plus 7 GSD builders the old guard could not see
+  either (plane_angle, spline, project, heal, spine, fill, offset_surface) and
+  `catia_gsd_circ_pattern` (was in BASELINE): all through `_finish`/`_completed`;
+- `catia_pocket`, `catia_add_component`, `catia_freeze_assembly`,
+  `catia_replace_component` (single / batch / file_path_map),
+  `catia_sketch_centered_rectangle`.
+
+`catia_freeze_assembly(mode='restore')` and `catia_replace_component` publish
+`ok: false` when any entry failed (partial success is a failure state). Three
+tools remain bare and stay in BASELINE: `catia_fillet`, `catia_chamfer`,
+`catia_circ_pattern` (their shared `_apply_fillets` path is 450 lines of
+string-joining; left for a separate change).
+
+### P3-1 · catia_helix taper: a unit bug behind the analytic mismatch
+
+Measured on B30 2026-12-23: `AddNewHelix` takes iTaperAngle in DEGREES, but
+0.3.195 passed radians, so `taper_angle=5` built a 0.0873-degree taper
+(113.0577 mm). Passing degrees builds the real cone: 5 deg with
+iTaperOutward=true -> 120.6031 mm, false -> 105.7729 mm; 15 deg false ->
+90.4917 mm; -5 deg false -> 120.6031 mm. The analytic length is now the conical
+integral F(r) = r/2*sqrt(a+b r^2) + a/(2 sqrt(b)) * ln(sqrt(b) r + sqrt(a+b r^2))
+with the radius change height*tan(taper) toward outward; all five measured
+cases match to 4 decimals. Pinned in tests/test_helix_and_sweep_cut_2026_12_16.py.
+
+### P3-2 · file_path_map scope is stated as top-level only
+
+`catia_replace_component(file_path_map=...)` walks `product.Products` like
+`catia_list_components` and does not descend into nested sub-assemblies; the
+schema description and the reply (`note` + `"scope": "top_level"`) now say so.
+
+### P3-3 · release assets carry .sha256 again
+
+v0.3.201 uploaded only the zip; v0.3.202 publishes the zip AND its
+`.zip.sha256` asset, so three-source verification works as before.
+
+### Tests
+
+3045 passed (was 3043): +1 guard negative-injection test, +1 cone-helix length
+test; 31 existing tests updated to read the envelope's message/data.
+
 ## [0.3.201] — 2026-12-23 · four MCP defects met while building Sport_Glasses_v0161 from its TXT
 
 The 2026-12-23 modelling run (Sport_Glasses_v0161, frame + two lenses, 3 solids

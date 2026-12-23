@@ -24,7 +24,8 @@ from catia_mcp import dialogs, fidelity
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.sketch_frames import ORIGIN_AXIS, plane_angle_frame, point_world
 from catia_mcp.results import (ArgumentOutOfRange, ArgumentRejected,
-                               CodedError, PreconditionRejected)
+                               CodedError, PreconditionRejected,
+                               operation_result)
 from catia_mcp.topo_search import search_topology, topology_cells
 
 # Origin plane aliases (same convention as sketcher.py)
@@ -465,6 +466,9 @@ class GSDTools:
         # The names of those points, so the feature built from them can be
         # deleted together with them (catia_delete_feature cascade=true).
         self._coordinate_point_names: list[str] = []
+        # The tool name of the current execute() call, so the shared
+        # success-envelope helper answers with the actual tool name.
+        self._current_tool: str | None = None
 
     # ────────────────────────────────────────────────────────────
     # Tool definitions
@@ -3083,6 +3087,7 @@ class GSDTools:
     # ────────────────────────────────────────────────────────────
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
+        self._current_tool = tool_name
         arguments = _normalise_arguments(tool_name, arguments)
         problem = _missing_key_error(tool_name, arguments)
         if problem:
@@ -3735,7 +3740,7 @@ class GSDTools:
                 f"from the tree: {e}"
             ) from e
 
-    def _finish(self, shape: Any, name: str | None, message: str) -> str:
+    def _finish(self, shape: Any, name: str | None, message: str) -> dict[str, Any]:
         """Append a hybrid shape to the active geoset, rename, update, refresh."""
         geoset = self._get_geoset()
         geoset.AppendHybridShape(shape)
@@ -3822,7 +3827,7 @@ class GSDTools:
         return candidate, True
 
     def _completed(self, shape: Any, name: str | None, message: str,
-                   geoset: Any) -> str:
+                   geoset: Any) -> dict[str, Any]:
         """Rename / update / refresh an element that is ALREADY in the geoset.
 
         ``_finish`` is ``AppendHybridShape`` + this. The split exists because an
@@ -3872,7 +3877,25 @@ class GSDTools:
                 pass
             self._coordinate_point_names = []
         self.conn.refresh_display()
-        return f"{message} Element: '{shape.Name}' in geometrical set '{geoset.Name}'"
+        # 0.3.202: GSD build tools used to answer in bare text, so a client got
+        # no ok/code and structuredContent=None on success while a refusal came
+        # back as an envelope. The 2026-12-23 acceptance report (P2, ten
+        # versions open) counted 21 GSD tools outside the shared guard: its AST
+        # walked one delegation level and `execute -> _finish -> _completed` is
+        # two. One helper now returns the operation envelope for every builder;
+        # the sentence stays in `message` unchanged.
+        return operation_result(
+            tool=self._current_tool or "unknown",
+            ok=True,
+            code="OK",
+            message=f"{message} Element: '{shape.Name}' in geometrical set '{geoset.Name}'",
+            modified=True,
+            data={
+                "element": str(shape.Name),
+                "geometrical_set": str(geoset.Name),
+            },
+        )
+
 
     # ────────────────────────────────────────────────────────────
     # Geoset management
@@ -4165,7 +4188,8 @@ class GSDTools:
                 code="PLANE_ANGLE_REJECTED", stage="execute",
             ) from error
         remembered = self._remember_plane_angle(plane, args, angle)
-        return reply + remembered
+        reply["message"] += remembered
+        return reply
 
     def _remember_plane_angle(self, shape: Any, args: dict[str, Any],
                               angle: float) -> str:
@@ -4711,7 +4735,7 @@ class GSDTools:
             except Exception as error:  # noqa: BLE001 - reported, not raised
                 summary = {"error": str(error).splitlines()[0][:140],
                            "samples": 0}
-            text += fidelity.deviation_sentence(
+            text["message"] += fidelity.deviation_sentence(
                 summary,
                 remedy="pass the corners as 'points' and measure them yourself")
         return text
@@ -5352,7 +5376,9 @@ class GSDTools:
                              "fragment - so check the groove's depth and length in "
                              "its reply rather than assuming the whole element "
                              "landed.")
-            return warning + reply + note + passes
+            reply["message"] = warning + reply["message"] + note + passes
+            return reply
+
         except Exception as error:  # noqa: BLE001 - the diagnostic is the point
             # Whatever went wrong the probe must not survive it, including a
             # failure before the second pass was even attempted.
@@ -5717,7 +5743,7 @@ class GSDTools:
             measurable = (self.conn.active_document.GetWorkbench("SPAWorkbench")
                           .GetMeasurable(
                               part.CreateReferenceFromObject(spine)))
-            reply += f" Length {float(measurable.Length):.4f} mm."
+            reply["message"] += f" Length {float(measurable.Length):.4f} mm."
         except Exception:  # noqa: BLE001 - the spine exists either way
             pass
         return reply
@@ -6404,7 +6430,39 @@ class GSDTools:
         "y": lambda a: (math.sin(a), 0.0, math.cos(a)),
     }
 
+    @staticmethod
+    def _cone_helix_length(radius: float, height: float, pitch: float,
+                           taper_degree: float, outward: bool) -> float | None:
+        """Length of a helix winding up a cone (measured on B30 2026-12-23).
+
+        AddNewHelix takes iTaperAngle in DEGREES: with iTaperOutward=true a
+        taper of 5 deg on R3/pitch0.75/height4.5 gave 120.6031 mm (the radius
+        grows by height*tan 5 deg), with false 105.7729 mm (it shrinks by the
+        same); iTaperOutward=false with a negative angle grows again. With
+        r(z) = R + k z the curve long side is
+        ds = sqrt(1 + k^2 + (2*pi*r/pitch)^2) dz, integrated in r:
+        F(r) = r/2*sqrt(a + b r^2) + a/(2*sqrt(b)) * ln(sqrt(b) r + sqrt(a+b r^2)).
+        Returns None when the shrinking cone would reach radius 0.
+        """
+        k = abs(math.tan(math.radians(taper_degree)))
+        if k < 1e-15:
+            return (height / pitch) * math.hypot(2 * math.pi * radius, pitch)
+        r_end = (radius + height * math.tan(math.radians(taper_degree))
+                 * (1.0 if outward else -1.0))
+        if r_end <= 0:
+            return None
+        a = 1.0 + k * k
+        b = (2.0 * math.pi / pitch) ** 2
+        sb = math.sqrt(b)
+
+        def F(r: float) -> float:
+            root = math.sqrt(a + b * r * r)
+            return 0.5 * r * root + (a / (2.0 * sb)) * math.log(sb * r + root)
+
+        return abs(F(r_end) - F(radius)) / k
+
     def _helix(self, args: dict[str, Any]) -> dict[str, Any]:
+
         """A GSD helix - the path a thread is swept along (2026-12-16, P0-1).
 
         Signature read from CATGSMIDLItfTypeLib.tlb on B30, HybridShapeFactory:
@@ -6483,7 +6541,12 @@ class GSDTools:
         cx, cy, cz = center
         angle = math.radians(_number("start_angle", 0.0) or 0.0)
         ux, uy, uz = self._HELIX_START_DIRECTION[axis](angle)
-        taper = math.radians(_number("taper_angle", 0.0) or 0.0)
+        # iTaperAngle is in DEGREES, like every other angle on this factory
+        # (measured on B30 2026-12-23: 5.0 with iTaperOutward=true on
+        # R3/pitch0.75/height4.5 gives the growing cone, 120.6031 mm,
+        # while 5 radians-as-angle - what 0.3.195 passed - built a 0.0873
+        # degree taper, 113.0577 mm, and the reply blamed the measurement).
+        taper_degree = _number("taper_angle", 0.0) or 0.0
         clockwise = bool(args.get("clockwise", False))
         invert_axis = bool(args.get("invert_axis", False))
         taper_outward = bool(args.get("taper_outward", False))
@@ -6516,7 +6579,7 @@ class GSDTools:
             pitch, height,
             clockwise,
             0.0,          # iStartingAngle: the starting point above already fixes it
-            taper,
+            taper_degree,
             taper_outward,
         )
         geoset.AppendHybridShape(helix)
@@ -6532,7 +6595,8 @@ class GSDTools:
         helix_name = str(getattr(helix, "Name", "") or "helix")
         length = self._curve_length_mm(part.CreateReferenceFromObject(helix))
         expected_turns = height / pitch
-        expected_length = expected_turns * math.hypot(2 * math.pi * radius, pitch)
+        expected_length = self._cone_helix_length(
+            radius, height, pitch, taper_degree, taper_outward)
         data: dict[str, Any] = {
             "name": helix_name,
             "radius_mm": round(radius, 6),
@@ -6546,7 +6610,8 @@ class GSDTools:
             "clockwise": clockwise,
             "invert_axis": invert_axis,
             "length_mm": round(length, 4) if length is not None else None,
-            "expected_length_mm": round(expected_length, 4),
+            "expected_length_mm": (round(expected_length, 4)
+                                     if expected_length is not None else None),
         }
         message = (
             f"Helix '{helix_name}' created: R{radius:g}, pitch {pitch:g} mm, height "
@@ -6554,11 +6619,15 @@ class GSDTools:
             f"axis through ({cx:g}, {cy:g}, {cz:g})."
         )
         if length is not None:
-            message += f" Length {length:.4f} mm (analytic {expected_length:.4f})."
-            if abs(length - expected_length) > 0.01 * expected_length:
-                message += (
-                    " NOTE: the measured length disagrees with the analytic"
-                    " one by more than 1 % - check pitch/turns/handedness.")
+            if expected_length is not None:
+                message += f" Length {length:.4f} mm (analytic {expected_length:.4f})."
+                if abs(length - expected_length) > 0.01 * expected_length:
+                    message += (
+                        " NOTE: the measured length disagrees with the analytic"
+                        " one by more than 1 % - check pitch/turns/handedness.")
+            else:
+                message += (f" Length {length:.4f} mm (no analytic value: the "
+                            "taper shrinks the radius to or below zero).")
         message += (" A curve, not a solid: cut along it with "
                     "catia_sweep_cut(profile=..., guide='" + helix_name + "').")
         return {
@@ -8722,8 +8791,9 @@ class GSDTools:
                 "the loop in order, then retry.",
                 code="FILL_DEGENERATE", stage="execute", modified=False,
             )
-        return (message + f" Its area measures {area:.4f} mm2, which is what says "
-                "the boundary really closed a region.")
+        message["message"] += (f" Its area measures {area:.4f} mm2, which is what says "
+                               "the boundary really closed a region.")
+        return message
 
     def _blend(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -8747,8 +8817,9 @@ class GSDTools:
             offset_surf, args.get("name"),
             f"Offset surface created: {offset} mm from '{args['surface']}'.",
         )
-        return reply + self._offset_side_note(part, surface_ref, offset_surf,
-                                              reverse)
+        reply["message"] += self._offset_side_note(part, surface_ref, offset_surf,
+                                                   reverse)
+        return reply
 
     def _offset_side_note(self, part: Any, surface_ref: Any, offset_surf: Any,
                           reverse: bool) -> str:
@@ -9201,13 +9272,19 @@ class GSDTools:
             copies.append(wanted)
 
         if args.get("join", True) is False:
-            return (
-                f"Repeated '{element}' {count} times over {total:g} degrees "
-                f"(step {step:g} degrees) about '{args.get('axis', 'z')}' - "
-                f"{len(copies)} rotated element(s): {', '.join(copies)}.{axis_note} "
-                "They were NOT joined (join=false); catia_gsd_join takes them by "
-                "name. A join needs a shared edge, and it has to be shared by TWO "
-                "faces: copies that all touch one common line are refused."
+            return operation_result(
+                tool=self._current_tool or "catia_gsd_circ_pattern",
+                ok=True, code="OK",
+                message=(
+                    f"Repeated '{element}' {count} times over {total:g} degrees "
+                    f"(step {step:g} degrees) about '{args.get('axis', 'z')}' - "
+                    f"{len(copies)} rotated element(s): {', '.join(copies)}.{axis_note} "
+                    "They were NOT joined (join=false); catia_gsd_join takes them by "
+                    "name. A join needs a shared edge, and it has to be shared by TWO "
+                    "faces: copies that all touch one common line are refused."
+                ),
+                modified=True,
+                data={"instances": len(copies), "joined": False, "elements": copies},
             )
 
         join = factory.AddNewJoin(self._ref(element), self._ref(copies[0]))
@@ -9239,8 +9316,8 @@ class GSDTools:
             ) from error
 
         if cap_center:
-            reply += self._cap_centre(part, factory, geoset, axis_ref,
-                                      str(cap_curve), count, step, join)
+            reply["message"] += self._cap_centre(part, factory, geoset, axis_ref,
+                                                 str(cap_curve), count, step, join)
         return reply
 
     def _cap_centre(self, part: Any, factory: Any, geoset: Any, axis_ref: Any,
