@@ -20,6 +20,7 @@ from catia_mcp import __version__
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.results import (
     NO_RECOVERY,
+    ArgumentRejected,
     InternalError,
     failure_code,
     is_read_only,
@@ -99,8 +100,71 @@ def failure(
     )
 
 
+#: Named toolset profiles to shrink the tool schema injected into an LLM.
+#: ``"full"`` (the default) registers every module for full backward compat.
+TOOL_PROFILES: dict[str, tuple[str, ...] | None] = {
+    "full": None,
+    "core": (
+        "document_tools",
+        "sketcher_tools",
+        "part_design_tools",
+        "measurement_tools",
+        "diagnostics_tools",
+        "planner_tools",
+    ),
+    "solid": (
+        "document_tools",
+        "sketcher_tools",
+        "part_design_tools",
+        "measurement_tools",
+        "export_tools",
+        "appearance_tools",
+        "diagnostics_tools",
+        "planner_tools",
+    ),
+    "surface": (
+        "document_tools",
+        "sketcher_tools",
+        "part_design_tools",
+        "gsd_tools",
+        "measurement_tools",
+        "export_tools",
+        "appearance_tools",
+        "diagnostics_tools",
+        "planner_tools",
+    ),
+    "assembly": (
+        "document_tools",
+        "assembly_tools",
+        "appearance_tools",
+        "measurement_tools",
+        "export_tools",
+        "diagnostics_tools",
+        "planner_tools",
+    ),
+    "drawing": (
+        "document_tools",
+        "drafting_tools",
+        "blueprint_tools",
+        "knowledge_tools",
+        "export_tools",
+        "diagnostics_tools",
+        "planner_tools",
+    ),
+}
+
+
 class CATIAMCPServer:
-    def __init__(self) -> None:
+    def __init__(self, profile: str = "full") -> None:
+        normalized_profile = (profile or "full").strip().lower()
+        if normalized_profile not in TOOL_PROFILES:
+            raise ArgumentRejected(
+                f"Unknown server profile: {profile!r}. Choose one of: "
+                f"{', '.join(sorted(TOOL_PROFILES))}",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        self.profile = normalized_profile
         # Pass the project version explicitly. Without it the mcp library fills
         # in ITS OWN version, so a client doing initialize saw
         # serverInfo.version = "1.30.0" - the version of the dependency - for a
@@ -129,7 +193,7 @@ class CATIAMCPServer:
         self.sheetmetal_tools = SheetMetalTools(self.connection,
                                                 self.document_tools)
         self.planner_tools = PlannerTools(self.connection)
-        self._tool_modules = [
+        all_modules = [
             self.document_tools,
             self.sketcher_tools,
             self.part_design_tools,
@@ -145,6 +209,12 @@ class CATIAMCPServer:
             self.sheetmetal_tools,
             self.planner_tools,
         ]
+        selected_attrs = TOOL_PROFILES[self.profile]
+        self._tool_modules = (
+            all_modules
+            if selected_attrs is None
+            else [getattr(self, attr) for attr in selected_attrs]
+        )
         self._tool_router: dict[str, Any] = {}
         self._schemas: dict[str, dict] = {}
         for module in self._tool_modules:
@@ -157,8 +227,9 @@ class CATIAMCPServer:
         # The planner dispatches sub-steps through this same router, so it can
         # only be bound once every module has registered its tools.
         self.planner_tools.bind(self._tool_router)
-        # Let catia_diagnose report the count it actually registered.
+        # Let catia_diagnose report the count and profile it actually registered.
         self.diagnostics_tools.tool_count = len(self._tool_router)
+        self.diagnostics_tools.profile = self.profile
         self._setup_handlers()
 
     def _setup_handlers(self) -> None:
@@ -500,6 +571,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--new-token", action="store_true", help="Print a fresh random token and exit"
     )
+    parser.add_argument(
+        "--profile",
+        choices=sorted(TOOL_PROFILES),
+        default=os.environ.get("CATIA_MCP_PROFILE", "full"),
+        help="Toolset profile to expose (default: full, or CATIA_MCP_PROFILE env var).",
+    )
     return parser.parse_args(argv)
 
 
@@ -525,9 +602,9 @@ def main(argv: list[str] | None = None) -> None:
         from catia_mcp.http_transport import check_bind
 
         check_bind(args.host, args.token)
-        asyncio.run(CATIAMCPServer().run_http(args.host, args.port, args.token))
+        asyncio.run(CATIAMCPServer(profile=args.profile).run_http(args.host, args.port, args.token))
         return
-    asyncio.run(CATIAMCPServer().run())
+    asyncio.run(CATIAMCPServer(profile=args.profile).run())
 
 
 if __name__ == "__main__":

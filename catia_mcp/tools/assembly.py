@@ -175,7 +175,7 @@ class AssemblyTools:
     #: the literal path answered COM_ERROR/failure_stage=connect on a machine
     #: with no CATIA, while all 12 offline tests passed because they called the
     #: tool method directly and never crossed `_execute_tool`'s gate).
-    NO_SESSION = frozenset({"catia_relative_placement"})
+    NO_SESSION = frozenset({"catia_relative_placement", "catia_solve_alignment"})
 
     def __init__(self, connection: CATIAConnection) -> None:
         self.conn = connection
@@ -841,6 +841,94 @@ class AssemblyTools:
                 },
             },
             {
+                "name": "catia_solve_alignment",
+                "description": (
+                    "Pure-math declarative geometric alignment pose solver — the "
+                    "practical replacement for assembly constraints on builds where "
+                    "AddMonoEltCst / AddBiEltCst return E_FAIL. Given a moving part's "
+                    "local anchor (source_origin, source_axis) and a target anchor "
+                    "(target_origin, target_axis), computes the exact rigid pose "
+                    "(rotation_rows, basis_rows, position_components, translation) "
+                    "for mode='mate' (anti-parallel normals), 'align' (parallel), or "
+                    "'coaxial', with optional axial offset_mm, secondary-axis roll "
+                    "lock, and spin_deg. Runs completely offline when neither "
+                    "target_component nor apply_to_component is passed; pass "
+                    "target_component to read the reference pose from CATIA, and "
+                    "apply_to_component to write the solved pose directly via "
+                    "catia_set_component_transform."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "source_origin": {
+                            "type": "array", "items": {"type": "number"},
+                            "minItems": 3, "maxItems": 3,
+                            "description": "Anchor point [x, y, z] in the moving part's local frame (mm).",
+                        },
+                        "source_axis": {
+                            "type": "array", "items": {"type": "number"},
+                            "minItems": 3, "maxItems": 3,
+                            "description": "Direction/normal [dx, dy, dz] in the moving part's local frame.",
+                        },
+                        "target_origin": {
+                            "type": "array", "items": {"type": "number"},
+                            "minItems": 3, "maxItems": 3,
+                            "description": "Anchor point [x, y, z] in world or target_component local frame (mm).",
+                        },
+                        "target_axis": {
+                            "type": "array", "items": {"type": "number"},
+                            "minItems": 3, "maxItems": 3,
+                            "description": "Direction/normal [dx, dy, dz] in world or target_component local frame.",
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": ["mate", "align", "coaxial"],
+                            "default": "mate",
+                            "description": "'mate' makes normals anti-parallel; 'align'/'coaxial' make axes parallel.",
+                        },
+                        "offset_mm": {
+                            "type": "number", "default": 0.0,
+                            "description": "Shift along +target_axis (world frame) in mm.",
+                        },
+                        "spin_deg": {
+                            "type": "number", "default": 0.0,
+                            "description": "Extra right-hand rotation around target_axis (degrees).",
+                        },
+                        "flip": {
+                            "type": "boolean", "default": False,
+                            "description": "Invert the primary axis direction relative to the mode default.",
+                        },
+                        "source_secondary": {
+                            "type": "array", "items": {"type": "number"},
+                            "minItems": 3, "maxItems": 3,
+                            "description": "Optional secondary direction in moving part's local frame to lock roll.",
+                        },
+                        "target_secondary": {
+                            "type": "array", "items": {"type": "number"},
+                            "minItems": 3, "maxItems": 3,
+                            "description": "Optional secondary direction in world/target frame to lock roll.",
+                        },
+                        "target_pose": {
+                            "type": "object",
+                            "description": "Optional literal pose {rotation_rows, translation, translation_unit} of the reference component.",
+                        },
+                        "target_component": {
+                            "type": ["string", "object"],
+                            "description": "Optional reference component name/index in the active assembly (reads target_pose from CATIA).",
+                        },
+                        "apply_to_component": {
+                            "type": ["string", "object"],
+                            "description": "Optional moving component name/index in the active assembly to apply the solved pose to immediately.",
+                        },
+                        "position_unit": {
+                            "type": "string", "enum": ["mm", "cm", "m"], "default": "mm",
+                            "description": "Unit of CATIA Position values when reading target_component.",
+                        },
+                    },
+                    "required": ["source_origin", "source_axis", "target_origin", "target_axis"],
+                },
+            },
+            {
                 "name": "catia_set_component_transform",
                 "description": (
                     "Set a component's absolute placement from a rotation matrix and a "
@@ -1085,6 +1173,8 @@ class AssemblyTools:
                 return self._get_component_transform(arguments["component_name"])
             case "catia_relative_placement":
                 return self._relative_placement(arguments)
+            case "catia_solve_alignment":
+                return self._solve_alignment(arguments)
             case "catia_set_component_transform":
                 return self._set_component_transform(arguments)
             case "catia_freeze_assembly":
@@ -1435,7 +1525,7 @@ class AssemblyTools:
                else "No Product document is open - create one with catia_new_product.")
         )
 
-    def _rename_component(self, args: dict[str, Any]) -> str:
+    def _rename_component(self, args: dict[str, Any]) -> dict[str, Any]:
         """Rename a component instance and report whether CATIA kept it."""
         product = self.conn.get_active_product()
         component = self._resolve_component(product, str(args["component_name"]))
@@ -1445,11 +1535,22 @@ class AssemblyTools:
         after = str(component.Name)
         self.conn.refresh_display()
         if after != wanted:
-            return (
+            return success_result(
+                "catia_rename_component",
                 f"Rename not applied: CATIA kept '{after}' instead of '{wanted}' "
-                f"(component was '{before}')."
+                f"(component was '{before}').",
+                data={"before": before, "requested": wanted,
+                      "after": after, "applied": False},
+                modified=False,
+                code="RENAME_NOT_APPLIED",
             )
-        return f"Component '{before}' renamed to '{after}'."
+        return success_result(
+            "catia_rename_component",
+            f"Component '{before}' renamed to '{after}'.",
+            data={"before": before, "requested": wanted,
+                  "after": after, "applied": True},
+            modified=True,
+        )
 
     _CONSTRAINT_EXPLAIN = (
         "CATIA refused the constraint. Measured on V5-6R2020 B30, three rounds "
@@ -2028,6 +2129,71 @@ class AssemblyTools:
             "modified": False,
             "data": report,
         }
+
+    def _solve_alignment(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Solve a rigid alignment pose, optionally against/onto live components."""
+        from catia_mcp.alignment import solve_alignment
+
+        position_unit = str(args.get("position_unit", "mm") or "mm")
+        target_pose = args.get("target_pose")
+        target_component = args.get("target_component")
+        apply_to = args.get("apply_to_component")
+        ref_label = "world"
+
+        if target_component is not None:
+            self.conn.ensure_connected()
+            target_pose, ref_label = self._pose_from_args(
+                None, target_component, position_unit)
+            ref_label = str(ref_label)
+        elif target_pose is not None:
+            ref_label = "target_pose"
+
+        solved = solve_alignment(
+            source_origin=args["source_origin"],
+            source_axis=args["source_axis"],
+            target_origin=args["target_origin"],
+            target_axis=args["target_axis"],
+            mode=str(args.get("mode", "mate") or "mate"),
+            offset_mm=float(args.get("offset_mm", 0.0)),
+            spin_deg=float(args.get("spin_deg", 0.0)),
+            flip=bool(args.get("flip", False)),
+            source_secondary=args.get("source_secondary"),
+            target_secondary=args.get("target_secondary"),
+            target_pose=target_pose,
+        )
+        solved["reference_frame"] = ref_label
+
+        applied = False
+        apply_reply = None
+        if apply_to is not None:
+            self.conn.ensure_connected()
+            apply_payload = {
+                "component_name": apply_to,
+                "rotation_rows": solved["rotation_rows"],
+                "rotation_convention": "matrix",
+                "translation": solved["translation"],
+            }
+            apply_reply = self._set_component_transform(apply_payload)
+            solved["applied_to"] = str(apply_to)
+            solved["apply_reply"] = apply_reply
+            applied = True
+
+        t = solved["translation"]
+        msg = (
+            f"Solved {solved['mode']} alignment against {ref_label} "
+            f"(offset={solved['offset_mm']} mm, spin={solved['spin_deg']} deg): "
+            f"translation=[{t[0]:.6f}, {t[1]:.6f}, {t[2]:.6f}] mm, "
+            f"axis_err={solved['axis_alignment_error_deg']:.3e} deg, "
+            f"origin_err={solved['origin_residual_mm']:.3e} mm, "
+            f"det={solved['determinant']:.6f}"
+            + (f". Applied to '{apply_to}'." if applied else ".")
+        )
+        return success_result(
+            "catia_solve_alignment",
+            msg,
+            data=solved,
+            modified=applied,
+        )
 
     #: How far a read-back placement may sit from the request, in mm, before it
     #: counts as "CATIA stored something else". 1 micron: below anything a

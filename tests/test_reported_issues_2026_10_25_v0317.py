@@ -294,7 +294,8 @@ def test_a_deletion_that_did_not_take_is_reported_rather_than_claimed():
 def test_deleting_an_empty_body_reports_the_new_count():
     tools, part = _part_tools([_Body("零件几何体", 1), _Body("SPARE", 0)])
     result = _delete_and_shrink(tools, part, "SPARE")
-    assert "deleted (2 -> 1 bodies)" in result
+    assert result["ok"] is True
+    assert "deleted (2 -> 1 bodies)" in result["message"]
 
 
 def test_a_body_that_holds_features_is_refused_without_force():
@@ -308,7 +309,8 @@ def test_a_body_that_holds_features_is_refused_without_force():
 def test_force_deletes_and_says_what_went_with_it():
     tools, part = _part_tools([_Body("零件几何体", 1), _Body("USED", 2)])
     result = _delete_and_shrink(tools, part, "USED", force=True)
-    assert "Its 2 feature(s) went with it" in result
+    assert result["ok"] is True
+    assert "Its 2 feature(s) went with it" in result["message"]
 
 
 def test_the_main_body_is_never_deleted():

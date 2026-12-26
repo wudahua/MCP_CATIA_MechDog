@@ -210,15 +210,33 @@ def bare_tools(tools_dir, skip=("planner",)) -> set[str]:
             has_str |= s
         return has_dict, has_str
 
-    for path in sorted(tools_dir.glob("*.py")):
-        if path.stem in skip:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
-            methods = {f.name: f for f in cls.body if isinstance(f, ast.FunctionDef)}
-            execute = methods.get("execute")
-            if execute is None:
+    def _tool_units(root: Path):
+        """Yield (unit_name, [py_files]) for single-file tools and sub-packages."""
+        for path in sorted(root.glob("*.py")):
+            if path.stem == "__init__" or path.stem.startswith("_") or path.stem in skip:
                 continue
+            yield path.stem, [path]
+        for entry in sorted(root.iterdir()):
+            if (entry.is_dir()
+                    and not entry.name.startswith("_")
+                    and entry.name not in skip
+                    and (entry / "__init__.py").is_file()):
+                yield entry.name, sorted(entry.rglob("*.py"))
+
+    for _unit_name, py_files in _tool_units(tools_dir):
+        all_methods: dict[str, ast.FunctionDef] = {}
+        exec_candidates: list[ast.FunctionDef] = []
+        for path in py_files:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+                cls_methods = {
+                    f.name: f for f in cls.body if isinstance(f, ast.FunctionDef)
+                }
+                for mname, mnode in cls_methods.items():
+                    all_methods.setdefault(mname, mnode)
+                if "execute" in cls_methods:
+                    exec_candidates.append(cls_methods["execute"])
+        for execute in exec_candidates:
             for node in ast.walk(execute):
                 if not isinstance(node, ast.match_case):
                     continue
@@ -244,9 +262,9 @@ def bare_tools(tools_dir, skip=("planner",)) -> set[str]:
                                     and func.value.id == "self"):
                                 target = func.attr
                                 break
-                    if target and target in methods:
+                    if target and target in all_methods:
                         has_dict, has_str = classify_method(
-                            target, methods, frozenset(), 0)
+                            target, all_methods, frozenset(), 0)
                         if has_str and not has_dict:
                             bare.add(tool_name)
     return bare
@@ -286,7 +304,7 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
         "catia_check_surface", "catia_circ_pattern", "catia_close_document",
         "catia_coincidence_constraint", "catia_copy_component",
         "catia_create_design_table", "catia_create_parameter",
-        "catia_create_sketch", "catia_delete_body", "catia_delete_relation",
+        "catia_create_sketch", "catia_delete_relation",
         "catia_diagnose", "catia_draft", "catia_drawing_add_dimension",
         "catia_drawing_add_frame", "catia_drawing_add_table",
         "catia_drawing_add_text", "catia_drawing_add_view",
@@ -294,9 +312,9 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
         "catia_drawing_list_dimensions", "catia_drawing_list_view_geometry",
         "catia_drawing_projection_view", "catia_drawing_section_view",
         "catia_drawing_set_sheet", "catia_edit_pad", "catia_export",
-        "catia_fillet", "catia_fit_all", "catia_fix_constraint",
-        "catia_get_active_document_info", "catia_get_bounding_box",
-        "catia_get_color", "catia_get_component_transform",
+        "catia_fillet", "catia_fix_constraint",
+        "catia_get_bounding_box",
+        "catia_get_component_transform",
         "catia_get_extreme_point", "catia_get_inertia", "catia_get_parameters",
         "catia_groove", "catia_gsd_close_surface", "catia_gsd_create_geoset",
         "catia_gsd_list_elements", "catia_gsd_set_active_geoset",
@@ -305,14 +323,14 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
         "catia_list_documents", "catia_list_edges", "catia_list_faces",
         "catia_list_features", "catia_list_relations", "catia_measure_deviation",
         "catia_measure_distance", "catia_mirror", "catia_move_body",
-        "catia_move_component", "catia_new_body", "catia_new_drawing",
+        "catia_move_component", "catia_new_drawing",
         "catia_new_part", "catia_new_product", "catia_new_sheetmetal",
         "catia_offset_constraint", "catia_open_document", "catia_pad",
-        "catia_read_drawing", "catia_rect_pattern", "catia_rename_component",
+        "catia_read_drawing", "catia_rect_pattern",
         "catia_reorder_feature", "catia_save_as_copy", "catia_save_document",
-        "catia_screenshot", "catia_set_active_body", "catia_set_color",
+        "catia_screenshot", "catia_set_color",
         "catia_set_component_transform", "catia_set_constraint_value",
-        "catia_set_formula", "catia_set_parameter", "catia_set_part_number",
+        "catia_set_formula", "catia_set_parameter",
         "catia_set_view", "catia_set_visibility", "catia_shaft",
         "catia_shape_audit", "catia_sheetmetal_parameters", "catia_shell",
         "catia_sketch_arc", "catia_sketch_circle", "catia_sketch_constraint",
@@ -383,6 +401,39 @@ def test_two_level_delegation_probe_is_caught(tmp_path) -> None:
     assert "catia_zzz_probe_three_deep" in found
     assert "catia_zzz_probe_envelope" not in found, (
         "the operation envelope control must not be flagged")
+
+
+def test_subpackage_cross_file_mixin_delegation_is_caught(tmp_path) -> None:
+    """When a monolith tool module becomes a sub-package of mixins, the guard
+    must still follow self.<helper>() calls across files in that package."""
+    pkg = tmp_path / "fake_pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text(
+        "from .impl import ImplMixin\n"
+        "class FakeTools(ImplMixin):\n"
+        "    def execute(self, name, arguments):\n"
+        "        match name:\n"
+        "            case 'catia_zzz_mixin_bare':\n"
+        "                return self._a()\n"
+        "            case 'catia_zzz_mixin_env':\n"
+        "                return self._ok()\n",
+        encoding="utf-8",
+    )
+    (pkg / "impl.py").write_text(
+        "import json\n"
+        "from catia_mcp.results import success_result\n"
+        "class ImplMixin:\n"
+        "    def _a(self):\n"
+        "        return self._b()\n"
+        "    def _b(self):\n"
+        "        return json.dumps({'ok': True})\n"
+        "    def _ok(self):\n"
+        "        return success_result('catia_zzz_mixin_env', 'done')\n",
+        encoding="utf-8",
+    )
+    found = bare_tools(tmp_path)
+    assert "catia_zzz_mixin_bare" in found
+    assert "catia_zzz_mixin_env" not in found
 
 
 def test_planner_envelope_is_the_one_exception_and_it_is_a_dict() -> None:

@@ -1,9 +1,11 @@
 # MCP_CATIA_MechDog — 薄壳 fork 使用说明
 
-上游：[daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，作者 Adam M'HAMDI）
-本 fork 保留上游全部 COM 现场知识，砍掉与实体建模无关的模块，补上"建模—验收"闭环最缺的四件事。
+> **文档状态（2026-12-26）**：本文保留早期薄壳 fork 的设计背景与实测记录，部分数字（如“127 工具”、旧的“已知限制”）已随迭代过期。当前 **v0.4.0（165 个工具 / 14 个模块）** 的完整现状请以 [README.md](README.md)、[README.en.md](README.en.md) 与 [CHANGELOG.md](CHANGELOG.md) 为准。
 
-**工具数：上游 98 → 本 fork 127**（当前值以 README 顶部为准；工具名逐条见 README 的工具表）
+上游：[daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，作者 Adam M'HAMDI）
+本 fork 保留上游全部 COM 现场知识，补上"建模—验收"闭环最缺的能力与防呆校验。
+
+**工具数：上游 98 → 早期 127 → 当前 165**（以 README 顶部与运行时 `catia_server_info` 为准；工具名逐条见 README.en.md）
 
 历史上先砍掉上游的绘图 11 个与知识工程 5 个、再补 14 个建模缺口；0.3.63–0.3.65 又把砍掉的两块
 取回并逐项实测修正——知识工程 6 个（多出的一个是上游没有的"切换设计表配置"）、绘图 13 个
@@ -297,15 +299,10 @@ V5-6R2020 (B30)"** —— 与本机同版本，合了就该 cherry-pick 进来�
 
 ---
 
-## 9. 已知限制（如实记录，没有伪装成"已解决"）
+## 9. 已知限制（随 v0.4.0 更新）
 
-* **没有 lump 数判据**。上游同样没有。CATIA 的 lump 数要自己走拓扑遍历，
-  尚未实现 —— 这是"悬空凸包"类错误唯一可靠的判据，目前只能靠面数间接看。
-* **装配总质心没有封装**。要算 `Σ(Vᵢ·(Rᵢ·CGᵢ+Tᵢ))/ΣVᵢ` 需要逐件打开零件读体积与质心，
-  组件未加载时会失败。现在得自己在 `run_plan` 外面算。
-* **`catia_get_bounding_box` 仍是顶点扫掠**。回转体（曲面轮廓）上会低估甚至直接报
-  "no vertices"。CATIA V5 自动化接口本身没有 bbox 方法（已验证 `Part.BoundingBox` 不存在），
-  所以这是上游一致的固有限制，不是本 fork 引入的。要用盒子做判据，请改用
-  `catia_measure_topology` + 包围盒式的轴向区间反算。
-* **看门狗只答 `#32770`**。故意不碰 `CATDlgDialog` 面板，以免误关人正在操作的对话框；
-  代价是 CATIA 自己的面板式提示仍需人工处理。
+* **没有 lump 数判据**。上游同样没有。CATIA 的 lump 数要自己走拓扑遍历，尚未实现 —— 目前靠面/边/顶点数（`catia_measure_topology`）与体积/重心/表面积交叉核验。
+* **装配总质心已封装（历史条目已解决）**：`catia_get_inertia` 已支持递归聚合子件体积、表面积与世界重心，并展开子装配给出 `complete` / `incomplete_because`。
+* **包围盒与精确极值已补强（历史条目已更新）**：`catia_get_bounding_box` 已支持 `method="mesh"`（STL 网格弦高下界，并支持 `body=` 隔离几何集与同级实体）；需要精确六向极值时使用 `catia_get_extreme_point(axis="all")`（优先走末特征引用并经 STL 网格交叉证伪）。
+* **弹窗防护（`dialogs.py` + `guard.py`）**：看门狗仅答 `#32770` 消息框，不误触人工打开的 `CATDlgDialog`；高危文件对话框操作（如 `add_components`）已走独立子进程隔离并支持超时强杀回收。
+* **装配约束内核限制**：本机 B30/B32 上 `AddMonoEltCst` / `AddBiEltCst` 一律 E_FAIL，四个约束工具已当场拒答，替代路线为 `catia_set_component_transform` / `catia_relative_placement` / `catia_freeze_assembly` 纯位姿装配。

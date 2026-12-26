@@ -49,6 +49,7 @@ from catia_mcp.results import (
     ArgumentRejected,
     PreconditionRejected,
     operation_result,
+    success_result,
 )
 from catia_mcp.tools.assembly import AssemblyTools
 from catia_mcp.tools.part_design import PartDesignTools
@@ -794,7 +795,7 @@ class AppearanceTools:
         )
 
     # ── catia_get_color ───────────────────────────────────────────────────
-    def _get_color(self, args: dict[str, Any]) -> str:
+    def _get_color(self, args: dict[str, Any]) -> dict[str, Any]:
         target = args.get("target")
         # Same ordering as _set_color: a face has no colour of its own on this
         # build, which is answerable without opening a session.
@@ -812,21 +813,41 @@ class AppearanceTools:
             if target is not None:
                 component = AssemblyTools._resolve_component(tree, target)
                 back = self._read_one(selection, component)
-                return (f"'{component.Name}' in '{doc_name}': {self._describe(back)}"
-                        + uncoloured_note(back, instance=True))
+                msg = (f"'{component.Name}' in '{doc_name}': {self._describe(back)}"
+                       + uncoloured_note(back, instance=True))
+                return success_result(
+                    "catia_get_color", msg,
+                    data={"document": doc_name, "kind": "product",
+                          "target": str(component.Name),
+                          "rgb": list(back) if back is not None else None},
+                    modified=False,
+                )
             lines = []
+            items: list[dict[str, Any]] = []
             count = int(tree.Products.Count)
             for index in range(1, count + 1):
                 component = tree.Products.Item(index)
                 back = self._read_one(selection, component)
                 lines.append(f"  {component.Name}: {self._describe(back)}"
                              + uncoloured_note(back, instance=True))
+                items.append({"name": str(component.Name),
+                              "rgb": list(back) if back is not None else None})
             if not lines:
-                return f"'{doc_name}' holds no component."
+                return success_result(
+                    "catia_get_color", f"'{doc_name}' holds no component.",
+                    data={"document": doc_name, "kind": "product", "items": []},
+                    modified=False,
+                )
             shown = "\n".join(lines[:MAX_LINES])
             tail = (f"\n  ... {len(lines) - MAX_LINES} more"
                     if len(lines) > MAX_LINES else "")
-            return f"{len(lines)} component(s) in '{doc_name}':\n" + shown + tail
+            return success_result(
+                "catia_get_color",
+                f"{len(lines)} component(s) in '{doc_name}':\n" + shown + tail,
+                data={"document": doc_name, "kind": "product",
+                      "count": len(lines), "items": items},
+                modified=False,
+            )
 
         if target is not None:
             name = str(target)
@@ -843,18 +864,38 @@ class AppearanceTools:
                 )
             back = self._read_one(selection, node)
             where_text = where + (f" in '{parent_set}'" if parent_set else "")
-            return (f"'{name}' ({where_text}) in '{doc_name}': {self._describe(back)}"
-                    + uncoloured_note(back))
+            msg = (f"'{name}' ({where_text}) in '{doc_name}': {self._describe(back)}"
+                   + uncoloured_note(back))
+            return success_result(
+                "catia_get_color", msg,
+                data={"document": doc_name, "kind": "part", "target": name,
+                      "location": where_text,
+                      "rgb": list(back) if back is not None else None},
+                modified=False,
+            )
 
         lines = []
+        items = []
         for index in range(1, int(tree.Bodies.Count) + 1):
             body = tree.Bodies.Item(index)
             back = self._read_one(selection, body)
             lines.append(f"  '{body.Name}': {self._describe(back)}"
                          + uncoloured_note(back))
+            items.append({"name": str(body.Name),
+                          "rgb": list(back) if back is not None else None})
         if not lines:
-            return f"'{doc_name}' holds no body."
-        return f"{len(lines)} body(ies) in '{doc_name}':\n" + "\n".join(lines)
+            return success_result(
+                "catia_get_color", f"'{doc_name}' holds no body.",
+                data={"document": doc_name, "kind": "part", "items": []},
+                modified=False,
+            )
+        return success_result(
+            "catia_get_color",
+            f"{len(lines)} body(ies) in '{doc_name}':\n" + "\n".join(lines),
+            data={"document": doc_name, "kind": "part",
+                  "count": len(lines), "items": items},
+            modified=False,
+        )
 
     @staticmethod
     def _read_one(selection: Any, node: Any) -> tuple[int, int, int] | None:

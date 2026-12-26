@@ -164,10 +164,11 @@ def test_a_colour_that_was_there_is_still_reported():
 def test_get_color_compares_a_component_with_the_instance_default():
     first = _component("P01.1", "P01")
     conn, product, doc = _assembly(first)
-    text = AppearanceTools(conn).execute("catia_get_color", {})
+    res = AppearanceTools(conn).execute("catia_get_color", {})
 
-    assert "#FFFFFF" in text
-    assert "uncoloured INSTANCE default" in text
+    assert res["ok"] is True
+    assert "#FFFFFF" in res["message"]
+    assert "uncoloured INSTANCE default" in res["message"]
 
 
 # ── P2-2 ─────────────────────────────────────────────────────────────────

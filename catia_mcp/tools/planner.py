@@ -94,7 +94,13 @@ class PlannerTools:
                                     "args": {"type": "object"},
                                     "id": {
                                         "type": "string",
-                                        "description": "Label echoed back in the report",
+                                        "description": (
+                                            "Optional unique label echoed back in the "
+                                            "report and referenceable by later steps "
+                                            "as '$<id>.data.<path>', '$<id>.created.0', "
+                                            "or '$<id>.result' (e.g. sketch_name: "
+                                            "'$sk.created.0')"
+                                        ),
                                     },
                                     "measure": {
                                         "type": "boolean",
@@ -364,6 +370,110 @@ class PlannerTools:
             case _:
                 raise ArgumentRejected(f"Unknown planner tool: {tool_name}")
 
+    # ---- step output references ($<step_id>.<data|created|result>...) -------
+    _STEP_REF_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_-]*)\.([A-Za-z0-9_.\-]+)")
+    _STEP_REF_ROOTS = ("data", "created", "result")
+
+    @classmethod
+    def _iter_step_refs(cls, value: Any) -> list[tuple[str, str]]:
+        """Return every (step_id, path) placeholder found inside args."""
+        found: list[tuple[str, str]] = []
+        if isinstance(value, str):
+            for match in cls._STEP_REF_RE.finditer(value):
+                found.append((match.group(1), match.group(2)))
+        elif isinstance(value, dict):
+            for item in value.values():
+                found.extend(cls._iter_step_refs(item))
+        elif isinstance(value, list):
+            for item in value:
+                found.extend(cls._iter_step_refs(item))
+        return found
+
+    @classmethod
+    def _has_step_ref(cls, value: Any) -> bool:
+        return bool(cls._iter_step_refs(value))
+
+    @classmethod
+    def _resolve_step_ref_path(cls, outputs: dict[str, dict[str, Any]],
+                               ref_id: str, path: str) -> Any:
+        if ref_id not in outputs:
+            known = sorted(outputs.keys())
+            raise CodedError(
+                f"step '{ref_id}' has no recorded output (available: {known})",
+                code="UNRESOLVED_STEP_REFERENCE", stage="execute", modified=False)
+        current: Any = outputs[ref_id]
+        parts = path.split(".")
+        if parts[0] not in cls._STEP_REF_ROOTS:
+            raise CodedError(
+                f"root '{parts[0]}' is invalid; use one of {cls._STEP_REF_ROOTS}",
+                code="UNRESOLVED_STEP_REFERENCE", stage="execute", modified=False)
+        for segment in parts:
+            if isinstance(current, dict):
+                if segment not in current:
+                    raise CodedError(
+                        f"key '{segment}' not found (available: "
+                        f"{sorted(current.keys())[:12]})",
+                        code="UNRESOLVED_STEP_REFERENCE", stage="execute",
+                        modified=False)
+                current = current[segment]
+            elif isinstance(current, list):
+                if not segment.isdigit():
+                    raise CodedError(
+                        f"list index '{segment}' must be a non-negative integer",
+                        code="UNRESOLVED_STEP_REFERENCE", stage="execute",
+                        modified=False)
+                idx = int(segment)
+                if idx < 0 or idx >= len(current):
+                    raise CodedError(
+                        f"list index {idx} out of range (length {len(current)})",
+                        code="UNRESOLVED_STEP_REFERENCE", stage="execute",
+                        modified=False)
+                current = current[idx]
+            else:
+                raise CodedError(
+                    f"cannot descend into '{segment}' on {type(current).__name__}",
+                    code="UNRESOLVED_STEP_REFERENCE", stage="execute",
+                    modified=False)
+        return current
+
+    @classmethod
+    def _resolve_step_args(cls, value: Any,
+                           outputs: dict[str, dict[str, Any]]
+                           ) -> tuple[Any, bool]:
+        """Recursively resolve ``$<id>.<path>`` placeholders inside ``value``."""
+        if isinstance(value, str):
+            whole = cls._STEP_REF_RE.fullmatch(value)
+            if whole is not None:
+                ref_id, path = whole.group(1), whole.group(2)
+                return cls._resolve_step_ref_path(outputs, ref_id, path), True
+            changed = False
+
+            def repl(match: re.Match[str]) -> str:
+                nonlocal changed
+                changed = True
+                resolved = cls._resolve_step_ref_path(
+                    outputs, match.group(1), match.group(2))
+                return str(resolved)
+
+            return cls._STEP_REF_RE.sub(repl, value), changed
+        if isinstance(value, dict):
+            out: dict[str, Any] = {}
+            changed = False
+            for key, item in value.items():
+                resolved, item_changed = cls._resolve_step_args(item, outputs)
+                out[key] = resolved
+                changed = changed or item_changed
+            return out, changed
+        if isinstance(value, list):
+            out_list: list[Any] = []
+            changed = False
+            for item in value:
+                resolved, item_changed = cls._resolve_step_args(item, outputs)
+                out_list.append(resolved)
+                changed = changed or item_changed
+            return out_list, changed
+        return value, False
+
     # ---- plan execution -----------------------------------------------------
     def _validate_steps(self, steps: list[dict[str, Any]]) -> list[str]:
         if self._router is None:
@@ -375,6 +485,7 @@ class PlannerTools:
         # 2026-11-05 (P3): the behaviour matched, the code did not, so a caller
         # branching on `code` took two paths for one mistake.
         self._unknown_argument_problems = 0
+        seen_ids: set[str] = set()
         for index, step in enumerate(steps, start=1):
             tool = step.get("tool")
             if not tool:
@@ -386,6 +497,24 @@ class PlannerTools:
             if tool not in self._router:
                 problems.append(f"step {index}: unknown tool '{tool}'")
                 continue
+            step_id = step.get("id")
+            if step_id is not None and str(step_id) != "":
+                sid = str(step_id)
+                if sid in seen_ids:
+                    problems.append(f"step {index}: duplicate step id '{sid}'")
+            args = step.get("args") or {}
+            for ref_id, path in self._iter_step_refs(args):
+                root = path.split(".", 1)[0]
+                if root not in self._STEP_REF_ROOTS:
+                    problems.append(
+                        f"step {index}: reference '${ref_id}.{path}' has invalid "
+                        f"root '{root}' (use one of {', '.join(self._STEP_REF_ROOTS)})")
+                if ref_id not in seen_ids:
+                    problems.append(
+                        f"step {index}: reference '${ref_id}.{path}' targets "
+                        f"unknown or non-preceding step id '{ref_id}'")
+            if step_id is not None and str(step_id) != "":
+                seen_ids.add(str(step_id))
             # The same check the server makes for a bare call, applied to a step:
             # without it a plan could pass an argument the tool never reads and
             # get a plan of successful, wrong steps back. Plan validation is the
@@ -394,7 +523,6 @@ class PlannerTools:
             schema = self._tool_schemas().get(tool) or {}
             props = schema.get("properties")
             if isinstance(props, dict):
-                args = step.get("args") or {}
                 unknown = [key for key in args if key not in props]
                 if unknown:
                     self._unknown_argument_problems += 1
@@ -442,12 +570,20 @@ class PlannerTools:
                 continue
             args = step.get("args") or {}
             try:
-                errors = sorted(
+                raw_errors = sorted(
                     Draft7Validator(schema).iter_errors(args),
                     key=lambda error: [str(p) for p in error.path],
                 )
             except Exception:  # noqa: BLE001 - never fail a plan over this
                 continue
+            errors = [
+                error for error in raw_errors
+                if not (
+                    error.validator not in ("required", "additionalProperties")
+                    and isinstance(error.instance, str)
+                    and self._STEP_REF_RE.search(error.instance) is not None
+                )
+            ]
             if not errors:
                 continue
             required = list(schema.get("required") or [])
@@ -517,6 +653,9 @@ class PlannerTools:
             if check is None:
                 continue
             args = step.get("args") or {}
+            if self._has_step_ref(args):
+                # Deferred values are resolved at runtime from earlier step outputs.
+                continue
             code = "SEMANTIC_ARGS"
             try:
                 message = getattr(handler, check)(args)
@@ -959,6 +1098,7 @@ class PlannerTools:
         # were offered for deletion (`orphans_call`) when a later step failed.
         # Each step now gets the names that appeared during THAT step.
         step_created: dict[int, list[str]] = {}
+        step_outputs: dict[str, dict[str, Any]] = {}
         last_tree = before_tree
         report: list[dict[str, Any]] = []
         failed_at: int | None = None
@@ -973,51 +1113,80 @@ class PlannerTools:
             entry: dict[str, Any] = {"index": index, "tool": tool, "id": step.get("id")}
             step_before = last_tree
             started = time.perf_counter()
+            raw: Any = None
+            raw_json_data: Any = None
+            unresolved_error: str | None = None
             try:
-                raw = self._router[tool].execute(tool, args)
-            except Exception as error:  # noqa: BLE001 - COM raises opaque errors
-                message = str(error)
-                # `RuntimeError: …` in front of a sentence that already explains
-                # itself is noise, and every failed step used to carry the same
-                # code, so a script could not branch at all (reported 2026-10-27).
-                # The class name is kept as its own field, and the handful of
-                # failures this server produces on purpose get their own code.
+                resolved_args, was_resolved = self._resolve_step_args(args, step_outputs)
+            except CodedError as ref_exc:
+                unresolved_error = (
+                    f"step {index} ({tool}): unresolved step reference — "
+                    f"{ref_exc}")
+                resolved_args, was_resolved = args, False
+            if unresolved_error is not None:
                 entry.update(
                     ok=False,
-                    code=_failure_code(message, error),
-                    error=message,
-                    error_type=type(error).__name__,
+                    code="UNRESOLVED_STEP_REFERENCE",
+                    error=unresolved_error,
+                    error_type="CodedError",
                 )
             else:
-                if isinstance(raw, dict):
+                if was_resolved:
+                    entry["resolved_args"] = resolved_args
+                try:
+                    raw = self._router[tool].execute(tool, resolved_args)
+                except Exception as error:  # noqa: BLE001 - COM raises opaque errors
+                    message = str(error)
+                    # `RuntimeError: …` in front of a sentence that already explains
+                    # itself is noise, and every failed step used to carry the same
+                    # code, so a script could not branch at all (reported 2026-10-27).
+                    # The class name is kept as its own field, and the handful of
+                    # failures this server produces on purpose get their own code.
                     entry.update(
-                        ok=raw.get("ok") is True,
-                        code=raw.get("code"),
-                        result=raw.get("message"),
+                        ok=False,
+                        code=_failure_code(message, error),
+                        error=message,
+                        error_type=type(error).__name__,
                     )
-                    # THE NUMBERS, AS NUMBERS. A tool that answers structurally
-                    # puts them in 'data', and they used to be dropped here: the
-                    # step kept the sentence and not the measurement, so a plan
-                    # could only be gated by parsing prose (2026-11-18 report, P3:
-                    # "the spline's sampling / drawn error only exists inside
-                    # result"). They arrive as 'metrics', the name it asked for.
-                    if isinstance(raw.get("data"), dict):
-                        entry["metrics"] = raw["data"]
-                    if raw.get("ok") is not True:
-                        entry["error"] = raw.get("message")
                 else:
-                    text_value = str(raw)
-                    entry.update(ok=True, result=self._trim(text_value))
-                    # Detect the warning on the FULL text, and keep the warning
-                    # itself untrimmed. MAX_RESULT_CHARS used to be applied
-                    # first, so a 735-char loft reply lost its "WARNING: ..."
-                    # tail entirely: the step then looked clean to
-                    # `_step_has_warning`, and `step_warnings` - the machine-
-                    # readable channel - was never written (reported 2026-11-08,
-                    # N3, whose whole point was the sentence AFTER the cut).
-                    found = self._warning_text(text_value)
-                    if found:
-                        entry["warnings"] = found
+                    if isinstance(raw, dict):
+                        entry.update(
+                            ok=raw.get("ok") is True,
+                            code=raw.get("code"),
+                            result=raw.get("message"),
+                        )
+                        # THE NUMBERS, AS NUMBERS. A tool that answers structurally
+                        # puts them in 'data', and they used to be dropped here: the
+                        # step kept the sentence and not the measurement, so a plan
+                        # could only be gated by parsing prose (2026-11-18 report, P3:
+                        # "the spline's sampling / drawn error only exists inside
+                        # result"). They arrive as 'metrics', the name it asked for.
+                        if isinstance(raw.get("data"), dict):
+                            entry["metrics"] = raw["data"]
+                            raw_json_data = raw["data"]
+                        elif "data" in raw:
+                            raw_json_data = raw["data"]
+                        if raw.get("ok") is not True:
+                            entry["error"] = raw.get("message")
+                    else:
+                        text_value = str(raw)
+                        entry.update(ok=True, result=self._trim(text_value))
+                        try:
+                            parsed = json.loads(text_value)
+                        except Exception:  # noqa: BLE001 - not JSON text
+                            parsed = None
+                        if isinstance(parsed, (dict, list)):
+                            raw_json_data = parsed
+                        # Detect the warning on the FULL text, and keep the warning
+                        # itself untrimmed. MAX_RESULT_CHARS used to be applied
+                        # first, so a 735-char loft reply lost its "WARNING: ..."
+                        # tail entirely: the step then looked clean to
+                        # `_step_has_warning`, and `step_warnings` - the machine-
+                        # readable channel - was never written (reported 2026-11-08,
+                        # N3, whose whole point was the sentence AFTER the cut).
+                        found = self._warning_text(text_value)
+                        if found:
+                            entry["warnings"] = found
             if entry["ok"] and step.get("measure"):
                 # Opt-in per step: measuring costs an inertia call, but it is the
                 # only way one plan can report one volume per part it built.
@@ -1035,6 +1204,13 @@ class PlannerTools:
                     name for name in step_after["names"]
                     if name not in step_before["names"]]
             last_tree = step_after
+            step_id = step.get("id")
+            if entry["ok"] and step_id is not None and str(step_id) != "":
+                step_outputs[str(step_id)] = {
+                    "data": raw_json_data,
+                    "created": list(step_created.get(index, [])),
+                    "result": entry.get("result", ""),
+                }
             try:
                 active = str(self.conn.app.ActiveDocument.Name)
             except Exception:  # noqa: BLE001 - a step may leave nothing active

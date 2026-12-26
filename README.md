@@ -1,14 +1,14 @@
-# MCP_CATIA_MechDog 0.3.204
+# MCP_CATIA_MechDog 0.4.0
 
-![version](https://img.shields.io/badge/version-0.3.204-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.4.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.3.204**（2026-12-24 PATCH，公开工具 164 / 14 组，离线测试 3065）。本版继续收口 2026-12-23《GSD 曲面分割异常与工具链边界缺陷》报告中的 A1 非凸轮廓运行时盲区：`catia_gsd_split` 成功回执现在报告实测 **面积 `area_mm2`、面数 `faces`、边界边数 `edges`**（消息与 `data` 双写）；当 cutter 是本次会话 `catia_gsd_extrude` 由**闭合非凸样条**拉伸而来（创建时按通过点记录凸性），回执带强警告并令 `data.nonconvex_cutter=true`、`data.cutter_profile={profile,closed,convex}`，提示先核对面积与边界再 `catia_gsd_thick_surface`，并给出「凸轮廓 split + 实体阶段切凹口」路线。凸轮廓对照组不告警；无记录/多段拼接/开源文件的曲线报 unknown 不猜；未做 `keep_region` 自动选区。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.3.204)
+当前正式版 **0.4.0**（2026-12-26 MINOR，公开工具 165 / 14 组，离线测试 3100，B30 真机黄金套件 10/10 PASS）。本版落地三阶段演进路线：① 收口 `catia_get_extreme_point` 末特征引用防草图污染、多 Body `catia_get_bounding_box(body=, method='mesh')` 同级实体临时隔离、`catia_server_info` 连接态说明 / `catia_diagnose` B32 差异表 / `catia_set_view` 角度偏差自动重试与文档同步；② 升级递归 AST 守卫支持子包跨文件 Mixin，提取 6,098 行静态 schema 至 `catia_mcp/tools/_schemas/` 并将 `sketcher.py` 拆为 `sketcher/` 子包，Wave 1A 将 8 个工具迁至操作信封（`bare_tools` 基线 `111 → 103`），为 `catia_run_plan` 新增步骤输出引用 `$<id>.data.<path>` / `$<id>.created.0` / `$<id>.result`，新增可选 `CATIA_MCP_SIDECAR=1` 会话元数据持久化并修复 `SaveAs` 文档键迁移；③ 新增纯数学声明式几何对齐位姿求解器 `catia_solve_alignment`（离线可用、可直写装配组件）、`--profile` / `CATIA_MCP_PROFILE` 工具集裁剪（6 套预设）与 10 场景 B30/B32 真机黄金回归套件 `scripts/golden_suite.py`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.4.0)
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
-**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **164 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
+**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **165 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
 
-本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 164 个工具 = 上游 98 + 本 fork 增补 66（知识工程、工程图与蓝图、诊断与计划等）。
+本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 165 个工具 = 上游 98 + 本 fork 增补 67（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解等）。
 
 - **适合**：重复性参数化建模、按图纸/规格批量出零件、AI 驱动的「草图 → 实体/曲面 → 孔/圆角 → 装配 → 工程图」工作流、接管已有模型继续改、需要数值验收的自动化建模。
 - **不适合**：高度依赖手工交互的复杂自由曲面造型、需要 CATIA 专业模块完整封装的工作、没有真实 CATIA V5 与许可的「纯云端建模」。
@@ -23,7 +23,7 @@
 - **切多了会自己退回来**：圆角/倒角建完立刻读体积，与边长能支撑的解析预算比对，超过 3 倍就回滚、逐条点名并回 `FILLET_OVERCUT`；确实要切整条链才传 `allow_overcut=true`，回执里的 `chain_mm` 会说明它走了多长。
 - **草图可回改，删特征不丢草图**：`catia_sketch_edit` 重开已关闭的草图，`catia_sketch_delete_element` 删掉画错的一条，零件随之重建；`catia_delete_feature` 快照并重建被级联删除的草图；`catia_sketch_copy` 把轮廓复述到另一个平面，`catia_sketch_strokes` 一次画完整个字形轮廓。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一项测量失败，不会把失败写成成功；装配约束等本机做不到的能力会在调用 CATIA 前当场拒答，`catia_probe_assembly_constraints` 一次调用给出判定。
-- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；3065 个测试不需要 CATIA，`pytest` 在本机就能跑全绿。
+- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；3100 个测试不需要 CATIA，`pytest` 在本机就能跑全绿。
 
 ---
 
@@ -35,7 +35,7 @@
 | Sketcher | 19 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；`catia_sketch_edit` 重开草图、`catia_sketch_delete_element` 删单元素、`catia_sketch_copy` 轮廓复述、`catia_sketch_strokes` 整字绘制 |
 | Part Design | 30 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；漏边返回 `PARTIAL_EDGES_FAILED` |
 | Generative Shape Design | 43 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向与角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`、`catia_measure_deviation`、`catia_surface_probe`、**`catia_helix`**（螺旋线）、**`catia_sweep_cut`**（闭合轮廓沿导引线扫掠并布尔切除） |
-| Assembly | 16 | 新建、加件、列举、组件位姿读写（两种矩阵约定互报偏差与正交性）、`catia_relative_placement` 跨实例坐标换算、`catia_freeze_assembly` 位姿快照/回填、重命名/复制/替换；`catia_replace_component(file_path_map=...)` 一键修复断链 |
+| Assembly | 17 | 新建、加件、列举、组件位姿读写（两种矩阵约定互报偏差与正交性）、`catia_relative_placement` 跨实例坐标换算、`catia_solve_alignment` 声明式几何对齐位姿求解、`catia_freeze_assembly` 位姿快照/回填、重命名/复制/替换；`catia_replace_component(file_path_map=...)` 一键修复断链 |
 | Appearance | 3 | 装配按实例/按零件上色、零件按节点上色；写颜色会 flush 零件（不 `Update()` 不上屏） |
 | Measurement | 9 | 惯性、距离、包围盒、`catia_get_extreme_point` 精确极值、参数、曲面检查、形状审计 |
 | Export | 4 | STEP / STL / IGES 交付 |
@@ -188,6 +188,6 @@ python -m venv .venv
 
 ## 参与开发与许可证
 
-- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3065 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
+- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3100 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
 - **问题反馈**：欢迎在 [GitHub Issues](https://github.com/wudahua/MCP_CATIA_MechDog/issues) 提交使用反馈、环境适配日志或功能建议。
 - **许可证**：[MIT](LICENSE)。上游版权（Adam M'HAMDI、Ondřej Schiller、Chong Zhu）保留在 `LICENSE` 中；本 fork 的改动范围见 [FORK.md](FORK.md) 与 [CHANGELOG.md](CHANGELOG.md)。CATIA 软件与许可不包含在本项目中。

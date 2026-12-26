@@ -2,6 +2,102 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.0] — 2026-12-26 · Phase 1–3 hardening, modularization, step refs, sidecar, profiles, alignment solver & golden suite
+
+A MINOR milestone implementing the full three-phase roadmap from the
+2026-12-26 architecture review. Public tools: **164 → 165** (Assembly 16 → 17,
+fork additions 66 → 67). `bare_tools` legacy baseline: **111 → 103**. Offline
+tests: **3065 → 3100** (+35). Golden live B30 suite: **10/10 PASS**.
+
+### Phase 1 — Hardening & doc sync
+
+* **`catia_get_extreme_point` tip-feature reference** (`catia_mcp/tools/measurement.py`):
+  prefers the target body's tip (last) solid feature reference over the raw
+  `Body` reference so unconsumed sketches inside the body cannot contaminate
+  plane-to-solid distance readings; falls back cleanly to `body` when
+  `Shapes.Item` is unavailable or fails. Reports `reference_source` and
+  `reference_feature`. Verified on B30 (`tip_feature` / `凸台.1`, `y: -10..10`
+  with an unconsumed sketch reaching `y=-50`).
+* **`catia_get_bounding_box(body=..., method="mesh")` sibling body isolation**
+  (`catia_mcp/tools/measurement.py`): added `_hide_other_bodies()` so visible
+  sibling solid bodies are temporarily hidden for STL export and restored in
+  `finally` (even if export raises), without marking `conn.visibility_dirty`.
+  Reports `sibling_bodies_isolated` and updates `box_scope`. Verified on B30
+  two-body part (`MainBody` `x:[0,10]`, `Body2` `x:[100,120]`, both restored
+  visible, `visibility_dirty=set()`).
+* **`catia_server_info` / `catia_diagnose` / `catia_set_view`**
+  (`catia_mcp/tools/diagnostics.py`, `catia_mcp/tools/export.py`):
+  `catia_server_info` now reports `connection_attempted: false`, an explicit
+  disconnected explanation note, and the active `profile`; `catia_diagnose`'s
+  `_capability_summary()` adds `known_release_differences` (B32 vs B30 for
+  `catia_gsd_multi_section_surface` and `catia_hole(threaded=true)`) with
+  `applicable_to_this_install` resolved by release; `catia_set_view` retries
+  once when the first readback exceeds angle tolerance (`sight > 0.5°` or
+  `up > 1.0°`) and appends a retry note.
+* **Doc sync**: updated `FORK.md`, `docs/server-runtime.md`, and
+  `.claude/skills/catia-v5-mcp-maintainer/references/repository-contract-gaps.md`
+  to match the current architecture.
+
+### Phase 2 — Architecture & protocol consistency
+
+* **AST guard upgraded for sub-packages** (`tests/test_server_gate_offline_tools_2026_12_12.py`):
+  `bare_tools()` now scans directory sub-packages and follows `self.<helper>()`
+  delegation across mixin files; added
+  `test_subpackage_cross_file_mixin_delegation_is_caught`.
+* **Monolith slimming & sub-package split**: extracted 6,098 lines of static
+  tool schemas into `catia_mcp/tools/_schemas/{part_design,gsd,measurement}.py`
+  (`part_design.py` 17,613 → 14,997, `gsd.py` 10,565 → 7,937,
+  `measurement.py` 8,559 → 7,705, preserving original file paths for tests
+  that inspect source directly) and converted `catia_mcp/tools/sketcher.py`
+  (7,197 lines) into `catia_mcp/tools/sketcher/{__init__,schemas,strokes}.py`
+  (5,635 + 1,447 + 137) with zero import breakage.
+* **`bare_tools` Wave 1A migration (`BASELINE` 111 → 103)**: converted
+  `catia_fit_all`, `catia_get_active_document_info`, `catia_set_part_number`,
+  `catia_get_color`, `catia_rename_component`, `catia_new_body`,
+  `catia_set_active_body`, and `catia_delete_body` to `success_result(...)`.
+* **`catia_run_plan` step output references** (`catia_mcp/tools/planner.py`):
+  supports `$<step_id>.data.<path>`, `$<step_id>.created.0`, and
+  `$<step_id>.result` (native-type replacement for full-string matches,
+  embedded string interpolation, JSON-string parsing for legacy tools, static
+  duplicate-ID/forward-ref/root validation in `dry_run`, deferred-ref schema
+  error filtering, and `UNRESOLVED_STEP_REFERENCE` `CodedError` at runtime
+  without calling downstream). Verified live on B30 (`$sk.created.0` →
+  `草图.1`, `PLAN_OK`).
+* **Optional session sidecar persistence + SaveAs key migration**
+  (`catia_mcp/sidecar.py`, `catia_mcp/tools/document.py`): opt-in via
+  `CATIA_MCP_SIDECAR=1` (off by default); writes
+  `<doc_path>.catia_mcp.meta.json` atomically with `size_bytes` + `mtime_ns`
+  staleness checks. Also fixes a real SaveAs bug caught by the Golden Live
+  Suite: `rename_document_entries()` now migrates `old_name::*` metadata keys
+  to `new_name::*` when SaveAs renames a document.
+
+### Phase 3 — Productization & Golden Live Suite
+
+* **Declarative pure-math alignment solver `catia_solve_alignment`**
+  (`catia_mcp/alignment.py`, `catia_mcp/tools/assembly.py`): added to
+  `NO_SESSION` so offline solves require no CATIA connection. Supports
+  `mode='mate'|'align'|'coaxial'`, `offset_mm`, `spin_deg`, `flip`,
+  secondary-axis roll lock, `target_pose` composition, live `target_component`
+  read, and optional `apply_to_component` write via
+  `catia_set_component_transform`. Verified live on B30 (`Part1.2`,
+  `translation=[0,0,15.0]`, `det=1.0`, `orthogonal=True`).
+* **`--profile` / `CATIA_MCP_PROFILE` toolset filtering**
+  (`catia_mcp/server.py`): supports `full` (default, 165 tools), `core`,
+  `solid`, `surface`, `assembly`, and `drawing` profiles to reduce LLM schema
+  overhead.
+* **Golden Live B30/B32 Regression Suite** (`scripts/golden_suite.py`):
+  10 self-cleaning end-to-end live scenarios with `--json` / `--md` reports
+  and `documents_before == documents_after` guard. Live B30 result:
+  **10/10 passed in 107.81s** (`docs 0 -> 0`).
+
+### Tests
+
+**3100 passed** (was 3065): +9 in `test_phase1_hardening_2026_12_26.py`, +1 in
+`test_server_gate_offline_tools_2026_12_12.py`, +5 in
+`test_planner_step_refs_2026_12_26.py`, +5 in `test_sidecar_2026_12_26.py`,
++6 in `test_alignment_solver_2026_12_26.py`, +9 in
+`test_profiles_2026_12_26.py`.
+
 ## [0.3.204] — 2026-12-24 · catia_gsd_split runtime facts and non-convex cutter warning
 
 The 2026-12-23 report (GSD surface split anomalies) left one functional item

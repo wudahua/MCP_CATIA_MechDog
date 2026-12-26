@@ -479,7 +479,8 @@ def test_rename_sets_the_instance_name():
     out = _assembly_tools(instances)._rename_component(
         {"component_name": "2", "new_name": "P02_PistonRod"})
     assert instances[1].Name == "P02_PistonRod"
-    assert "renamed" in out
+    assert out["ok"] is True and out["data"]["applied"] is True
+    assert "renamed" in out["message"]
 
 
 def test_rename_reports_a_refused_rename_instead_of_claiming_success():
@@ -488,8 +489,9 @@ def test_rename_reports_a_refused_rename_instead_of_claiming_success():
     instances = [FakeInstance("Part1.1", writable=False)]
     out = _assembly_tools(instances)._rename_component(
         {"component_name": "1", "new_name": "P01_CylinderBlock"})
-    assert "not applied" in out
-    assert "Part1.1" in out
+    assert out["ok"] is True and out["data"]["applied"] is False
+    assert "not applied" in out["message"]
+    assert "Part1.1" in out["message"]
 
 
 def test_rename_tool_is_registered():
@@ -538,7 +540,9 @@ def _pd_with_bodies(names, main="PartBody"):
 def test_new_body_becomes_the_active_body():
     tools, conn, _ = _pd_with_bodies(["PartBody"])
     out = tools._new_body("ArmEnd_1")
-    assert "ArmEnd_1" in out
+    assert out["ok"] is True
+    assert "ArmEnd_1" in out["message"]
+    assert out["data"]["name"] == "ArmEnd_1"
     assert conn.active_body.Name == "ArmEnd_1"
     # Subsequent pads must land in the new body, not MainBody.
     assert conn.get_active_part_body().Name == "ArmEnd_1"

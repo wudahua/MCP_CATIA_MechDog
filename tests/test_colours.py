@@ -497,14 +497,16 @@ def test_an_existing_colour_is_reported_as_overwritten():
 def test_get_color_flags_the_uncoloured_default_as_evidence_not_proof():
     body = _Body("PartBody")
     conn, part, doc = _part_doc(body)
-    reply = AppearanceTools(conn).execute("catia_get_color", {})
+    res = AppearanceTools(conn).execute("catia_get_color", {})
 
-    assert "#D2D2FF" in reply          # (210, 210, 255)
-    assert "evidence, not proof" in reply
+    assert res["ok"] is True
+    assert "#D2D2FF" in res["message"]          # (210, 210, 255)
+    assert "evidence, not proof" in res["message"]
+    assert res["data"]["items"][0]["rgb"] == [210, 210, 255]
     # 0.3.81 renamed this from "uncoloured default" because the sentence now also
     # covers the other half of the fact: a body explicitly painted this exact
     # value reads back identically (measured on B30 2026-11-08).
-    assert "uncoloured appearance" in reply
+    assert "uncoloured appearance" in res["message"]
 
 
 def test_get_color_reads_one_component_by_part_and_occurrence():
@@ -516,15 +518,19 @@ def test_get_color_reads_one_component_by_part_and_occurrence():
     doc.Selection.colours[doc.Selection.current] = (9, 8, 7)
     doc.Selection.Clear()
 
-    reply = AppearanceTools(conn).execute(
+    res = AppearanceTools(conn).execute(
         "catia_get_color", {"target": {"part_number": "A", "occurrence": 2}})
-    assert "#090807" in reply and "A.2" in reply
+    assert res["ok"] is True
+    assert "#090807" in res["message"] and "A.2" in res["message"]
+    assert res["data"]["rgb"] == [9, 8, 7]
 
 
 def test_get_color_lists_every_component():
     conn, product, doc = _product_doc(_component("A.1", "A"), _component("B.1", "B"))
-    reply = AppearanceTools(conn).execute("catia_get_color", {})
-    assert "2 component(s)" in reply and "A.1" in reply and "B.1" in reply
+    res = AppearanceTools(conn).execute("catia_get_color", {})
+    assert res["ok"] is True
+    assert "2 component(s)" in res["message"] and "A.1" in res["message"] and "B.1" in res["message"]
+    assert res["data"]["count"] == 2
 
 
 # ── the listing field ────────────────────────────────────────────────────

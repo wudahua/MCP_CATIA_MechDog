@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
-from catia_mcp.results import ArgumentRejected, CodedError, PreconditionRejected
+from catia_mcp.results import ArgumentRejected, CodedError, PreconditionRejected, success_result
 
 # CATIA export format identifiers
 FORMAT_MAP = {
@@ -1082,6 +1082,33 @@ class ExportTools:
         viewer.Reframe()
 
         actual = self._view_directions(viewpoint)
+        retry_note = ""
+        if actual is not None:
+            got_sight, got_up = actual
+            sight_angle = self._angle_between(sight, got_sight)
+            up_angle = self._angle_between(self._orthonormal_up(sight, up_vec),
+                                           got_up)
+            taken = (sight_angle is not None and up_angle is not None
+                     and sight_angle <= 0.5 and up_angle <= 1.0)
+            # C5 (2026-12-23 report): custom directions occasionally read back
+            # 4-7 deg off on the first Put. Retry once before reporting mismatch.
+            if not taken:
+                viewpoint.PutSightDirection(list(sight))
+                viewpoint.PutUpDirection(list(up_vec))
+                viewer.Reframe()
+                retried = self._view_directions(viewpoint)
+                if retried is not None:
+                    actual = retried
+                    got_sight, got_up = actual
+                    sight_angle = self._angle_between(sight, got_sight)
+                    up_angle = self._angle_between(
+                        self._orthonormal_up(sight, up_vec), got_up)
+                    taken = (sight_angle is not None and up_angle is not None
+                             and sight_angle <= 0.5 and up_angle <= 1.0)
+                    retry_note = (
+                        " (retried once and the camera matched)"
+                        if taken else
+                        " (retried once; camera still differed)")
         if actual is None:
             read_back = (" The direction could not be read back (Viewpoint3D "
                          "exposes GetSightDirection, and the by-ref array does not "
@@ -1100,17 +1127,12 @@ class ExportTools:
             # same camera, different wording. A direction has no length, so the
             # test has to be an angle: sight within 0.5 deg, up within 1 deg after
             # the same Gram-Schmidt CATIA applies.
-            sight_angle = self._angle_between(sight, got_sight)
-            up_angle = self._angle_between(self._orthonormal_up(sight, up_vec),
-                                           got_up)
-            taken = (sight_angle is not None and up_angle is not None
-                     and sight_angle <= 0.5 and up_angle <= 1.0)
             shown_sight = [round(c, 4) for c in self._unit(sight)]
             shown_up = [round(c, 4) for c in self._unit(got_up)]
             if taken:
                 read_back = (
                     f" Read back from CATIA: sight {got_sight}, up {got_up} - the "
-                    f"camera took them (sight is {sight_angle:.2f} deg and up "
+                    f"camera took them{retry_note} (sight is {sight_angle:.2f} deg and up "
                     f"{up_angle:.2f} deg from what was asked; CATIA stores both as "
                     "unit vectors and squares the up vector to the sight, so those "
                     f"numbers differ from the request by exactly that: {shown_sight} "
@@ -1118,7 +1140,7 @@ class ExportTools:
             else:
                 read_back = (
                     f" READ BACK FROM CATIA: sight {got_sight}, up {got_up}, which "
-                    "is NOT the direction asked for - sight differs by "
+                    f"is NOT the direction asked for{retry_note} - sight differs by "
                     + (f"{sight_angle:.2f} deg" if sight_angle is not None
                        else "an unmeasurable amount")
                     + (f" and up by {up_angle:.2f} deg" if up_angle is not None
@@ -1210,8 +1232,9 @@ class ExportTools:
         except Exception:  # noqa: BLE001 - the reply says so
             return None
 
-    def _fit_all(self) -> str:
+    def _fit_all(self) -> dict[str, Any]:
         self.conn.ensure_connected()
         viewer = self.conn.active_window.ActiveViewer
         viewer.Reframe()
-        return "View fitted to all geometry"
+        return success_result("catia_fit_all", "View fitted to all geometry",
+                              data={"fitted": True}, modified=False)

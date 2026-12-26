@@ -1,101 +1,58 @@
 # Repository Contract Gaps
 
+> **Status update (2026-12-26, v0.4.0)**: This document originally recorded upstream baseline gaps before the fork hardening series. Entries below are annotated as **Closed** (implemented and tested) or **Remaining** (still open).
+
 This file records baseline schema/implementation gaps that materially affect the production contract. Revalidate the relevant entry against source and tests before changing the associated tool. These entries describe this MCP implementation baseline, not CATIA V5 as a product.
 
 ## Session execution
 
-### Shared synchronous COM path
+### Shared synchronous COM path — **Closed** (STA worker + Dialog Guard)
 
-Baseline request handling executes module operations synchronously against a shared CATIA connection and does not establish a dedicated serialized STA worker queue for all CATIA calls.
+- Dedicated single STA worker thread (`ThreadPoolExecutor(max_workers=1, thread_name_prefix="catia-sta")`) owns COM initialization, tool execution, and cleanup.
+- PID-scoped `#32770` dialog watchdog (`catia_mcp/dialogs.py`) and subprocess isolation for high-risk file-prompt calls (`catia_mcp/guard.py`).
+- **Remaining**: no global session-health state machine or native COM-call cancellation for in-process `CATDlgDialog` panels.
 
-Required production contract:
+### Text-oriented result surface — **Partially Closed**
 
-- one owned STA execution boundary per CATIA session;
-- queued serialized operations;
-- explicit session health;
-- timeout handling that blocks further mutation when completion is indeterminate.
-
-### Text-oriented result surface
-
-Baseline tools commonly return human-readable strings, and server-boundary exceptions can become ordinary text content.
-
-Required production contract: structured result/error envelope with typed codes; text summary is secondary.
+- **Closed**: All server-boundary and pre-execution failures return a structured `ok/code/operation_id/tool/message/data/effects/diagnostics/warnings/recovery` envelope, enforced by a zero-baseline AST guard (`tests/test_argument_envelopes.py`).
+- **Remaining**: 103 legacy tools still return bare text on success (`BASELINE` in `tests/test_server_gate_offline_tools_2026_12_12.py`); new tools must return the unified operation envelope.
 
 ## Part Design schema/implementation gaps
 
-### `catia_hole`
+### `catia_hole` — **Closed (B30)**
 
-Schema advertises specialized hole `type` values beyond a simple hole. Baseline implementation does not establish distinct execution semantics for all advertised types.
+Threading mode (`CatHoleThreadingMode` 0=threaded / 1=smooth) is verified from the COM type library and set explicitly. Note: on B32 (V5-6R2022), `threaded=true` returns `FEATURE_INCOMPLETE` and rolls back.
 
-Required action: implement and validate every advertised hole type or narrow/deprecate unsupported schema options.
+### `catia_fillet` / `catia_chamfer` — **Closed (fingerprint + overcut rollback)**
 
-### `catia_fillet` / `catia_chamfer`
+Edges use geometry fingerprints (`L<len>|<parent faces>`, `1e-4 mm` length tolerance since v0.3.203), report `PARTIAL_EDGES_FAILED` on missing edges, and roll back overcuts >3x analytic budget (`FILLET_OVERCUT`).
 
-Baseline schema includes an edge selector, but exact edge targeting is not established as a consumed BRep reference contract.
+### `catia_shell` / `catia_draft` / `catia_thickness` / `catia_mirror` — **Partially Closed**
 
-Required action: enumerate edges with descriptors, issue generation-scoped tokens, resolve exact BRep/ResourceEdge-equivalent references, and test stale-token failure.
+Volume verification and body-mirror guards (`allow_body_mirror`) are enforced; exact cross-session BRep tokens remain **Remaining**.
 
-### `catia_shell`
+### Patterns — **Closed**
 
-Baseline face-removal selection does not provide a production-safe BRep face resolver and target-resolution failures may not establish a deterministic failure.
+Direction slot tables and sign conventions for `AddNewRectPattern` were verified by endpoint measurements on B30 (not just delta length).
 
-Required action: face enumeration + exact token resolver + target-resolution error + geometric postcondition.
+## Topology query surface — **Closed**
 
-### `catia_draft` / `catia_thickness`
+- `catia_list_edges`, `catia_list_faces`, `catia_measure_topology` (stripping `Selection_Wire*` wireframe cells via localized `topo_search.py`), `catia_face_loops`, and `catia_get_extreme_point` (tip-feature reference + STL mesh cross-check).
+- **Remaining**: cross-session persistent edge/face handles (CATIA V5 regenerates `Face.N`/`Edge.N` ordering across rebuilds).
 
-Advertised face selection is not established as a consumed exact-target contract.
+## Sketch support — **Closed (session-scoped)**
 
-### `catia_mirror`
+Supports origin planes, offset planes, datum planes by name, and frame planes with recorded H/V/normal vectors and world origin echo.
 
-Feature-specific mirroring semantics are not established by the baseline implementation.
+## Assembly constraint references — **Verified Environment Limit (Refused upfront)**
 
-### Patterns
+On B30 and B32, `AddMonoEltCst` and `AddBiEltCst` fail with `E_FAIL` and `Product.Connections('CATIAConstraints')` raises. The four constraint tools refuse upfront and `catia_probe_assembly_constraints` reports `ENVIRONMENT_LIMITED`; placement uses `catia_set_component_transform`, `catia_relative_placement`, and `catia_freeze_assembly` (including `file_path_map` broken-link repair).
 
-Direction/axis intent relies on implicit references in baseline paths. Production semantics require explicit reference handles/tokens and verifiable instance effects.
+## View/screenshot — **Partially Closed**
 
-## Topology query surface
+`catia_set_view` enforces parallel projection by default, validates readback by angle (with one automatic retry on mismatch), and `catia_screenshot(clean=true)` hides sketches/sets temporarily. **Remaining**: hiding spec tree/axes/grid via automation has no known working COM API.
 
-### `catia_list_edges`
+## Reliability primitives status
 
-Returned names/indices are observations of current topology, not durable IDs, and baseline downstream edge-consuming features do not establish exact token consumption.
-
-### Face enumeration
-
-No baseline production-safe face enumeration + exact resolver contract is established.
-
-## Sketch support
-
-Baseline sketch creation is limited to origin planes. Production multi-step Part Design needs deterministic support references for offset planes and sketch-on-reference/face workflows.
-
-## Assembly constraint references
-
-Baseline coincidence/offset/angle schemas describe element references, but exact component-local geometry resolution is not established in the execution contract.
-
-Required production contract:
-
-- component-local geometry handles/tokens;
-- exact reference construction;
-- constraint solve/status result;
-- DOF or positional verification where available.
-
-## View/screenshot
-
-Baseline screenshot width/height inputs do not establish an enforced output-resolution contract.
-
-Required action: enforce and verify capture dimensions or remove/narrow those inputs.
-
-## Missing reliability primitives
-
-The baseline does not establish all of the following production primitives:
-
-- structured result envelope and typed errors;
-- operation IDs and structured tracing;
-- dedicated serialized STA worker;
-- session-health state machine;
-- object-handle registry;
-- topology generation and stale-token rejection;
-- journal-based recovery;
-- modal-dialog guard;
-- per-mutation material-effect classification;
-- native update diagnostics and locale-independent feature typing;
-- exact CAA/BRep topology helpers.
+- **Closed**: structured failure envelopes and typed errors; dedicated serialized STA worker; modal-dialog watchdog + high-risk subprocess guard; per-mutation volume/area verification & fillet overcut rollback; localized topology search; recursive `bare_tools` AST ratchet.
+- **Remaining**: migrating the 103 legacy `bare_tools` success replies to the operation envelope; explicit session-health state machine; optional native CAA/BRep bridge. (Optional session sidecar persistence is implemented behind `CATIA_MCP_SIDECAR=1`.)

@@ -10,7 +10,7 @@ import json
 import os
 from typing import Any
 
-from catia_mcp import dialogs
+from catia_mcp import dialogs, sidecar
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.results import (
     ArgumentRejected,
@@ -18,6 +18,7 @@ from catia_mcp.results import (
     ComponentNotFound,
     PathNotSupported,
     PreconditionRejected,
+    success_result,
 )
 
 
@@ -1464,6 +1465,12 @@ class DocumentTools:
                 self.conn.last_part_name = str(doc.Name)
         except Exception:  # noqa: BLE001
             pass
+        if sidecar.enabled():
+            try:
+                sidecar.load_sidecar(
+                    self.conn, opened_path or os.path.normpath(file_path), str(doc.Name))
+            except Exception:  # noqa: BLE001 - best-effort opt-in metadata
+                pass
         return f"Opened document: '{doc.Name}' from {file_path}"
 
     @staticmethod
@@ -1892,6 +1899,24 @@ class DocumentTools:
         except Exception:  # noqa: BLE001 - bookkeeping only
             pass
 
+    def _save_sidecar_if_enabled(self, doc: Any, path: str | None = None,
+                                 before_name: str = "") -> None:
+        try:
+            after_name = str(getattr(doc, "Name", "") or "")
+            if before_name and after_name and before_name != after_name:
+                sidecar.rename_document_entries(self.conn, before_name, after_name)
+        except Exception:  # noqa: BLE001 - best-effort bookkeeping
+            after_name = str(getattr(doc, "Name", "") or "")
+        if not sidecar.enabled():
+            return
+        try:
+            target = path or str(getattr(doc, "FullName", "") or "")
+            name = after_name or str(getattr(doc, "Name", "") or "")
+            if target and name:
+                sidecar.save_sidecar(self.conn, target, name)
+        except Exception:  # noqa: BLE001 - best-effort opt-in metadata
+            pass
+
     def _save_document(self, file_path: str | None = None,
                        overwrite: bool = False,
                        ascii_fallback: bool = False,
@@ -1911,6 +1936,7 @@ class DocumentTools:
         # was to activate each in turn, which moves the session's active document
         # as a side effect (2026-12-04 report, A1).
         doc = self._locate_document(document) if document else self.conn.active_document
+        before_doc_name = str(getattr(doc, "Name", "") or "")
         # The save-side half of P1-5's one-step workaround. It converts the FILE
         # NAME and nothing else: this document already has a part number, and
         # overwriting text the caller may have set on purpose in order to "help"
@@ -2071,6 +2097,9 @@ class DocumentTools:
                 self._trace({"step": "bare_save", "ok": True,
                              "document": str(name)})
                 self._clear_visibility_dirty(document)
+                self._save_sidecar_if_enabled(
+                    doc, str(getattr(doc, "FullName", "") or ""),
+                    before_name=before_doc_name)
                 return f"Document '{name}' saved"
             if existing and not overwrite:
                 raise ArgumentRejected(
@@ -2126,6 +2155,8 @@ class DocumentTools:
                             if existing else
                             " (new file - nothing was overwritten)")
                     self._clear_visibility_dirty(document)
+                    self._save_sidecar_if_enabled(
+                        doc, str(target), before_name=before_doc_name)
                     return (
                         f"Document saved as: {target}{note} (through an ASCII "
                         "staging file: this document had never been saved, and a "
@@ -2173,6 +2204,8 @@ class DocumentTools:
                 except Exception:  # noqa: BLE001 - the FIRST failure is the report
                     raise first_error from None
                 self._clear_visibility_dirty(document)
+                self._save_sidecar_if_enabled(
+                    doc, str(target), before_name=before_doc_name)
                 return (
                     f"Document saved as: {target} (moved here from an ASCII staging "
                     "file: the first SaveAs to this path was refused - "
@@ -2184,6 +2217,8 @@ class DocumentTools:
             note = (f" (replaced the existing file: {existing})" if existing
                     else " (new file - nothing was overwritten)")
             self._clear_visibility_dirty(document)
+            self._save_sidecar_if_enabled(
+                doc, str(target), before_name=before_doc_name)
             return f"Document saved as: {target}{note}{fallback_note}"
         if not self._document_has_path(doc):
             # doc.Save() on a never-saved document raises E_FAIL and retrying it
@@ -2208,6 +2243,9 @@ class DocumentTools:
             )
         name = dialogs.save(doc)
         self._clear_visibility_dirty(document)
+        self._save_sidecar_if_enabled(
+            doc, str(getattr(doc, "FullName", "") or ""),
+            before_name=before_doc_name)
         return f"Document '{name}' saved"
 
     @staticmethod
@@ -3153,7 +3191,17 @@ class DocumentTools:
             if clashes:
                 note += f" Still duplicated with: {', '.join(clashes)}."
             self.conn.refresh_display()
-            return f"'{component_name}' part number: '{old}' -> '{part_number}'.{note}"
+            return success_result(
+                "catia_set_part_number",
+                f"'{component_name}' part number: '{old}' -> '{part_number}'.{note}",
+                data={
+                    "component": str(component_name),
+                    "old_part_number": old,
+                    "part_number": part_number,
+                    "clashes": clashes,
+                },
+                modified=True,
+            )
 
         # The late-bound Part exposes no PartNumber, so a part's 零件编号 lives on
         # the implicit product every PartDocument carries.
@@ -3168,9 +3216,18 @@ class DocumentTools:
             product.PartNumber = part_number
             kind = "product number"
         self.conn.refresh_display()
-        return f"Document {kind}: '{old}' -> '{part_number}'"
+        return success_result(
+            "catia_set_part_number",
+            f"Document {kind}: '{old}' -> '{part_number}'",
+            data={
+                "old_part_number": old,
+                "part_number": part_number,
+                "target": kind,
+            },
+            modified=True,
+        )
 
-    def _get_active_document_info(self) -> str:
+    def _get_active_document_info(self) -> dict[str, Any]:
         doc = self.conn.active_document
         info: dict[str, Any] = {
             "name": doc.Name,
@@ -3217,7 +3274,12 @@ class DocumentTools:
             except Exception:
                 pass
 
-            return json.dumps(info, indent=2, ensure_ascii=False)
+            return success_result(
+                "catia_get_active_document_info",
+                json.dumps(info, indent=2, ensure_ascii=False),
+                data=info,
+                modified=False,
+            )
         except Exception:
             pass
 
@@ -3238,9 +3300,19 @@ class DocumentTools:
                     "part_number": child.PartNumber,
                 })
             info["components"] = children
-            return json.dumps(info, indent=2, ensure_ascii=False)
+            return success_result(
+                "catia_get_active_document_info",
+                json.dumps(info, indent=2, ensure_ascii=False),
+                data=info,
+                modified=False,
+            )
         except Exception:
             pass
 
         info["type"] = "Unknown"
-        return json.dumps(info, indent=2, ensure_ascii=False)
+        return success_result(
+            "catia_get_active_document_info",
+            json.dumps(info, indent=2, ensure_ascii=False),
+            data=info,
+            modified=False,
+        )

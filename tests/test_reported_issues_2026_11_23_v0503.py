@@ -339,11 +339,11 @@ def test_an_unreadable_sketch_list_says_nothing_about_presence():
 
 
 def test_the_reorder_advice_names_all_three_routes_and_the_cost():
-    import inspect
-
     from catia_mcp.tools.part_design import PartDesignTools
 
-    source = inspect.getsource(PartDesignTools.get_tool_definitions)
+    tool = next(d for d in PartDesignTools(connection=None).get_tool_definitions()
+                if d["name"] == "catia_reorder_feature")
+    source = tool["description"]
     assert "DEAD SOLID" in source, (
         "pointing at catia_move_body for a wrong position without saying it "
         "produces a dead solid is what the report (P2-N3) caught")

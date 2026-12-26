@@ -1484,13 +1484,17 @@ class DiagnosticsTools:
         question is the wrong shape.
         """
         info = dict(self._server_info())
-        catia: dict[str, Any] = {"connected": False}
+        catia: dict[str, Any] = {
+            "connected": False,
+            "connection_attempted": False,
+        }
         try:
             connected = bool(self.conn.is_connected)
         except Exception:  # noqa: BLE001 - a connection object that cannot say
             connected = False
         if connected:
             catia["connected"] = True
+            catia["note"] = "attached to an active CATIA session"
             try:
                 catia["release"] = self.conn._get_version()
             except Exception:  # noqa: BLE001 - the caption is a courtesy
@@ -1503,6 +1507,13 @@ class DiagnosticsTools:
                 catia["active_document"] = str(self.conn.active_document.Name)
             except Exception:  # noqa: BLE001 - no window, or none open
                 pass
+        else:
+            catia["note"] = (
+                "catia_server_info intentionally does not open a COM connection, "
+                "so connected=false means this server process has not attached yet "
+                "(even if CNEXT is already running). Call catia_diagnose or any "
+                "modeling tool to attach."
+            )
         info["catia"] = catia
         release = catia.get("release") if catia["connected"] else "not connected"
         return {
@@ -1892,7 +1903,8 @@ class DiagnosticsTools:
         # evidence, and they are the three questions a plan needs answered
         # before it starts: can I constrain, can I fix, is the assembly
         # parametric.
-        report["capabilities"] = self._capability_summary()
+        report["capabilities"] = self._capability_summary(
+            (report.get("catia") or {}).get("release"))
         report["notes"] = self._notes(report)
 
         # THE SIZE, MEASURED (2026-11-21 report P2-8). A full report on B30 was
@@ -2065,6 +2077,7 @@ class DiagnosticsTools:
             "name": "MCP_CATIA_MechDog",
             "version": mcp_version,
             "tool_count": self.tool_count,
+            "profile": getattr(self, "profile", "full"),
         }
 
     def _python_info(self, app: Any) -> dict[str, Any]:
@@ -2356,7 +2369,46 @@ class DiagnosticsTools:
         return {"count": int(count), "addnew": matching}
 
     @staticmethod
-    def _capability_summary() -> dict[str, Any]:
+    def _known_release_differences(catia_release: Any = None) -> list[dict[str, Any]]:
+        """Known B30 vs B32 capability differences verified on real installs."""
+        rel_num: int | None = None
+        if isinstance(catia_release, int):
+            rel_num = catia_release
+        elif isinstance(catia_release, str):
+            import re as _re
+            match = _re.search(r"\b(?:R|B)?(3[0-9]|2[0-9])\b", catia_release, _re.I)
+            if match:
+                rel_num = int(match.group(1))
+        if rel_num == 32:
+            applies: bool | None = True
+        elif rel_num == 30:
+            applies = False
+        else:
+            applies = None
+        return [
+            {
+                "tool": "catia_gsd_multi_section_surface",
+                "affected_release": "B32 (V5-6R2022)",
+                "baseline_release": "B30 (V5-6R2020)",
+                "status": "fails across tested configurations on B32; works on B30",
+                "workaround": "use catia_gsd_blend on the same curves",
+                "applicable_to_this_install": applies,
+            },
+            {
+                "tool": "catia_hole(threaded=true)",
+                "affected_release": "B32 (V5-6R2022)",
+                "baseline_release": "B30 (V5-6R2020)",
+                "status": (
+                    "cannot cut a threaded hole on B32; returns FEATURE_INCOMPLETE "
+                    "and rolls back (works on B30)"
+                ),
+                "workaround": "use a smooth hole (threaded=false) or run on B30",
+                "applicable_to_this_install": applies,
+            },
+        ]
+
+    @staticmethod
+    def _capability_summary(catia_release: Any = None) -> dict[str, Any]:
         """The three questions a plan asks before it starts, as booleans.
 
         Derived from ``_CAPABILITY_CEILINGS``, which is where the measurement is
@@ -2394,6 +2446,8 @@ class DiagnosticsTools:
                                            for entry in unsupported
                                            if entry.get("member")}),
             "checked_members": len(members),
+            "known_release_differences": DiagnosticsTools._known_release_differences(
+                catia_release),
         }
 
     def _notes(self, report: dict[str, Any]) -> list[str]:
