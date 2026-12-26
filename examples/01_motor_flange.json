@@ -1,0 +1,92 @@
+{
+  "name": "NEMA-17 Motor Flange",
+  "description": "42x42x6 mm mounting plate with central Ø22 mm bore and 4x Ø3.2 mm corner holes at (±15.5, ±15.5) mm.",
+  "auto_save": false,
+  "steps": [
+    {
+      "id": "base_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy" }
+    },
+    {
+      "tool": "catia_sketch_rectangle",
+      "args": { "x1": -21, "y1": -21, "x2": 21, "y2": 21 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "id": "base_pad",
+      "tool": "catia_pad",
+      "args": {
+        "sketch_name": "$base_sk.data.sketch_name",
+        "height": 6,
+        "direction": "normal"
+      }
+    },
+    {
+      "id": "bore_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy", "offset": 6 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 0, "cy": 0, "radius": 11 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pocket",
+      "args": {
+        "sketch_name": "$bore_sk.data.sketch_name",
+        "depth": 6,
+        "direction": "normal"
+      }
+    },
+    {
+      "id": "holes_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy", "offset": 6 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": -15.5, "cy": -15.5, "radius": 1.6 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 15.5, "cy": -15.5, "radius": 1.6 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 15.5, "cy": 15.5, "radius": 1.6 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": -15.5, "cy": 15.5, "radius": 1.6 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pocket",
+      "args": {
+        "sketch_name": "$holes_sk.data.sketch_name",
+        "depth": 6,
+        "direction": "normal"
+      }
+    }
+  ],
+  "expect": {
+    "volume_mm3": 8110.184,
+    "volume_tolerance_pct": 1.0,
+    "faces": 11,
+    "edges": 22,
+    "vertices": 8,
+    "cog": [0.0, 0.0, 3.0],
+    "cog_tolerance_mm": 0.5
+  }
+}

@@ -1,6 +1,6 @@
 # Repository Contract Gaps
 
-> **Status update (2026-12-27, v0.5.0)**: This document originally recorded upstream baseline gaps before the fork hardening series. Current baseline: **166 public tools across 14 modules**, **0 bare tools** (`BASELINE = frozenset()`), **4 split tool subpackages** (`part_design/`, `gsd/`, `measurement/`, `sketcher/`), explicit **session-health state machine**, enhanced `catia-mcp doctor`, and `catia_assembly_audit`. Entries below are annotated as **Closed** (implemented and tested) or **Remaining** (still open).
+> **Status update (2026-12-27, v0.5.1)**: This document originally recorded upstream baseline gaps before the fork hardening series. Current baseline: **166 public tools across 14 modules**, **0 bare tools** (`BASELINE = frozenset()`), **4 split tool subpackages** (`part_design/`, `gsd/`, `measurement/`, `sketcher/`), explicit **session-health state machine**, enhanced `catia-mcp doctor` / `init`, `catia_assembly_audit`, and **industrial E2E plan examples** (`examples/`). Entries below are annotated as **Closed** (implemented and tested) or **Remaining** (still open).
 
 This file records baseline schema/implementation gaps that materially affect the production contract. Revalidate the relevant entry against source and tests before changing the associated tool. These entries describe this MCP implementation baseline, not CATIA V5 as a product.
 
@@ -15,7 +15,7 @@ This file records baseline schema/implementation gaps that materially affect the
 
 ### Text-oriented result surface — **Closed**
 
-- **Closed**: All **165/165** public tools return the unified `operation_result` / `success_result` envelope (`ok/code/operation_id/tool/message/data/effects/diagnostics/warnings/recovery`), enforced by two permanent zero-baseline AST guards (`tests/test_argument_envelopes.py` and `tests/test_server_gate_offline_tools_2026_12_12.py` with `BASELINE = frozenset()`).
+- **Closed**: All **166/166** public tools return the unified `operation_result` / `success_result` envelope (`ok/code/operation_id/tool/message/data/effects/diagnostics/warnings/recovery`), enforced by two permanent zero-baseline AST guards (`tests/test_argument_envelopes.py` and `tests/test_server_gate_offline_tools_2026_12_12.py` with `BASELINE = frozenset()`).
 - Internal chained callers unwrap via `catia_mcp.results.envelope_message(...)`. High-frequency mutating and export tools populate additive structured `data` fields (`feature_name`, `sketch_name`, `volume_before_mm3`, `volume_after_mm3`, `delta_volume_mm3`, `size_bytes`/`bytes`, `width_px`/`height_px`, camera readback angles, `instances`/`component`).
 - Hidden bare-string branches on `catia_chamfer` (anchor path) and `catia_set_visibility` (component path) are wrapped in `success_result`.
 
@@ -56,5 +56,5 @@ On B30 and B32, `AddMonoEltCst` and `AddBiEltCst` fail with `E_FAIL` and `Produc
 
 ## Reliability primitives status
 
-- **Closed**: structured success and failure envelopes (165/165 tools, `bare_tools = 0`, permanent zero-baseline AST guards) and typed errors; dedicated serialized STA worker; modal-dialog watchdog + high-risk subprocess guard; per-mutation volume/area verification & fillet overcut rollback; localized topology search; `catia_run_plan` `$<step_id>.data.*` step output references; `catia_solve_alignment` pure-math rigid alignment solver (offline & live); `--profile` toolset trimming; 15-scenario live B30 `scripts/golden_suite.py`.
-- **Remaining**: explicit session-health state machine; cross-session persistent BRep handles; optional native CAA/BRep bridge. (Optional session sidecar persistence is implemented behind `CATIA_MCP_SIDECAR=1`.)
+- **Closed**: structured success and failure envelopes (166/166 tools, `bare_tools = 0`, permanent zero-baseline AST guards) and typed errors; dedicated serialized STA worker; explicit session-health state machine (`COM_DISCONNECTED`); modal-dialog watchdog + high-risk subprocess guard; per-mutation volume/area verification & fillet overcut rollback; localized topology search; `catia_run_plan` `$<step_id>.data.*` step output references; `catia_solve_alignment` pure-math rigid alignment solver (offline & live); `--profile` toolset trimming; 16-scenario live B30 `scripts/golden_suite.py`; `catia-mcp init` / `doctor --write-config`.
+- **Remaining**: cross-session persistent BRep handles; two-stage exact interference checking for `catia_assembly_audit`; optional native CAA/BRep bridge. (Optional session sidecar persistence is implemented behind `CATIA_MCP_SIDECAR=1`.)

@@ -27,9 +27,11 @@ prints the redirector's own error when it cannot start).
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import platform
+import shutil
 import sys
 import traceback
 from typing import Any
@@ -195,12 +197,164 @@ def build_client_config(client: str, *, profile: str = "full") -> dict[str, Any]
     }
 
 
+def default_client_config_path(client: str) -> str | None:
+    """Return the default MCP config file path for a known desktop client."""
+    norm = (client or "").strip().lower()
+    home = os.path.expanduser("~")
+    if norm == "claude":
+        appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+        return os.path.join(appdata, "Claude", "claude_desktop_config.json")
+    if norm == "cursor":
+        return os.path.join(home, ".cursor", "mcp.json")
+    if norm == "workbuddy":
+        return os.path.join(home, ".workbuddy", "mcp.json")
+    return None
+
+
+def _backup_path(target: str) -> str:
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    candidate = f"{target}.bak.{stamp}"
+    index = 1
+    while os.path.exists(candidate):
+        candidate = f"{target}.bak.{stamp}-{index}"
+        index += 1
+    return candidate
+
+
+def write_client_config(
+    client: str,
+    *,
+    profile: str = "full",
+    config_path: str | None = None,
+    server_name: str = "catia-v5",
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Merge the ``catia-v5`` MCP entry into a client config JSON file.
+
+    Creates a timestamped backup before overwriting an existing file and writes
+    via a sibling temp file + ``os.replace``. Invalid existing JSON is never
+    clobbered.
+    """
+    norm_client = (client or "").strip().lower()
+    target = (config_path or "").strip() or default_client_config_path(norm_client)
+    if not target:
+        return {
+            "ok": False,
+            "written": False,
+            "dry_run": dry_run,
+            "path": None,
+            "backup_path": None,
+            "server_name": server_name,
+            "error": f"client {norm_client!r} requires --config-path",
+        }
+
+    entry = build_client_config(norm_client, profile=profile)["mcpServers"]["catia-v5"]
+    merged: dict[str, Any] = {}
+    exists = os.path.exists(target)
+    if exists:
+        try:
+            with open(target, encoding="utf-8") as handle:
+                loaded = json.load(handle)
+        except Exception as exc:  # noqa: BLE001 - report parse failure cleanly
+            return {
+                "ok": False,
+                "written": False,
+                "dry_run": dry_run,
+                "path": target,
+                "backup_path": None,
+                "server_name": server_name,
+                "error": f"existing config is not valid JSON: {exc}",
+            }
+        if not isinstance(loaded, dict):
+            return {
+                "ok": False,
+                "written": False,
+                "dry_run": dry_run,
+                "path": target,
+                "backup_path": None,
+                "server_name": server_name,
+                "error": "existing config root must be a JSON object",
+            }
+        merged = dict(loaded)
+
+    existing_servers = merged.get("mcpServers")
+    if existing_servers is None:
+        servers_map: dict[str, Any] = {}
+    elif isinstance(existing_servers, dict):
+        servers_map = dict(existing_servers)
+    else:
+        return {
+            "ok": False,
+            "written": False,
+            "dry_run": dry_run,
+            "path": target,
+            "backup_path": None,
+            "server_name": server_name,
+            "error": "existing config key 'mcpServers' must be a JSON object",
+        }
+    servers_map[server_name] = entry
+    merged["mcpServers"] = servers_map
+
+    if dry_run:
+        return {
+            "ok": True,
+            "written": False,
+            "dry_run": True,
+            "path": target,
+            "backup_path": None,
+            "server_name": server_name,
+            "config": merged,
+        }
+
+    parent = os.path.dirname(os.path.abspath(target))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    backup: str | None = None
+    if exists:
+        backup = _backup_path(target)
+        shutil.copy2(target, backup)
+    tmp_path = f"{target}.tmp.{os.getpid()}"
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump(merged, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp_path, target)
+    except Exception as exc:  # noqa: BLE001 - clean temp file and report
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        return {
+            "ok": False,
+            "written": False,
+            "dry_run": False,
+            "path": target,
+            "backup_path": backup,
+            "server_name": server_name,
+            "error": f"failed writing config: {exc}",
+        }
+    return {
+        "ok": True,
+        "written": True,
+        "dry_run": False,
+        "path": target,
+        "backup_path": backup,
+        "server_name": server_name,
+        "config": merged,
+    }
+
+
 def doctor_report(
     version: str,
     *,
     check_catia: bool = False,
     profile: str = "full",
     client: str | None = None,
+    write_config: bool = False,
+    config_path: str | None = None,
+    server_name: str = "catia-v5",
+    dry_run: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     """Run environment diagnostics and return ``(exit_code, structured_report)``."""
     problems: list[str] = []
@@ -248,6 +402,20 @@ def doctor_report(
     client_config = (
         build_client_config(client, profile=norm_profile) if client else None
     )
+    write_result: dict[str, Any] | None = None
+    if write_config:
+        if not client:
+            problems.append("--write-config requires --client")
+        else:
+            write_result = write_client_config(
+                client,
+                profile=norm_profile,
+                config_path=config_path,
+                server_name=server_name,
+                dry_run=dry_run,
+            )
+            if not write_result["ok"]:
+                problems.append(str(write_result.get("error") or "config write failed"))
     report: dict[str, Any] = {
         "ok": not problems,
         "version": version,
@@ -268,6 +436,8 @@ def doctor_report(
         report["catia"] = catia_probe
     if client_config is not None:
         report["client_config"] = client_config
+    if write_result is not None:
+        report["write_result"] = write_result
     return (0 if not problems else 1), report
 
 
@@ -278,6 +448,10 @@ def doctor(
     check_catia: bool = False,
     profile: str = "full",
     client: str | None = None,
+    write_config: bool = False,
+    config_path: str | None = None,
+    server_name: str = "catia-v5",
+    dry_run: bool = False,
 ) -> int:
     """Print the environment, try every import, and say whether a start can work."""
     code, report = doctor_report(
@@ -285,6 +459,10 @@ def doctor(
         check_catia=check_catia,
         profile=profile,
         client=client,
+        write_config=write_config,
+        config_path=config_path,
+        server_name=server_name,
+        dry_run=dry_run,
     )
     if as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -315,6 +493,16 @@ def doctor(
     if "client_config" in report:
         print("\nSuggested MCP client config:")
         print(json.dumps(report["client_config"], ensure_ascii=False, indent=2))
+    if "write_result" in report:
+        wr = report["write_result"]
+        if wr["ok"] and wr["dry_run"]:
+            print(f"\nDRY RUN: would write {wr['server_name']!r} to {wr['path']}")
+        elif wr["ok"] and wr["written"]:
+            print(f"\nWROTE: {wr['server_name']!r} to {wr['path']}")
+            if wr.get("backup_path"):
+                print(f"BACKUP: {wr['backup_path']}")
+        else:
+            print(f"\nWRITE FAILED: {wr.get('error')}")
     if report["problems"]:
         cfg = _pyvenv_cfg() or "<venv>\\pyvenv.cfg"
         print("\nNOT ABLE TO START: " + "; ".join(report["problems"]) + ". "
@@ -326,16 +514,26 @@ def doctor(
     return 0
 
 
-def _parse_doctor_args(args: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="catia-mcp doctor")
+def _parse_doctor_args(args: list[str], *, is_init: bool = False) -> argparse.Namespace:
+    prog = "catia-mcp init" if is_init else "catia-mcp doctor"
+    parser = argparse.ArgumentParser(prog=prog)
     parser.add_argument("--json", action="store_true", dest="as_json")
     parser.add_argument("--check-catia", action="store_true", dest="check_catia")
     parser.add_argument("--profile", default="full")
     parser.add_argument(
         "--client",
         choices=["claude", "cursor", "workbuddy", "generic"],
-        default=None,
+        default="workbuddy" if is_init else None,
     )
+    parser.add_argument(
+        "--write-config",
+        action="store_true",
+        dest="write_config",
+        default=is_init,
+    )
+    parser.add_argument("--config-path", default=None, dest="config_path")
+    parser.add_argument("--server-name", default="catia-v5", dest="server_name")
+    parser.add_argument("--dry-run", action="store_true", dest="dry_run")
     return parser.parse_args(args)
 
 
@@ -343,8 +541,9 @@ def main(argv: list[str] | None = None) -> None:
     from catia_mcp import __version__
 
     args = list(sys.argv[1:] if argv is None else argv)
-    if args and args[0] == "doctor":
-        opts = _parse_doctor_args(args[1:])
+    if args and args[0] in ("doctor", "init"):
+        is_init = args[0] == "init"
+        opts = _parse_doctor_args(args[1:], is_init=is_init)
         raise SystemExit(
             doctor(
                 __version__,
@@ -352,6 +551,10 @@ def main(argv: list[str] | None = None) -> None:
                 check_catia=opts.check_catia,
                 profile=opts.profile,
                 client=opts.client,
+                write_config=opts.write_config,
+                config_path=opts.config_path,
+                server_name=opts.server_name,
+                dry_run=opts.dry_run,
             )
         )
     if "--doctor" in args or "--version" in args:

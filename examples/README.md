@@ -1,0 +1,38 @@
+# Industrial E2E Plan Examples
+
+Ready-to-run, locale-independent `catia_run_plan` templates using `$<step_id>.data.*`
+references (no hardcoded `Pad.1` / `凸台.1` / `Sketch.1` / `草图.1` names). Every
+example validates measured geometry (volume, and COG/topology where pinned) right
+inside the plan.
+
+## Catalog
+
+| File | Part | Analytic Volume (mm³) | Key Features |
+| --- | --- | ---: | --- |
+| [`01_motor_flange.json`](01_motor_flange.json) | NEMA-17 Motor Flange | `8,110.184` | `42×42×6 mm` base plate, `Ø22 mm` central bore, 4× `Ø3.2 mm` mounting holes at `(±15.5, ±15.5)` |
+| [`02_l_bracket_with_mount_holes.json`](02_l_bracket_with_mount_holes.json) | L-Bracket with Corner Boss & Mount Holes | `31,402.690` | `60×60×10 mm` L-profile, `26×26×18 mm` corner boss, 2× `Ø8 mm` through holes at `(45,15)` & `(15,45)` |
+| [`03_stepped_bearing_housing.json`](03_stepped_bearing_housing.json) | Stepped Bearing Housing | `30,336.224` | `Ø60×8 mm` flange, `Ø36×24 mm` stepped sleeve, `Ø20 mm` central bore, 4× `Ø6.4 mm` bolt holes at `R24 mm` |
+
+## Run via MCP client
+
+Open a new CATIA part, then call `catia_run_plan`:
+
+```json
+{
+  "plan_file": "F:/WorkBuddy Space/MCP catia-v5-lite/examples/01_motor_flange.json",
+  "auto_save": false
+}
+```
+
+## Run via CLI helper (`scripts/run_example.py`)
+
+```powershell
+# List available examples (offline)
+python scripts/run_example.py --list
+
+# Build and verify an example on a running CATIA V5 instance
+python scripts/run_example.py examples/01_motor_flange.json
+
+# Optional: save .CATPart and capture a clean screenshot
+python scripts/run_example.py examples/01_motor_flange.json --save out/flange.CATPart --screenshot out/flange.png
+```

@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to publish (e.g. v0.5.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and dev dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Resolve and validate release tag against package version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          $version = python -c "import catia_mcp; print(catia_mcp.__version__)"
+          $expected = "v$version"
+          if ($tag -ne $expected) {
+            throw "Tag '$tag' does not match catia_mcp.__version__ ('$expected')"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Run offline test suite
+        run: python -m pytest tests -q
+
+      - name: Package source zip, sha256 sidecar, and wheel
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $zipName = "MCP_CATIA_MechDog-$version.zip"
+          $zipPath = "dist/$zipName"
+          git archive --format=zip --prefix="MCP_CATIA_MechDog-$version/" $tag -o $zipPath
+          @'
+          import hashlib, re, sys
+          from pathlib import Path
+          version = sys.argv[1]
+          zip_path = Path("dist") / f"MCP_CATIA_MechDog-{version}.zip"
+          sha_path = Path("dist") / f"MCP_CATIA_MechDog-{version}.zip.sha256"
+          digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+          sha_path.write_bytes(f"{digest}  {zip_path.name}\n".encode("utf-8"))
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.M | re.S)
+          m = pattern.search(changelog)
+          notes = m.group(0).strip() if m else f"Release v{version}"
+          notes += f"\n\n### Release Assets\n- `{zip_path.name}`\n- SHA-256: `{digest}`\n- `{sha_path.name}`\n"
+          Path("dist/RELEASE_NOTES.md").write_text(notes + "\n", encoding="utf-8")
+          print(f"PACKAGED {zip_path.name} size={zip_path.stat().st_size} sha256={digest}")
+          '@ | python - $version
+          python -m pip wheel --no-deps --no-build-isolation -w dist .
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+          $assets = Get-ChildItem dist | Where-Object { $_.Extension -in ".zip", ".sha256", ".whl" } | ForEach-Object { $_.FullName }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "v$version" --notes-file dist/RELEASE_NOTES.md
+          }

@@ -1,0 +1,112 @@
+{
+  "name": "Stepped Bearing Housing",
+  "description": "Ø60x8 mm base flange with Ø36x24 mm stepped sleeve, Ø20 mm central through bore, and 4x Ø6.4 mm bolt holes at R24 mm.",
+  "auto_save": false,
+  "steps": [
+    {
+      "id": "flange_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy" }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 0, "cy": 0, "radius": 30 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pad",
+      "args": {
+        "sketch_name": "$flange_sk.data.sketch_name",
+        "height": 8,
+        "direction": "normal"
+      }
+    },
+    {
+      "id": "sleeve_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy" }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 0, "cy": 0, "radius": 18 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pad",
+      "args": {
+        "sketch_name": "$sleeve_sk.data.sketch_name",
+        "height": 24,
+        "direction": "normal"
+      }
+    },
+    {
+      "id": "bore_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy", "offset": 24 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 0, "cy": 0, "radius": 10 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pocket",
+      "args": {
+        "sketch_name": "$bore_sk.data.sketch_name",
+        "depth": 24,
+        "direction": "normal"
+      }
+    },
+    {
+      "id": "bolt_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy", "offset": 8 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 24, "cy": 0, "radius": 3.2 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": -24, "cy": 0, "radius": 3.2 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 0, "cy": 24, "radius": 3.2 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 0, "cy": -24, "radius": 3.2 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pocket",
+      "args": {
+        "sketch_name": "$bolt_sk.data.sketch_name",
+        "depth": 8,
+        "direction": "normal"
+      }
+    }
+  ],
+  "expect": {
+    "volume_mm3": 30336.224,
+    "volume_tolerance_pct": 1.0,
+    "faces": 10,
+    "edges": 14,
+    "vertices": 0,
+    "cog": [0.0, 0.0, 8.454],
+    "cog_tolerance_mm": 0.5
+  }
+}

@@ -1,8 +1,10 @@
-# MCP_CATIA_MechDog 0.5.0
+# MCP_CATIA_MechDog 0.5.1
 
-![version](https://img.shields.io/badge/version-0.5.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.5.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.5.0**（2026-12-27 MINOR，公开工具 166 / 14 组，离线测试 3130，B30 真机黄金套件 16/16 PASS，全仓 **0 bare tools**）：完成方向 A–D 全量收口——**方向 A** 丰富结构化 `data` 契约并同步 `.claude/skills/`；**方向 B** 将三大巨型模块拆分为同名子包（`measurement/`、`gsd/`、`part_design/`）；**方向 C** 引入显式 Session Health 状态机与 COM 断连自恢复（`COM_DISCONNECTED`）；**方向 D** 增强 `catia-mcp doctor` CLI（`--json`/`--check-catia`/`--profile`/`--client`）并新增第 166 个工具 `catia_assembly_audit`（BOM/质量/加权重心/两两 AABB 间隙与干涉审计）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.5.0)
+当前正式版 **0.5.1**（2026-12-27 PATCH，公开工具 166 / 14 组，全仓 **0 bare tools**）：聚焦 **3 分钟开箱推广体验**——新增 `catia-mcp init` / `doctor --write-config` 一键写入并备份客户端 MCP 配置（支持 WorkBuddy / Cursor / Claude Desktop / Generic）；新增 [`examples/`](examples/) 三个工业级无语种依赖 `catia_run_plan` 样例（NEMA-17 电机法兰、L 型安装支架、阶梯轴承座）与 `scripts/run_example.py`（B30 真机全过）；升级 `ci.yml`（`ruff` + wheel 构建 + CLI doctor）并新增 tag 触发的自动发布流水线 `release.yml`；清理维护者文档过期描述。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.5.1)
+
+> **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`。
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 

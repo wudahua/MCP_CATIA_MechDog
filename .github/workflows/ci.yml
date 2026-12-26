@@ -25,5 +25,15 @@ jobs:
       - name: Install package (validates build backend)
         run: pip install -e ".[dev]"
 
+      - name: Lint (ruff fatal + modernized modules)
+        run: |
+          python -m ruff check --select=E9,F63,F7,F82 catia_mcp scripts
+          python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py scripts/run_example.py
+
+      - name: Build wheel & verify CLI doctor
+        run: |
+          python -m pip wheel --no-deps --no-build-isolation -w dist_wheel .
+          catia-mcp doctor --json --profile assembly --client cursor
+
       - name: Run offline test suite
         run: python -m pytest tests -q

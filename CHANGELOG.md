@@ -2,6 +2,62 @@
 
 All notable changes to this project are documented here.
 
+## [0.5.1] — 2026-12-27 · One-command onboarding CLI, CI/Release automation & industrial examples
+
+A PATCH milestone focused on **3-minute onboarding and automated releases**:
+one-command MCP client config writing (`catia-mcp init` / `doctor --write-config`),
+three live-verified locale-independent industrial `catia_run_plan` templates,
+CI linting/wheel gates plus a tag-triggered GitHub Release workflow, and stale
+documentation cleanup. Public tools: **166** (14 modules). `bare_tools`: **0**.
+`scan_bare_raises`: **0**.
+
+### One-command onboarding CLI (`catia_mcp/cli.py`)
+
+* Added `default_client_config_path()` (`claude` / `cursor` / `workbuddy` /
+  `generic`) and `write_client_config()` with JSON merging (preserving sibling
+  `mcpServers` and unrelated top-level keys), timestamped `.bak.*` backups,
+  atomic temp-file `os.replace`, `--dry-run`, and refusal on malformed JSON.
+* Extended `catia-mcp doctor` with `--write-config`, `--config-path`,
+  `--server-name`, and `--dry-run` while preserving 1-arg `doctor(version)`
+  backward compatibility.
+* Added `catia-mcp init` subcommand (default `--client workbuddy`).
+
+### Industrial E2E `catia_run_plan` examples (`examples/` & `scripts/run_example.py`)
+
+* Added three locale-independent templates using `$<step_id>.data.*` step
+  references, all verified on live CATIA V5 B30 (`PLAN_OK`, exact `0.0%` volume
+  match, pinned COG & topology):
+  - `examples/01_motor_flange.json`: NEMA-17 mounting flange (`8,110.184 mm³`,
+    `faces=11, edges=22, vertices=8`, `cog=[0, 0, 3]`).
+  - `examples/02_l_bracket_with_mount_holes.json`: L-bracket with corner boss
+    & 2× Ø8 mm holes (`31,402.690 mm³`, `faces=15, edges=34, vertices=20`,
+    `cog=[23.1178, 23.1178, 6.5499]`).
+  - `examples/03_stepped_bearing_housing.json`: Stepped bearing housing
+    (`30,336.224 mm³`, `faces=10, edges=14, vertices=0`, `cog=[0, 0, 8.454]`).
+* Added `scripts/run_example.py` (`--list`, live run, optional `--save`,
+  `--screenshot`, `--keep-open`) and `examples/README.md`.
+
+### CI & automated Release pipeline
+
+* Upgraded `.github/workflows/ci.yml` with `ruff` checks (fatal rules across
+  `catia_mcp/` & `scripts/`, full `E,F,W` on modernized modules), wheel build
+  validation (`pip wheel --no-deps --no-build-isolation`), and `catia-mcp doctor`
+  smoke verification.
+* Added `.github/workflows/release.yml` triggered on `v*` tags (and
+  `workflow_dispatch`) to verify tag-vs-`__version__`, run `pytest`, build
+  source `.zip` + `.zip.sha256` + `.whl`, extract notes from `CHANGELOG.md`,
+  and create/update the GitHub Release via `gh release`.
+
+### Docs & regression tests
+
+* Cleaned stale `165/165`, `15-scenario`, and `Remaining: explicit
+  session-health state machine` entries in
+  `.claude/skills/catia-v5-mcp-maintainer/references/repository-contract-gaps.md`.
+* Synced version strings to `0.5.1` (`__init__.py`, `pyproject.toml`,
+  `README.md`, `README.en.md`, `FORK.md`, `docs/server-runtime.md`,
+  `.claude/skills/`).
+* Added `tests/test_onboarding_and_examples_2026_12_27.py` (5 tests).
+
 ## [0.5.0] — 2026-12-27 · Enriched data contracts, 3 monolith subpackage splits, session-health recovery, enhanced doctor CLI & `catia_assembly_audit`
 
 A MINOR milestone completing **Directions A, B, C, and D**: additive

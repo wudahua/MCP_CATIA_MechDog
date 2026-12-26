@@ -1,7 +1,7 @@
 # Serialized CATIA execution
 
 MCP requests enqueue work on one persistent STA thread (`ThreadPoolExecutor(max_workers=1, thread_name_prefix="catia-sta")`). Connection initialization,
-tool execution and connection cleanup use that same thread. As of **v0.5.0**, the server registers **166 tools across 14 modules** (the original 98 upstream tools plus 68 fork additions).
+tool execution and connection cleanup use that same thread. As of **v0.5.1**, the server registers **166 tools across 14 modules** (the original 98 upstream tools plus 68 fork additions).
 
 ## Envelopes and static guards
 

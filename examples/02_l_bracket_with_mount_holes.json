@@ -1,0 +1,92 @@
+{
+  "name": "L-Bracket with Corner Boss & Mount Holes",
+  "description": "60x60 mm L-shaped bracket (10 mm thick) with 26x26x18 mm corner boss and 2x Ø8 mm through mounting holes.",
+  "auto_save": false,
+  "steps": [
+    {
+      "id": "l_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy" }
+    },
+    {
+      "tool": "catia_sketch_profile",
+      "args": {
+        "segments": [
+          { "type": "line", "p1": [0, 0], "p2": [60, 0] },
+          { "type": "line", "p1": [60, 0], "p2": [60, 30] },
+          { "type": "line", "p1": [60, 30], "p2": [30, 30] },
+          { "type": "line", "p1": [30, 30], "p2": [30, 60] },
+          { "type": "line", "p1": [30, 60], "p2": [0, 60] },
+          { "type": "line", "p1": [0, 60], "p2": [0, 0] }
+        ]
+      }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pad",
+      "args": {
+        "sketch_name": "$l_sk.data.sketch_name",
+        "height": 10,
+        "direction": "normal"
+      }
+    },
+    {
+      "id": "boss_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy" }
+    },
+    {
+      "tool": "catia_sketch_rectangle",
+      "args": { "x1": 2, "y1": 2, "x2": 28, "y2": 28 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pad",
+      "args": {
+        "sketch_name": "$boss_sk.data.sketch_name",
+        "height": 18,
+        "direction": "normal"
+      }
+    },
+    {
+      "id": "mount_sk",
+      "tool": "catia_create_sketch",
+      "args": { "plane": "xy", "offset": 10 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 45, "cy": 15, "radius": 4 }
+    },
+    {
+      "tool": "catia_sketch_circle",
+      "args": { "cx": 15, "cy": 45, "radius": 4 }
+    },
+    {
+      "tool": "catia_close_sketch",
+      "args": {}
+    },
+    {
+      "tool": "catia_pocket",
+      "args": {
+        "sketch_name": "$mount_sk.data.sketch_name",
+        "depth": 10,
+        "direction": "normal"
+      }
+    }
+  ],
+  "expect": {
+    "volume_mm3": 31402.69,
+    "volume_tolerance_pct": 1.0,
+    "faces": 15,
+    "edges": 34,
+    "vertices": 20,
+    "cog": [23.1178, 23.1178, 6.5499],
+    "cog_tolerance_mm": 0.5
+  }
+}
