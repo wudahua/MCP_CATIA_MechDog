@@ -30,7 +30,12 @@ jobs:
           python-version: "3.12"
 
       - name: Install package and dev dependencies
-        run: pip install -e ".[dev]"
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade setuptools wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pip install -e ".[dev]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Resolve and validate release tag against package version
         id: meta
@@ -57,6 +62,7 @@ jobs:
           $zipName = "MCP_CATIA_MechDog-$version.zip"
           $zipPath = "dist/$zipName"
           git archive --format=zip --prefix="MCP_CATIA_MechDog-$version/" $tag -o $zipPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           @'
           import hashlib, re, sys
           from pathlib import Path
@@ -73,7 +79,9 @@ jobs:
           Path("dist/RELEASE_NOTES.md").write_text(notes + "\n", encoding="utf-8")
           print(f"PACKAGED {zip_path.name} size={zip_path.stat().st_size} sha256={digest}")
           '@ | python - $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip wheel --no-deps --no-build-isolation -w dist .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Create or update GitHub Release
         shell: pwsh
@@ -86,6 +94,8 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             gh release create $tag @assets --title "v$version" --notes-file dist/RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
