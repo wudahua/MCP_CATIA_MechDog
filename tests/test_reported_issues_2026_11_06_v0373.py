@@ -120,11 +120,11 @@ _ROUNDED_DEVIATION = 1.9052629e-05
 def test_a_four_decimal_placement_matches_by_default():
     """1.9e-05 was the deviation; `< 1e-6` called that a failure."""
     tools = _placement_tools()
-    reply = json.loads(tools._set_component_transform({
+    reply = tools._set_component_transform({
         "component_name": "P10.1",
         "rotation_rows": _ROUNDED_ROWS,
         "translation": [200.0, 0.0, 0.0],
-    }))
+    })["data"]
     verified = reply["verified"]
     assert verified["max_deviation"] == pytest.approx(_ROUNDED_DEVIATION, rel=0.01)
     assert verified["tolerance"] == 0.001
@@ -135,12 +135,12 @@ def test_a_four_decimal_placement_matches_by_default():
 
 def test_a_tighter_tolerance_still_reports_the_same_deviation():
     tools = _placement_tools()
-    reply = json.loads(tools._set_component_transform({
+    reply = tools._set_component_transform({
         "component_name": "P10.1",
         "position_components": [row for rows in _ROUNDED_ROWS for row in rows]
                               + [0.0, 0.0, 0.0],
         "tolerance": 1e-6,
-    }))
+    })["data"]
     verified = reply["verified"]
     assert verified["matches_request"] is False
     assert verified["max_deviation"] == pytest.approx(_ROUNDED_DEVIATION, rel=0.01)
@@ -167,9 +167,9 @@ def test_the_batch_hands_its_tolerance_down_to_every_entry():
                              "tolerance": entry.get("tolerance")}}
 
     tools._set_component_transform = fake
-    reply = json.loads(tools._apply_placements(
+    reply = tools._apply_placements(
         [{"component_name": "A"}, {"component_name": "B"}],
-        tolerance=0.002))
+        tolerance=0.002)["data"]
     assert seen == [0.002, 0.002]
     assert reply["tolerance"] == 0.002
     assert "tolerance" in reply["tolerance_note"]

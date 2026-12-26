@@ -289,8 +289,8 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
     and envelope calls; 26 of the 29 were converted to the operation envelope,
     the rest are listed in BASELINE with the legacy bare-text tools.
 
-    BASELINE is the debt this repo still carries (111 tools that answer in bare
-    text before the rule existed, including the 76 originally pinned). New tools
+    BASELINE is the debt this repo still carries (71 tools that answer in bare
+    text before the rule existed, down from 111 after Wave 1A/1B). New tools
     have no entry: any new one that answers in a bare string fails here.
     """
     from pathlib import Path
@@ -301,45 +301,38 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
     BASELINE = frozenset({
         "catia_activate_document", "catia_add_new_part", "catia_angle_constraint",
         "catia_apply_design_table", "catia_boolean", "catia_chamfer",
-        "catia_check_surface", "catia_circ_pattern", "catia_close_document",
+        "catia_circ_pattern", "catia_close_document",
         "catia_coincidence_constraint", "catia_copy_component",
         "catia_create_design_table", "catia_create_parameter",
         "catia_create_sketch", "catia_delete_relation",
-        "catia_diagnose", "catia_draft", "catia_drawing_add_dimension",
+        "catia_draft", "catia_drawing_add_dimension",
         "catia_drawing_add_frame", "catia_drawing_add_table",
         "catia_drawing_add_text", "catia_drawing_add_view",
-        "catia_drawing_detail_view", "catia_drawing_generate_dimensions",
-        "catia_drawing_list_dimensions", "catia_drawing_list_view_geometry",
+        "catia_drawing_detail_view",
         "catia_drawing_projection_view", "catia_drawing_section_view",
         "catia_drawing_set_sheet", "catia_edit_pad", "catia_export",
         "catia_fillet", "catia_fix_constraint",
-        "catia_get_bounding_box",
-        "catia_get_component_transform",
-        "catia_get_extreme_point", "catia_get_inertia", "catia_get_parameters",
         "catia_groove", "catia_gsd_close_surface", "catia_gsd_create_geoset",
-        "catia_gsd_list_elements", "catia_gsd_set_active_geoset",
+        "catia_gsd_set_active_geoset",
         "catia_gsd_splines", "catia_gsd_thick_surface", "catia_hole",
-        "catia_list_bodies", "catia_list_components", "catia_list_constraints",
-        "catia_list_documents", "catia_list_edges", "catia_list_faces",
-        "catia_list_features", "catia_list_relations", "catia_measure_deviation",
-        "catia_measure_distance", "catia_mirror", "catia_move_body",
-        "catia_move_component", "catia_new_drawing",
-        "catia_new_part", "catia_new_product", "catia_new_sheetmetal",
+        "catia_mirror", "catia_move_body",
+        "catia_move_component",
+        "catia_new_drawing",
+        "catia_new_part", "catia_new_product",
         "catia_offset_constraint", "catia_open_document", "catia_pad",
-        "catia_read_drawing", "catia_rect_pattern",
+        "catia_rect_pattern",
         "catia_reorder_feature", "catia_save_as_copy", "catia_save_document",
-        "catia_screenshot", "catia_set_color",
-        "catia_set_component_transform", "catia_set_constraint_value",
-        "catia_set_formula", "catia_set_parameter",
+        "catia_screenshot",
+        "catia_set_constraint_value",
+        "catia_set_formula",
         "catia_set_view", "catia_set_visibility", "catia_shaft",
-        "catia_shape_audit", "catia_sheetmetal_parameters", "catia_shell",
+        "catia_shell",
         "catia_sketch_arc", "catia_sketch_circle", "catia_sketch_constraint",
         "catia_sketch_copy", "catia_sketch_delete_element", "catia_sketch_edit",
-        "catia_sketch_ellipse", "catia_sketch_get_geometry", "catia_sketch_line",
+        "catia_sketch_ellipse", "catia_sketch_line",
         "catia_sketch_point", "catia_sketch_profile", "catia_sketch_rectangle",
         "catia_sketch_strokes", "catia_solid_loft", "catia_split_solid",
-        "catia_surface_probe", "catia_text_strokes", "catia_thickness",
-        "catia_update_part", "catia_user_pattern",
+        "catia_thickness", "catia_user_pattern",
     })
 
     tools_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools"
@@ -474,7 +467,7 @@ def test_list_constraints_says_unknown_not_zero(monkeypatch):
     from catia_mcp.tools.assembly import AssemblyTools
 
     raw = AssemblyTools(_NoConstraintCollection())._list_constraints()
-    payload = json.loads(raw)
+    payload = raw["data"]
     assert payload["count"] is None
     assert payload["readable"] is False
     assert "UNKNOWN" in payload["note"] and "not zero" in payload["note"]

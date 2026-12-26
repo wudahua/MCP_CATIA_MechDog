@@ -258,8 +258,8 @@ def test_a_part_without_the_set_says_which_switch_creates_it():
 
 def test_create_is_needed_once_and_a_second_ask_is_a_no_op():
     tools, part, _conn = _tools()
-    first = json.loads(tools.execute("catia_sheetmetal_parameters", {"create": True}))
-    second = json.loads(tools.execute("catia_sheetmetal_parameters", {"create": True}))
+    first = tools.execute("catia_sheetmetal_parameters", {"create": True})["data"]
+    second = tools.execute("catia_sheetmetal_parameters", {"create": True})["data"]
     assert first["created"] is True and second["created"] is False
     assert part.SheetMetalFactory.calls == 1, "a second set must not be created"
 
@@ -276,8 +276,8 @@ def test_a_write_quotes_the_value_read_back_after_it():
     """
     tools, _part, _conn = _tools()
     tools.execute("catia_sheetmetal_parameters", {"create": True})
-    report = json.loads(tools.execute("catia_sheetmetal_parameters",
-                                      {"thickness": 1.5}))
+    report = tools.execute("catia_sheetmetal_parameters",
+                           {"thickness": 1.5})["data"]
     entry = report["writes"][0]
     assert entry["before"] == 2.0 and entry["after"] == 1.5
     assert entry["written"] is True
@@ -288,8 +288,8 @@ def test_a_write_quotes_the_value_read_back_after_it():
 def test_a_locked_k_factor_is_written_by_switching_off_the_rule_and_says_so():
     tools, part, _conn = _tools()
     tools.execute("catia_sheetmetal_parameters", {"create": True})
-    report = json.loads(tools.execute("catia_sheetmetal_parameters",
-                                      {"k_factor": 0.5}))
+    report = tools.execute("catia_sheetmetal_parameters",
+                           {"k_factor": 0.5})["data"]
     entry = report["writes"][0]
     assert entry["written"] is True and entry["after"] == 0.5
     assert entry["unlocked"]["switched_off"] == ["DIN 一般公式"]
@@ -313,8 +313,8 @@ def test_a_bound_parameter_that_the_write_could_not_land_is_reported_not_hidden(
             names[index] = _Stubborn(parameter.Name, parameter.Value)
     part.Parameters = _Collection(names)
 
-    report = json.loads(tools.execute("catia_sheetmetal_parameters",
-                                      {"bend_radius": 1.905}))
+    report = tools.execute("catia_sheetmetal_parameters",
+                           {"bend_radius": 1.905})["data"]
     entry = report["writes"][0]
     assert entry["written"] is False
     assert "kept" in entry["error"] and "1.905" in entry["error"]
@@ -326,8 +326,8 @@ def test_a_value_with_no_known_spelling_is_reported_with_its_spellings():
     names = [part.Parameters.Item(i) for i in range(1, part.Parameters.Count + 1)]
     part.Parameters = _Collection([p for p in names
                                    if not p.Name.endswith("\\拐角止裂槽轴长度")])
-    report = json.loads(tools.execute("catia_sheetmetal_parameters",
-                                      {"relief_axis": 1.5}))
+    report = tools.execute("catia_sheetmetal_parameters",
+                           {"relief_axis": 1.5})["data"]
     entry = report["writes"][0]
     assert entry["written"] is False
     assert "relief_axis" in entry["reason"]
@@ -339,7 +339,7 @@ def test_a_read_only_call_changes_nothing_and_says_so():
     tools.execute("catia_sheetmetal_parameters", {"create": True})
     before = [part.Parameters.Item(i).Value
               for i in range(1, part.Parameters.Count + 1)]
-    report = json.loads(tools.execute("catia_sheetmetal_parameters", {}))
+    report = tools.execute("catia_sheetmetal_parameters", {})["data"]
     after = [part.Parameters.Item(i).Value
              for i in range(1, part.Parameters.Count + 1)]
     assert before == after
@@ -354,9 +354,9 @@ def test_new_sheetmetal_goes_through_new_part_and_then_sets_the_thickness():
     part = _Part()
     documents = _Documents(part)
     tools = SheetMetalTools(_Conn(part), documents)
-    report = json.loads(tools.execute("catia_new_sheetmetal",
-                                      {"name": "Bracket", "file_path": "B.CATPart",
-                                       "thickness": 1.2}))
+    report = tools.execute("catia_new_sheetmetal",
+                           {"name": "Bracket", "file_path": "B.CATPart",
+                            "thickness": 1.2})["data"]
     assert documents.calls == [("catia_new_part",
                                 {"name": "Bracket", "file_path": "B.CATPart"})]
     assert report["created"] is True, "this call created the set"

@@ -183,7 +183,7 @@ def test_the_listing_flags_a_shared_name_and_stays_a_list():
         part_of=lambda doc: (_ for _ in ()).throw(RuntimeError("not a part")),
         product_of=lambda doc: (_ for _ in ()).throw(RuntimeError("not a product")))
     tools._component_usage = lambda: {}
-    rows = json.loads(tools._list_documents())
+    rows = tools._list_documents()["data"]["documents"]
     assert [row["name_shared_by"] for row in rows] == [2, 2]
     assert "DOCUMENT_NAME_AMBIGUOUS" in rows[0]["note"]
 

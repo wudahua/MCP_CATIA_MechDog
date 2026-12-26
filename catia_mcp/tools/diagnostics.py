@@ -20,7 +20,7 @@ import sys
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
-from catia_mcp.results import ArgumentRejected
+from catia_mcp.results import ArgumentRejected, success_result
 
 # Factory methods probed on an active Part document. These lists mirror
 # the methods the real tools call, so a probe that fails here fails the
@@ -1916,7 +1916,13 @@ class DiagnosticsTools:
             report = self._brief(report)
         if sections:
             report = self._select_sections(report, sections)
-        return json.dumps(report, indent=2)
+        catia_rel = (report.get("catia") or {}).get("release") or "unknown"
+        mcp_info = report.get("mcp") or {}
+        msg = (
+            f"Diagnostics complete for CATIA {catia_rel} "
+            f"(MCP {mcp_info.get('version', '?')}, {mcp_info.get('tool_count', '?')} tools)."
+        )
+        return success_result("catia_diagnose", msg, data=report, modified=False)
 
     def _select_sections(self, report: dict[str, Any],
                          sections: list[Any]) -> dict[str, Any]:

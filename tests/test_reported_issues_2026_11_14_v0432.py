@@ -335,7 +335,7 @@ def test_the_read_reply_carries_both_frames_and_the_histogram(tmp_path):
     import json
 
     tools, path = _blueprint(tmp_path)
-    report = json.loads(tools._read_drawing({"file_path": path}))
+    report = tools._read_drawing({"file_path": path})["data"]
     assert report["drawing_bounds_mm"][0] == pytest.approx(10.0, abs=1e-4)
     assert report["bounds_mm"][0] == pytest.approx(0.0, abs=1e-4)
     assert sum(row["contours"] for row in report["size_histogram_mm"]) == 2

@@ -130,7 +130,7 @@ def test_the_active_part_route_closes():
         GetMeasurable=lambda ref: _Measurable())
     tools._evaluate_floats = lambda script, name, args: (
         [0.0155, 1.0e-6, 0.0, 0.0, 0.0, 2.6e-6, 0.0, 0.0, 0.0, 2.6e-6])
-    reply = json.loads(tools._get_inertia())
+    reply = tools._get_inertia()["data"]
     _assert_closes(reply)
     assert round(reply["parts_ms"] + reply["overhead_ms"], 1) == reply["elapsed_ms"]
 

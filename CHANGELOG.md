@@ -2,6 +2,83 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.1] — 2026-12-26 · Wave 1B structured envelopes (32 tools), 15-scenario Golden Suite, B30 fillet/export fixes & v0.4+ workflow guide
+
+A PATCH milestone completing Wave 1B structured success envelopes, expanding
+the live B30 Golden Suite from 10 to 15 scenarios, and fixing two real B30
+defects caught by the expanded suite. Public tools: **165** (14 modules).
+`bare_tools` legacy baseline: **103 → 71** (−32; five modules now at **0** bare
+tools). Offline tests: **3100 → 3106** (+6). Golden live B30 suite: **15/15 PASS**.
+
+### Wave 1B — Structured success envelopes (`bare_tools` 103 → 71)
+
+* **32 query, inspection, and measurement tools migrated to `success_result(...)`**:
+  - `appearance.py`: `catia_set_color` (**module now 0 bare**)
+  - `blueprint.py`: `catia_read_drawing` (**module now 0 bare**)
+  - `diagnostics.py`: `catia_diagnose` (**module now 0 bare**)
+  - `sheetmetal.py`: `catia_sheetmetal_parameters`, `catia_new_sheetmetal` (**module now 0 bare**)
+  - `document.py`: `catia_list_documents`
+  - `measurement.py` (9 tools, **module now 0 bare**): `catia_measure_distance`,
+    `catia_get_inertia`, `catia_get_bounding_box` (incl. `_warm_up_report`),
+    `catia_get_extreme_point`, `catia_check_surface`, `catia_shape_audit`,
+    `catia_get_parameters`, `catia_set_parameter`, `catia_update_part`
+  - `part_design.py`: `catia_list_features`, `catia_list_bodies`,
+    `catia_list_faces`, `catia_list_edges`
+  - `assembly.py`: `catia_list_components`, `catia_get_component_transform`,
+    `catia_set_component_transform` (incl. `_apply_placements`),
+    `catia_list_constraints`
+  - `gsd.py`: `catia_gsd_list_elements`, `catia_measure_deviation`,
+    `catia_surface_probe`
+  - `knowledge.py`: `catia_list_relations`
+  - `drawing.py`: `catia_drawing_list_view_geometry`,
+    `catia_drawing_generate_dimensions`, `catia_drawing_list_dimensions`
+  - `sketcher/__init__.py`: `catia_sketch_get_geometry`, `catia_text_strokes`
+* **Envelope & planner plumbing** (`catia_mcp/results.py`,
+  `catia_mcp/tools/planner.py`): `success_result(...)` now accepts optional
+  `warnings: list[str] | None`; `catia_run_plan` propagates dict `warnings` to
+  `entry["warnings"]` / `step_warnings`; `_measure_part()` unwraps
+  `catia_get_inertia`'s `success_result` envelope. Fixed internal envelope
+  unwrapping in `part_design._draft` (`_list_faces`) and
+  `assembly._apply_placements` (`_set_component_transform`).
+
+### Real B30 defects fixed (caught by expanded Golden Suite)
+
+* **`catia_fillet` single-edge `overcut_budget_mm3`** (`catia_mcp/tools/part_design.py`):
+  `_fillet()` now forwards `budget_override=float(args["overcut_budget_mm3"])`
+  to `_fillet_one()` (only when non-None, preserving default call shape), and
+  `_fillet_one()` enforces the override while skipping geometric dihedral
+  refinement when an explicit ceiling was supplied.
+* **`catia_export` DXF support & universal post-export disk check**
+  (`catia_mcp/tools/export.py`): added `"dxf"` to `FORMAT_MAP` and schema `enum`
+  (verified **162,475 B** on B30), added `"pdf"` to schema `enum`, and added a
+  post-export existence/non-empty check for all formats. On B30,
+  `CATDrawing.ExportData(..., "pdf")` returns silently with no file written;
+  `catia_export` now raises `EXPORT_FILE_MISSING` (`modified=False`) and points
+  callers to `format="dxf"` or saving `.CATDrawing`.
+
+### Expanded Golden Live Suite & docs
+
+* **`scripts/golden_suite.py` (10 → 15 live B30 scenarios)**: updated `s01`–`s10`
+  to unwrap Wave 1B `data` payloads and added:
+  - `11_fillet_overcut_rollback` (`FILLET_OVERCUT`, `volume_unchanged: 4000.0`)
+  - `12_drawing_projection_dxf_and_pdf_guard` (`dxf_bytes: 162475`, `pdf_outcome: refused:EXPORT_FILE_MISSING`)
+  - `13_assembly_replace_component_file_path_map` (`repaired: 1`, `tree_order_changed: false`, `remaining_broken: []`)
+  - `14_gsd_helix_and_sweep_cut` (`226.195 → 221.023`, removed `5.171 mm³`)
+  - `15_end_to_end_plan_align_sidecar_wave1b` (`plan_vol: 8000.0`, `sidecar_outlines: 1`, `aligned_translation: [23.0, 0.0, 5.0]`, `det: 1.0`)
+  - Live B30 result: **15/15 passed in 264.55s** (`docs 0 → 0`).
+* **`README.md` / `README.en.md`**: added a `v0.4+` practical workflow guide
+  covering `--profile`, `$id.data.*` step references + Wave 1B envelopes,
+  `catia_solve_alignment`, `CATIA_MCP_SIDECAR=1`, and `scripts/golden_suite.py`.
+
+### Tests
+
+**3106 passed** (was 3100): updated 40 test files for Wave 1B envelopes
+(preserving all assertions), reduced `bare_tools` `BASELINE` from `103` to
+`71`, and added `tests/test_wave1b_envelopes_2026_12_26.py` (+6 tests covering
+server-level `structuredContent`, `success_result(..., warnings=...)`,
+planner Wave 1B step refs + warning propagation, `catia_export` `dxf`/`pdf`
+enum + `EXPORT_FILE_MISSING`, and `_fillet_one` `budget_override`).
+
 ## [0.4.0] — 2026-12-26 · Phase 1–3 hardening, modularization, step refs, sidecar, profiles, alignment solver & golden suite
 
 A MINOR milestone implementing the full three-phase roadmap from the

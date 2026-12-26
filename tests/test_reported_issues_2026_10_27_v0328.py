@@ -429,7 +429,7 @@ def test_the_session_block_names_the_document_kind_without_asking_Type():
 
 def test_diagnose_publishes_the_session_block_the_failure_message_points_at():
     tools = _session_tools(_Doc("P27U.CATPart", "PartDocument"), _SessionPart())
-    report = json.loads(tools._diagnose())
+    report = tools._diagnose()["data"]
     assert "session" in report
     assert report["session"]["in_work_object"] == "Pad.1"
     assert report["session"]["selected"] == 3

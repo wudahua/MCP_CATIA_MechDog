@@ -313,8 +313,8 @@ def test_placements_batch_reports_each_component():
         "source": "rotation_rows",
         "verified": {"max_deviation": 0.0, "matches_request": True},
     })
-    out = json.loads(tools._apply_placements(
-        [{"component_name": "P01.1"}, {"component_name": "P01.2"}]))
+    out = tools._apply_placements(
+        [{"component_name": "P01.1"}, {"component_name": "P01.2"}])["data"]
     assert out["count"] == 2 and out["placed"] == 2 and out["failed"] == 0
     assert out["worst_max_deviation"] == 0.0
 
@@ -332,8 +332,8 @@ def test_placements_batch_survives_one_bad_entry():
                            "verified": {"max_deviation": 0.0}})
 
     tools._set_component_transform = place
-    out = json.loads(tools._apply_placements(
-        [{"component_name": "good"}, {"component_name": "bad"}]))
+    out = tools._apply_placements(
+        [{"component_name": "good"}, {"component_name": "bad"}])["data"]
     assert out["placed"] == 1 and out["failed"] == 1
     assert out["placements"][1]["ok"] is False
 

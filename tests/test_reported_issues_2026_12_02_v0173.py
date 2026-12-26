@@ -155,9 +155,9 @@ def test_the_twelve_numbers_keep_their_own_translation():
     """
     tools, component = _placement_double()
     values = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 40.0, 0.0, 5.0]
-    reply = json.loads(tools._set_component_transform({
+    reply = tools._set_component_transform({
         "component_name": "A.1", "position_components": values,
-        "verify": False, "refresh": False}))
+        "verify": False, "refresh": False})["data"]
     assert component.Position.values == values
     assert reply["requested"]["translation"] == [40.0, 0.0, 5.0]
 

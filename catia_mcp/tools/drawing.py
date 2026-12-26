@@ -42,6 +42,7 @@ from catia_mcp.results import (
     ArgumentRejected,
     CodedError,
     PreconditionRejected,
+    success_result,
 )
 from catia_mcp.tools.measurement import read_measurable_array
 
@@ -1183,15 +1184,22 @@ class DraftingTools:
                 name = "<unnamed>"
             elements.append({"index": i, "name": name})
         if not elements:
-            return (
+            msg = (
                 f"View '{view.Name}' exposes no 2D geometry. For a "
                 "generative view, make sure it was updated "
                 "(catia_drawing_add_view updates automatically)."
             )
-        import json as _json
-
-        return _json.dumps(
-            {"view": str(view.Name), "elements": elements}, indent=2
+            return success_result(
+                "catia_drawing_list_view_geometry",
+                msg,
+                data={"view": str(view.Name), "elements": []},
+                modified=False,
+            )
+        return success_result(
+            "catia_drawing_list_view_geometry",
+            f"{len(elements)} 2D element(s) in view '{view.Name}'.",
+            data={"view": str(view.Name), "elements": elements},
+            modified=False,
         )
 
     def _add_dimension(self, args: dict[str, Any]) -> str:
@@ -1407,7 +1415,7 @@ class DraftingTools:
         import json as _json
 
         if created == 0:
-            return _json.dumps({
+            payload = {
                 "view": str(view.Name),
                 "generated": 0,
                 "dimensions": rows,
@@ -1421,12 +1429,24 @@ class DraftingTools:
                     "one dimension, DimStatus 7 (3d_driven), and a plate whose "
                     "profile carried no constraint produced none."
                 ),
-            }, indent=2)
-        return _json.dumps({
+            }
+            return success_result(
+                "catia_drawing_generate_dimensions",
+                f"0 dimensions generated for view '{view.Name}'.",
+                data=payload,
+                modified=False,
+            )
+        payload = {
             "view": str(view.Name),
             "generated": created,
             "dimensions": rows,
-        }, indent=2)
+        }
+        return success_result(
+            "catia_drawing_generate_dimensions",
+            f"{created} dimension(s) generated for view '{view.Name}'.",
+            data=payload,
+            modified=True,
+        )
 
     def _list_dimensions(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -1439,11 +1459,12 @@ class DraftingTools:
                 view.GenerativeBehavior.Update()
             except Exception:
                 pass
-        import json as _json
-
-        return _json.dumps(
-            {"view": str(view.Name), "dimensions": self._dimension_rows(view)},
-            indent=2,
+        rows = self._dimension_rows(view)
+        return success_result(
+            "catia_drawing_list_dimensions",
+            f"{len(rows)} dimension(s) in view '{view.Name}'.",
+            data={"view": str(view.Name), "dimensions": rows},
+            modified=False,
         )
 
     def _find_view_any(self, view_name: str | None) -> Any:

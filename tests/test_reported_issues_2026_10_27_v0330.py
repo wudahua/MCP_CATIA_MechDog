@@ -300,7 +300,7 @@ def test_list_features_includes_sketches_without_folding_them_into_count():
     tools.conn = SimpleNamespace(ensure_connected=lambda: None,
                                  get_active_part=lambda: part,
                                  get_active_part_body=lambda: body)
-    reply = json.loads(tools._list_features())
+    reply = tools._list_features()["data"]
     assert reply["count"] == 1
     assert reply["sketch_count"] == 2
     assert [s["name"] for s in reply["sketches"]] == ["草图.1", "草图.2"]
@@ -319,6 +319,6 @@ def test_part_inertia_now_reports_elapsed_ms_like_the_assembly_route():
     tools.conn.part_of = lambda doc: object()
     tools._part_inertia = lambda part, density, label: json.dumps(
         {"document": label, "volume_mm3": 1000.0})
-    reply = json.loads(tools._get_inertia(None, "P.CATPart"))
+    reply = tools._get_inertia(None, "P.CATPart")["data"]
     assert reply["volume_mm3"] == 1000.0
     assert isinstance(reply["elapsed_ms"], float)

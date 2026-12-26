@@ -166,7 +166,7 @@ def _document_part_reply():
                                  part_of=lambda doc: part)
     tools._resolve_open_document = lambda name: SimpleNamespace(Name=name)
     tools._is_product_document = lambda doc: False
-    return json.loads(tools._get_inertia(None, "P39.CATPart"))
+    return tools._get_inertia(None, "P39.CATPart")["data"]
 
 
 def _active_part_reply():
@@ -183,7 +183,7 @@ def _active_part_reply():
         GetMeasurable=lambda ref: _Measurable())
     tools._evaluate_floats = lambda script, name, args: (
         [0.0155, 1.0e-6, 0.0, 0.0, 0.0, 2.6e-6, 0.0, 0.0, 0.0, 2.6e-6])
-    return json.loads(tools._get_inertia())
+    return tools._get_inertia()["data"]
 
 
 def _box_assembly_reply():

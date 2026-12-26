@@ -128,7 +128,7 @@ def test_a_successful_update_clears_the_error_flag():
     tools = _measurement_tools(part)
     tools.conn.part_in_error = "old failure"
 
-    assert "updated successfully" in tools._update_part()
+    assert "updated successfully" in tools._update_part()["message"]
     assert tools.conn.part_in_error is None
 
 
@@ -143,7 +143,7 @@ def test_list_bodies_marks_stale_numbers_after_a_failed_update():
     conn.hso = types.SimpleNamespace(Clear=lambda: None, Add=lambda o: None,
                                      Count=0)
 
-    payload = json.loads(tools._list_bodies())
+    payload = tools._list_bodies()["data"]
 
     assert payload["stale"] is True
     assert "方法 Update 失败" in payload["stale_because"]
@@ -155,7 +155,7 @@ def test_list_bodies_is_silent_when_the_part_is_healthy():
     tools, conn, part = _pd_with_bodies(["PartBody"])
     conn.hso = types.SimpleNamespace(Clear=lambda: None, Add=lambda o: None,
                                      Count=0)
-    assert "stale" not in json.loads(tools._list_bodies())
+    assert "stale" not in tools._list_bodies()["data"]
 
 
 # ── catia_boolean ──────────────────────────────────────────────────────

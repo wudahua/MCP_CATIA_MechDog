@@ -63,7 +63,7 @@ def test_each_element_carries_the_draw_that_made_it():
          "_span": [2, 3]},
         {"kind": "circle", "cx": 60, "cy": 25, "radius": 8, "_span": [4, 4]},
     ])
-    payload = json.loads(tools._get_geometry())
+    payload = tools._get_geometry()["data"]
     by_index = {entry["index"]: entry for entry in payload["elements"]}
     assert by_index[2]["drawn"]["kind"] == "rectangle"
     assert by_index[3]["drawn"]["x2"] == 80      # the same draw, second element
@@ -79,7 +79,7 @@ def test_each_element_carries_the_draw_that_made_it():
 
 def test_the_note_says_where_the_coordinates_come_from_and_what_they_are_not():
     tools = _geometry_tools([])
-    payload = json.loads(tools._get_geometry())
+    payload = tools._get_geometry()["data"]
     note = payload["note"]
     assert "come from this session's record" in note
     assert "NO 'drawn'" in note               # says what a missing entry means
@@ -91,7 +91,7 @@ def test_the_note_says_where_the_coordinates_come_from_and_what_they_are_not():
 
 def test_an_element_from_another_session_simply_has_no_record():
     tools = _geometry_tools([])
-    payload = json.loads(tools._get_geometry())
+    payload = tools._get_geometry()["data"]
     assert all("drawn" not in entry for entry in payload["elements"])
     assert "drawn_this_session" not in payload
 
@@ -212,7 +212,7 @@ def test_list_features_reports_the_document_it_read():
         Sketches=types.SimpleNamespace(Count=0))
     tools.conn.part_of = lambda doc: types.SimpleNamespace(
         Name=doc.Name, MainBody=body, Bodies=types.SimpleNamespace(Count=1))
-    payload = json.loads(tools._list_features("B.CATPart"))
+    payload = tools._list_features("B.CATPart")["data"]
     assert payload["document"] == "B.CATPart"
     assert payload["body"] == "PartBody"
     assert "read from 'B.CATPart' by name" in (payload.get("note") or "")

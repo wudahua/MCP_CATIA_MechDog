@@ -32,7 +32,7 @@ def test_write_reply_states_parameterised_false() -> None:
     assert '"parameterised_because"' in block
     # It has to be in the report the caller reads, not in a docstring.
     assert block.index('"parameterised": False') < block.index(
-        "return json.dumps(report")
+        "return success_result(")
 
 
 def test_transpose_risk_is_measured_from_the_given_numbers() -> None:

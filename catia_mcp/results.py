@@ -415,6 +415,7 @@ def success_result(
     data: dict[str, Any] | None = None,
     modified: bool | None = True,
     code: str = "OK",
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """The one shape for a tool that succeeded: the operation envelope.
 
@@ -432,6 +433,7 @@ def success_result(
         message=message,
         data=data or {},
         modified=modified,
+        warnings=warnings,
     )
 
 

@@ -33,8 +33,14 @@ from catia_mcp.arguments import (
     ELEMENT2_NAMES,
     alias_properties as _alias_properties,
 )
-from catia_mcp.results import CodedError, ComponentNotFound
-from catia_mcp.results import ArgumentOutOfRange, ArgumentRejected, PreconditionRejected
+from catia_mcp.results import (
+    ArgumentOutOfRange,
+    ArgumentRejected,
+    CodedError,
+    ComponentNotFound,
+    PreconditionRejected,
+    success_result,
+)
 from catia_mcp.topo_search import is_construction, nls_of, search_topology
 
 
@@ -2288,7 +2294,7 @@ class MeasurementTools:
                 # than inside the call that needs the answer (reported 2026-10-27).
                 if arguments.get("warm_up"):
                     return self._warm_up_report(reply)
-                return reply
+                return self._envelope_json("catia_get_bounding_box", reply, modified=False)
             case "catia_get_extreme_point":
                 return self._extreme_point(
                     str(arguments.get("axis") or "all"),
@@ -2453,7 +2459,36 @@ class MeasurementTools:
             except Exception:
                 pass
 
-    def _measure_distance(self, elem1_name: str, elem2_name: str) -> str:
+    @staticmethod
+    def _envelope_json(
+        tool: str,
+        reply: str | dict[str, Any],
+        *,
+        message: str | None = None,
+        modified: bool = False,
+    ) -> dict[str, Any]:
+        if isinstance(reply, dict) and "ok" in reply and "tool" in reply:
+            return reply
+        if isinstance(reply, dict):
+            payload = reply
+        else:
+            parsed = json.loads(reply)
+            payload = parsed if isinstance(parsed, dict) else {"value": parsed}
+        warnings = payload.get("warnings")
+        warn_list = (
+            [str(w) for w in warnings if w]
+            if isinstance(warnings, list) and warnings
+            else None
+        )
+        msg = message or str(
+            payload.get("headline")
+            or payload.get("message")
+            or payload.get("summary")
+            or f"{tool} completed."
+        )
+        return success_result(tool, msg, data=payload, modified=modified, warnings=warn_list)
+
+    def _measure_distance(self, elem1_name: str, elem2_name: str) -> dict[str, Any]:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         spa = self._spa_workbench()
@@ -2477,7 +2512,7 @@ class MeasurementTools:
             # Reported 2026-10-23 as "parallel faces always read 0.0000": the two
             # parallel faces of a plain block measure 10.0000 mm here, so the
             # number was not the bug, the stale index was.
-            return (
+            msg = (
                 f"'{elem1_name}' and '{elem2_name}' are 0.0000 mm apart: they touch "
                 "or overlap, or both names resolved to the same element. If a gap "
                 "was expected, the names are stale - Face.N / Edge.N are "
@@ -2486,7 +2521,23 @@ class MeasurementTools:
                 "retry. (Parallel non-adjacent faces do measure: 10.0000 mm on a "
                 "10 mm block.)"
             )
-        return f"Minimum distance between '{elem1_name}' and '{elem2_name}': {distance:.4f} mm"
+            return success_result(
+                "catia_measure_distance",
+                msg,
+                data={"element1": elem1_name, "element2": elem2_name, "distance_mm": 0.0},
+                modified=False,
+            )
+        msg = f"Minimum distance between '{elem1_name}' and '{elem2_name}': {distance:.4f} mm"
+        return success_result(
+            "catia_measure_distance",
+            msg,
+            data={
+                "element1": elem1_name,
+                "element2": elem2_name,
+                "distance_mm": float(distance),
+            },
+            modified=False,
+        )
 
     def _resolve_open_document(self, name: str) -> Any:
         """An open document by name - the assembly cannot steal this one.
@@ -3046,7 +3097,11 @@ class MeasurementTools:
                 # change ActiveDocument between two calls). Reaching for `.Part`
                 # here produced "Active document 'X' exposes no 'Part'" about a
                 # document the caller had just NAMED (reported 2026-10-27).
-                return self._assembly_inertia(density, doc, position_unit)
+                return self._envelope_json(
+                    "catia_get_inertia",
+                    self._assembly_inertia(density, doc, position_unit),
+                    modified=False,
+                )
             try:
                 part = self.conn.part_of(doc)
             except Exception as exc:  # noqa: BLE001
@@ -3062,10 +3117,14 @@ class MeasurementTools:
                     "an open assembly, so it was opened as its own document to be "
                     "measured; it stays open (close it with catia_close_document)."
                 )
-                return json.dumps(payload, indent=2)
-            return reply
+                return self._envelope_json("catia_get_inertia", payload, modified=False)
+            return self._envelope_json("catia_get_inertia", reply, modified=False)
         if self._document_kind() == "assembly":
-            return self._assembly_inertia(density, position_unit=position_unit)
+            return self._envelope_json(
+                "catia_get_inertia",
+                self._assembly_inertia(density, position_unit=position_unit),
+                modified=False,
+            )
         spa = self._spa_workbench()
         part = self.conn.get_active_part()
         body = self.conn.get_active_part_body()
@@ -3145,7 +3204,14 @@ class MeasurementTools:
         result.update(self._mass_property_regime(
             part, route="inertia.part_active", payload=result,
             elapsed_ms=parts_ms))
-        return self._stamp_elapsed(json.dumps(result, indent=2), started)
+        stamped = self._stamp_elapsed(json.dumps(result, indent=2), started)
+        vol = result.get("volume_mm3")
+        msg = (
+            f"Inertia measured (volume={vol} mm^3, area={result.get('area_mm2')} mm^2)."
+            if vol is not None
+            else "Inertia measured."
+        )
+        return self._envelope_json("catia_get_inertia", stamped, message=msg, modified=False)
 
     @staticmethod
     def _matrix_fields(vals: list[float]) -> dict[str, Any]:
@@ -5575,7 +5641,11 @@ class MeasurementTools:
                 f"'{self.opened_for_measurement}' existed only as a component of an "
                 "open assembly, so it was opened as its own document to be "
                 "measured; it stays open (close it with catia_close_document).")
-        return json.dumps(payload, indent=2, ensure_ascii=False)
+        msg = (
+            f"Extreme point measured (axis={axis}, proved={payload.get('proved')}, "
+            f"reference_source={payload.get('reference_source')})."
+        )
+        return self._envelope_json("catia_get_extreme_point", payload, message=msg, modified=False)
 
     def _extreme_along(self, part: Any, spa: Any, body_ref: Any, axis: str,
                        tolerance: float) -> dict[str, Any]:
@@ -6453,9 +6523,14 @@ class MeasurementTools:
         try:
             payload = json.loads(reply)
         except Exception:  # noqa: BLE001 - a non-JSON reply is already an error
-            return reply
+            return success_result(
+                "catia_get_bounding_box",
+                str(reply),
+                data={"raw": str(reply)},
+                modified=False,
+            )
         if "error" in payload or payload.get("ok") is False:
-            return reply
+            return self._envelope_json("catia_get_bounding_box", payload, modified=False)
         parts = payload.get("parts")
         report: dict[str, Any] = {"warm_up": True}
         if isinstance(parts, list):
@@ -6491,7 +6566,12 @@ class MeasurementTools:
             "vertex box cannot be cached from a file identity the way a mesh box "
             "is - the live part may hold edits that were never saved, so a "
             "file-keyed cache would answer for the part as it was on disk")
-        return json.dumps(report, indent=2)
+        return self._envelope_json(
+            "catia_get_bounding_box",
+            report,
+            message=f"Bounding box warm-up complete ({report.get('elapsed_ms')} ms).",
+            modified=False,
+        )
 
     def _check_surface(self, crease_deg: float = 25.0, cap: int = 600000,
                        document: str | None = None,
@@ -6724,8 +6804,8 @@ class MeasurementTools:
             short = {key: report[key] for key in keeps if key in report}
             short["brief"] = ("numbers only - drop brief to get how_to_read, "
                               "side_rule and the labelled vertex sample")
-            return json.dumps(short, indent=2)
-        return json.dumps(report, indent=2)
+            return self._envelope_json("catia_check_surface", short, modified=False)
+        return self._envelope_json("catia_check_surface", report, modified=False)
 
     def _shape_audit(self, bins: int = 72, fold: int | None = None,
                      document: str | None = None, top: int = 6) -> str:
@@ -6848,7 +6928,12 @@ class MeasurementTools:
                         else "the repeats do NOT agree - compare the peaks the "
                              "shape should have with peak_angles_deg"),
                 }
-        return json.dumps(report, indent=2)
+        return self._envelope_json(
+            "catia_shape_audit",
+            report,
+            message=f"Shape audit complete for '{report.get('document', '?')}' (bins={bins}).",
+            modified=False,
+        )
 
     def _get_bounding_box(self, method: str = "auto",
                           component: str | None = None,
@@ -7515,8 +7600,19 @@ class MeasurementTools:
             result.append(info)
 
         if not result:
-            return "No parameters found" + (f" matching '{name_filter}'" if name_filter else "")
-        return json.dumps(result, indent=2, ensure_ascii=False)
+            msg = "No parameters found" + (f" matching '{name_filter}'" if name_filter else "")
+            return success_result(
+                "catia_get_parameters",
+                msg,
+                data={"parameters": [], "count": 0},
+                modified=False,
+            )
+        return success_result(
+            "catia_get_parameters",
+            f"{len(result)} parameter(s) found" + (f" matching '{name_filter}'" if name_filter else "") + ".",
+            data={"parameters": result, "count": len(result)},
+            modified=False,
+        )
 
     @staticmethod
     def _driving_relations(part: Any, parameter_name: str) -> list[str]:
@@ -7621,7 +7717,13 @@ class MeasurementTools:
         part.Update()
 
         self.conn.refresh_display()
-        return f"Parameter '{name}' changed: {old_value} -> {value}"
+        msg = f"Parameter '{name}' changed: {old_value} -> {value}"
+        return success_result(
+            "catia_set_parameter",
+            msg,
+            data={"name": name, "old_value": old_value, "value": value},
+            modified=True,
+        )
 
     def _update_part(self) -> str:
         self.conn.ensure_connected()
@@ -7660,7 +7762,12 @@ class MeasurementTools:
             ) from error
         self._note_part_error(None)
         self.conn.refresh_display()
-        return "Part updated successfully"
+        return success_result(
+            "catia_update_part",
+            "Part updated successfully",
+            data={"updated": True},
+            modified=True,
+        )
 
     def _note_part_error(self, message: str | None) -> None:
         """Remember whether the part is known to be in an update-error state.

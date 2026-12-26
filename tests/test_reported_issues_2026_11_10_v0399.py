@@ -325,10 +325,10 @@ def test_brief_keeps_the_numbers_and_drops_the_prose(tmp_path) -> None:
     tools._mesh_export = lambda part, limit, visit: visit(str(stl))
     tools._visible_hybrid_sets = lambda part: (0, 0)
 
-    brief = json.loads(tools._check_surface(25.0, 600000, None, None, 8, None,
-                                            False, True))
-    full = json.loads(tools._check_surface(25.0, 600000, None, None, 8, None,
-                                           False, False))
+    brief = tools._check_surface(25.0, 600000, None, None, 8, None,
+                                 False, True)["data"]
+    full = tools._check_surface(25.0, 600000, None, None, 8, None,
+                                False, False)["data"]
     assert "how_to_read" not in brief
     assert "triangles" in brief and "boundary_edges" in brief
     assert "how_to_read" in full

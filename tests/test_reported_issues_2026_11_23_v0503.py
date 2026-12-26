@@ -188,7 +188,7 @@ def test_list_bodies_separates_visible_from_hidden_volume():
 
     tools._topo_measure = lambda _part: _Spa()                            # type: ignore
     import json
-    payload = json.loads(tools._list_bodies())
+    payload = tools._list_bodies()["data"]
     assert payload["total_volume_mm3"] == 12000.0
     assert payload["visible_volume_mm3"] == 6000.0
     assert payload["hidden_volume_mm3"] == 6000.0

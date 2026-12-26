@@ -217,7 +217,7 @@ def test_set_real_color_is_called_with_four_arguments():
     reply = tools.execute("catia_set_color", {"color": "#C82828"})
 
     assert doc.Selection.calls == [4], doc.Selection.calls
-    assert "#C82828" in reply
+    assert "#C82828" in reply["message"]
 
 
 def test_the_colour_is_APPLIED_and_not_only_stored():
@@ -260,8 +260,8 @@ def test_no_target_colours_every_body_of_the_part():
 
     assert _colour_of(doc, part.Bodies.Item(1)) == (10, 20, 30)
     assert _colour_of(doc, part.Bodies.Item(2)) == (10, 20, 30)
-    assert "2 body(ies)" in reply
-    assert "CATPart" in reply and "catia_save_document" in reply
+    assert "2 body(ies)" in reply["message"]
+    assert "CATPart" in reply["message"] and "catia_save_document" in reply["message"]
 
 
 def test_a_named_feature_is_coloured_alone():
@@ -274,7 +274,7 @@ def test_a_named_feature_is_coloured_alone():
 
     assert _colour_of(doc, pad) == (0x16, 0xA0, 0x85)
     assert _colour_of(doc, body) == UNCOLOURED   # the body was not touched
-    assert "feature" in reply
+    assert "feature" in reply["message"]
 
 
 def test_every_node_with_the_same_name_is_coloured():
@@ -287,7 +287,7 @@ def test_every_node_with_the_same_name_is_coloured():
                           {"target": "Datum_frame", "color": "blue"})
 
     assert [_colour_of(doc, plane) for plane in planes] == [(30, 90, 220)] * 4
-    assert "3 other node(s) carrying that name" in reply
+    assert "3 other node(s) carrying that name" in reply["message"]
 
 
 def test_a_geometrical_set_colours_what_is_inside_it():
@@ -307,7 +307,7 @@ def test_a_geometrical_set_colours_what_is_inside_it():
     assert _colour_of(doc, outer) == (5, 6, 7)
     assert _colour_of(doc, inner_set) == (5, 6, 7)
     assert _colour_of(doc, inner_surface) == (5, 6, 7)
-    assert "element(s) inside it" in reply
+    assert "element(s) inside it" in reply["message"]
 
 
 def test_an_unknown_part_node_names_the_lists_that_show_it():
@@ -331,7 +331,7 @@ def test_all_instances_is_ignored_in_a_part_and_says_so():
     tools = AppearanceTools(conn)
     reply = tools.execute("catia_set_color",
                           {"color": "red", "all_instances": True})
-    assert "ignored" in reply
+    assert "ignored" in reply["message"]
 
 
 # ── assembly level ───────────────────────────────────────────────────────
@@ -345,8 +345,8 @@ def test_an_instance_colour_leaves_the_other_instance_alone():
 
     assert _colour_of(doc, first) == (228, 87, 46)
     assert _colour_of(doc, second) == UNCOLOURED
-    assert "INSTANCE colour" in reply and "CATProduct" in reply
-    assert "P01_motor.2" in reply          # the sibling it did not touch
+    assert "INSTANCE colour" in reply["message"] and "CATProduct" in reply["message"]
+    assert "P01_motor.2" in reply["message"]          # the sibling it did not touch
 
 
 def test_all_instances_colours_every_instance_of_that_part():
@@ -362,7 +362,7 @@ def test_all_instances_colours_every_instance_of_that_part():
     assert _colour_of(doc, first) == (60, 160, 60)
     assert _colour_of(doc, second) == (60, 160, 60)
     assert _colour_of(doc, other) == UNCOLOURED
-    assert "every instance of" in reply
+    assert "every instance of" in reply["message"]
 
 
 def test_set_color_without_a_target_in_a_product_lists_the_components():

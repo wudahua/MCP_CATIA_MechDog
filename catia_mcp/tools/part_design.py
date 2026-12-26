@@ -4371,6 +4371,14 @@ class PartDesignTools:
             return self._fillet_all_edges(args["radius"],
                                           self._propagation(args),
                                           self._edge_budget(args), **extra)
+        if args.get("overcut_budget_mm3") is not None:
+            return self._fillet_one(
+                args["radius"],
+                target,
+                self._propagation(args),
+                budget_override=float(args["overcut_budget_mm3"]),
+                **extra,
+            )
         return self._fillet_one(args["radius"], target,
                                 self._propagation(args), **extra)
 
@@ -6007,7 +6015,8 @@ class PartDesignTools:
 
     def _fillet_one(self, radius: float, edge_name: Any,
                     propagation: int = 0,
-                    allow_overcut: bool = False) -> str:
+                    allow_overcut: bool = False,
+                    budget_override: float | None = None) -> str:
         if not edge_name:
             # Reached only if a caller bypasses _fillet. The whole-feature
             # Reference this branch used to build never worked (see
@@ -6039,7 +6048,11 @@ class PartDesignTools:
         # fillet that had removed 165.5690 mm3 where the edge supports 19.3142,
         # and nothing in the reply was checkable by machine.
         before = None if allow_overcut else self._solid_volume_mm3(part, body)
-        budget = self._round_removal_mm3(radius, lengths[0] if lengths else None)
+        budget = (
+            budget_override
+            if budget_override is not None
+            else self._round_removal_mm3(radius, lengths[0] if lengths else None)
+        )
         budget_note = ""
         try:
             self._safe_update(part, fillet, body)
@@ -6059,7 +6072,12 @@ class PartDesignTools:
                     # says: (1 - pi/4)R^2 L is the 90-degree section, and on a
                     # 37-degree tip the real section is 7.8x bigger (report F-2,
                     # measured on a wedge: 1113.93 against a 1114.10 removal).
-                    refined, angle = self._refined_budget_mm3(part, scope, radius)
+                    # Skip the geometric refinement when the caller supplied an
+                    # explicit overcut_budget_mm3 ceiling.
+                    if budget_override is not None:
+                        refined, angle = None, None
+                    else:
+                        refined, angle = self._refined_budget_mm3(part, scope, radius)
                     if refined is not None and not self._is_overcut(removed,
                                                                    refined):
                         budget = refined
@@ -8105,7 +8123,12 @@ class PartDesignTools:
             # iterating the object yielded its keys (strings) and every draft
             # without an explicit neutral face died with "'str' object has no
             # attribute 'get'" - reported 2026-10-24 as a regression.
-            payload = json.loads(self._list_faces())
+            raw_faces = self._list_faces()
+            payload = (
+                raw_faces["data"]
+                if isinstance(raw_faces, dict) and "ok" in raw_faces and isinstance(raw_faces.get("data"), dict)
+                else (raw_faces if isinstance(raw_faces, dict) else json.loads(raw_faces))
+            )
             faces = payload["faces"] if isinstance(payload, dict) else payload
             others = [f for f in faces if f.get("name") != face_name]
             others.sort(key=lambda f: -(f.get("area_mm2") or 0))
@@ -10641,7 +10664,13 @@ class PartDesignTools:
                 "build on yet")
         if notes:
             payload["note"] = " ".join(notes)
-        return json.dumps(payload, indent=2)
+        count = len(payload.get("features") or [])
+        return success_result(
+            "catia_list_features",
+            f"{count} feature(s) in '{payload.get('body', '?')}'.",
+            data=payload,
+            modified=False,
+        )
 
     def _frame_leftovers(self, sketch_names: list[str]) -> dict[str, int]:
         """Scaffold elements still in the tree for ``sketch_names``, by owner.
@@ -12209,7 +12238,12 @@ class PartDesignTools:
             out.append(entry)
 
         if not out:
-            return "No solid bodies in the active part"
+            return success_result(
+                "catia_list_bodies",
+                "No solid bodies in the active part",
+                data={"bodies": [], "count": 0},
+                modified=False,
+            )
         # The part's volume is the sum of its bodies, which is what a spec means
         # by "several solids that interpenetrate, Merge = false".
         payload = {
@@ -12278,7 +12312,12 @@ class PartDesignTools:
                 f"{total_excluded} face(s) the search also returns are datum-plane "
                 "borders or sketch wires, and are excluded here exactly as in "
                 "catia_measure_topology and catia_list_faces - the counts agree.")
-        return json.dumps(payload, indent=2)
+        return success_result(
+            "catia_list_bodies",
+            f"{len(payload.get('bodies') or [])} solid body(ies) in the active part.",
+            data=payload,
+            modified=False,
+        )
 
     _VISIBILITY_MAX_DEPTH = 6
 
@@ -14455,15 +14494,33 @@ class PartDesignTools:
                     entry.update(self._face_geometry(spa, cell))
                 faces.append(entry)
         except Exception as e:
-            return f"Could not enumerate faces: {e}"
+            return operation_result(
+                tool="catia_list_faces",
+                ok=False,
+                code="TOPOLOGY_ENUMERATION_FAILED",
+                message=f"Could not enumerate faces: {e}",
+                data={},
+                modified=False,
+            )
         finally:
             self._clear_selection()
         raw_total = self._raw_topology_count(body, "Face")
 
         if not faces:
-            return "No faces found on the final shape"
+            return success_result(
+                "catia_list_faces",
+                "No faces found on the final shape",
+                data={"count": 0, "raw_total": raw_total, "faces": []},
+                modified=False,
+            )
         if group_by:
-            return json.dumps(self._face_census(faces, raw_total), indent=2)
+            census = self._face_census(faces, raw_total)
+            return success_result(
+                "catia_list_faces",
+                f"Face census for {len(faces)} face(s).",
+                data=census,
+                modified=False,
+            )
         payload: dict[str, Any] = {
             "count": len(faces),
             "raw_total": raw_total,
@@ -14495,7 +14552,12 @@ class PartDesignTools:
                 "if these do not add up to what the solid really has, report "
                 "both numbers with the part."
             )
-        return json.dumps(payload, indent=2)
+        return success_result(
+            "catia_list_faces",
+            f"{len(faces)} face(s) found on the final shape.",
+            data=payload,
+            modified=False,
+        )
 
     # One VBS round trip per face instead of two: a 9-face part cost 3.5 s with
     # read_measurable_array twice per face, and this halves it. Element 12/13 are
@@ -14912,7 +14974,14 @@ class PartDesignTools:
         try:
             table = self._edge_table(body)
         except Exception as e:
-            return f"Could not enumerate edges: {e}. Use CATIA selection to identify edge names."
+            return operation_result(
+                tool="catia_list_edges",
+                ok=False,
+                code="TOPOLOGY_ENUMERATION_FAILED",
+                message=f"Could not enumerate edges: {e}. Use CATIA selection to identify edge names.",
+                data={},
+                modified=False,
+            )
         finally:
             self._clear_selection()
 
@@ -14980,11 +15049,17 @@ class PartDesignTools:
             samples_note = self._attach_edge_samples(part, rows, edges, samples)
 
         if not edges:
-            return json.dumps({
+            empty_payload = {
                 "count": 0, "total": total,
                 "hint": "No edge matched the filter.",
                 "edges": [],
-            }, indent=2)
+            }
+            return success_result(
+                "catia_list_edges",
+                f"No edge matched the filter (total={total}).",
+                data=empty_payload,
+                modified=False,
+            )
         payload: dict[str, Any] = {
             "count": len(edges),
             "matched": matched,
@@ -15013,4 +15088,9 @@ class PartDesignTools:
                            "Edge search also returns; 'total' and Edge.N count only "
                            "the solid's own edges"),
             }
-        return json.dumps(payload, indent=2)
+        return success_result(
+            "catia_list_edges",
+            f"{len(edges)} edge(s) returned (matched={matched}, total={total}).",
+            data=payload,
+            modified=False,
+        )

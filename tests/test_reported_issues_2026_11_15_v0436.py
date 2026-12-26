@@ -82,7 +82,7 @@ def _read(tmp_path, name: str = "two.svg") -> dict:
     path.write_bytes(SVG)
     reply = BlueprintTools(connection=None).execute(
         "catia_read_drawing", {"file_path": str(path), "origin": "as_drawn"})
-    return json.loads(reply)
+    return reply["data"] if isinstance(reply, dict) else json.loads(reply)
 
 
 def test_every_contour_says_how_many_curves_it_is_and_whether_a_loft_can_use_it(tmp_path):

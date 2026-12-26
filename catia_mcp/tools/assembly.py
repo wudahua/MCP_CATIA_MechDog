@@ -1976,7 +1976,13 @@ class AssemblyTools:
                 "P_asm = A·P_local + T (the default convention), i.e. basis_rowsᵀ."
             ),
         }
-        return json.dumps(report, indent=2, ensure_ascii=False)
+        t = report["translation"]
+        return success_result(
+            "catia_get_component_transform",
+            f"Transform for '{report['component']}': translation=[{t[0]}, {t[1]}, {t[2]}] mm.",
+            data=report,
+            modified=False,
+        )
 
     def _pose_from_args(self, pose_arg: Any, name_arg: Any,
                         position_unit: str) -> tuple[dict[str, Any], str]:
@@ -2477,7 +2483,14 @@ class AssemblyTools:
                     f"{tolerance:g} mm (off by {deviation:.3g} mm); inspect "
                     "verified.position_components before continuing."
                 )
-        return json.dumps(report, indent=2, ensure_ascii=False)
+        warns = [report["warning"]] if report.get("warning") else None
+        return success_result(
+            "catia_set_component_transform",
+            f"Component '{report.get('component', '?')}' transform applied.",
+            data=report,
+            modified=True,
+            warnings=warns,
+        )
 
     def _apply_placements(self, placements: list[Any], verify: bool = True,
                           convention: str | None = None,
@@ -2532,7 +2545,10 @@ class AssemblyTools:
                     "error": str(error).splitlines()[0][:200],
                 })
                 continue
-            data = raw if isinstance(raw, dict) else json.loads(raw)
+            if isinstance(raw, dict) and "ok" in raw and isinstance(raw.get("data"), dict):
+                data = raw["data"]
+            else:
+                data = raw if isinstance(raw, dict) else json.loads(raw)
             verified = data.get("verified") or {}
             results.append({
                 "component": data.get("component"),
@@ -2644,7 +2660,13 @@ class AssemblyTools:
                     "transform_13 - the read-back will agree either way, because "
                     "both readings are self-consistent."),
             }
-        return json.dumps(reply, indent=2, ensure_ascii=False)
+        return success_result(
+            "catia_set_component_transform",
+            f"Applied {len(placed)}/{len(results)} placement(s)"
+            + (f" ({len(failed)} failed)." if failed else "."),
+            data=reply,
+            modified=bool(placed),
+        )
 
     #: What a pose file says it is. Read back before anything is applied, because
     #: a JSON that is not this format is not a pose table however plausible it looks.
@@ -3880,7 +3902,12 @@ class AssemblyTools:
                                    "only")
             else:
                 payload["convention"] = "matrix"
-            return json.dumps(payload, indent=2, ensure_ascii=False)
+            return success_result(
+                "catia_list_components",
+                "0 component(s) in the active assembly.",
+                data=payload,
+                modified=False,
+            )
         # Same shape in both branches, and the same rule for the convention key:
         # it is present exactly when a rotation is present. A caller that knows
         # names_only was asked for can rely on that instead of guessing whether
@@ -3993,7 +4020,12 @@ class AssemblyTools:
         # Always an object, never a bare list: a caller that has to branch on the
         # SHAPE of a listing before it can read it will one day branch wrong (the
         # same drift the 2026-10-25 reports describe for plan results).
-        return json.dumps(payload, indent=2, ensure_ascii=False)
+        return success_result(
+            "catia_list_components",
+            f"{len(components)} component(s) in the active assembly.",
+            data=payload,
+            modified=False,
+        )
 
     def _list_constraints(self) -> str:
         product = self.conn.get_active_product()
@@ -4010,7 +4042,7 @@ class AssemblyTools:
         try:
             constraints = product.Connections("CATIAConstraints")
         except Exception as error:  # noqa: BLE001 - reported, not swallowed
-            return json.dumps({
+            unreadable_payload = {
                 "constraints": [],
                 "count": None,
                 "readable": False,
@@ -4024,7 +4056,13 @@ class AssemblyTools:
                     "catia_list_components for the placements, which is what a "
                     "table-built assembly actually consists of."
                 ),
-            }, indent=2, ensure_ascii=False)
+            }
+            return success_result(
+                "catia_list_constraints",
+                "Constraint collection is unreadable on this CATIA build (count unknown).",
+                data=unreadable_payload,
+                modified=False,
+            )
 
         cst_list = []
         for i in range(1, constraints.Count + 1):
@@ -4047,4 +4085,9 @@ class AssemblyTools:
         if not cst_list:
             payload["note"] = ("the active assembly holds no constraint - an empty "
                                "list, not a failure")
-        return json.dumps(payload, indent=2, ensure_ascii=False)
+        return success_result(
+            "catia_list_constraints",
+            f"{len(cst_list)} constraint(s) in the active assembly.",
+            data=payload,
+            modified=False,
+        )

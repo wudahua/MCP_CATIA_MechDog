@@ -25,6 +25,7 @@ FORMAT_MAP = {
     "3dxml": "3dxml",
     "wrl": "wrl",
     "vrml": "wrl",
+    "dxf": "dxf",
     "pdf": "pdf",
     "cgr": "cgr",
 }
@@ -51,7 +52,12 @@ class ExportTools:
                 "description": (
                     "Export the active document to a file. "
                     "Supported formats: STEP (.stp), IGES (.igs), STL (.stl), "
-                    "3DXML (.3dxml), VRML (.wrl), PDF (2D drawings)."
+                    "3DXML (.3dxml), VRML (.wrl), DXF (.dxf, 2D drawings), "
+                    "PDF (.pdf, 2D drawings where supported by the build). "
+                    "The output file is verified on disk after ExportData; "
+                    "if CATIA silently writes nothing (measured on B30 for "
+                    "CATDrawing PDF export), the tool fails with "
+                    "EXPORT_FILE_MISSING instead of reporting success."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -67,9 +73,9 @@ class ExportTools:
                             "type": "string",
                             "description": (
                                 "Export format (optional if file extension is provided). "
-                                "One of: step, iges, stl, 3dxml, vrml"
+                                "One of: step, iges, stl, 3dxml, vrml, dxf, pdf"
                             ),
-                            "enum": ["step", "iges", "stl", "3dxml", "vrml"],
+                            "enum": ["step", "iges", "stl", "3dxml", "vrml", "dxf", "pdf"],
                         },
                     },
                     "required": ["file_path"],
@@ -475,6 +481,29 @@ class ExportTools:
                     "STEP/IGES, which carry the tree rather than the visible skin. "
                     "The empty file was removed rather than left behind."
                 , code="NO_VISIBLE_GEOMETRY", stage="execute")
+
+        # Verify the file actually landed on disk and is non-empty.
+        # Measured on B30 (2026-12-26): CATIADrawingDocument.ExportData(..., "pdf")
+        # returns without raising and writes NO file at all (while "dxf" on the
+        # exact same drawing wrote 108,935 bytes). Never claim success for a
+        # missing or 0-byte output file.
+        if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
+            pdf_hint = (
+                " On CATIA V5 B30, CATDrawing ExportData(..., 'pdf') returns "
+                "without raising and writes no file; use format='dxf' (verified "
+                "working on B30) or save the .CATDrawing with catia_save_document "
+                "and print to PDF interactively."
+                if fmt_key == "pdf"
+                else ""
+            )
+            raise CodedError(
+                f"CATIA ExportData returned without error for format "
+                f"'{fmt_key.upper()}', but no non-empty file was written at "
+                f"'{file_path}'.{pdf_hint}",
+                code="EXPORT_FILE_MISSING",
+                stage="execute",
+                modified=False,
+            )
 
         size_info = ""
         if os.path.exists(file_path):

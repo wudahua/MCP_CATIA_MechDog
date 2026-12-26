@@ -283,7 +283,7 @@ def test_the_geometry_listing_marks_the_axis():
     tools.conn = _SketcherConn()
     tools.conn.active_document = type("Doc", (), {"Name": "Part1.CATPart"})()
     tools._locate_sketch = lambda name=None: (tools._active_sketch, "the open sketch")
-    payload = json.loads(tools._get_geometry())
+    payload = tools._get_geometry()["data"]
     assert payload["elements"][0]["absolute_axis"] is True
     assert payload["elements"][1]["absolute_axis"] is False
     assert "absolute_axis" in payload["note"]

@@ -222,7 +222,7 @@ def test_the_feature_listing_shows_the_aliases():
         sketch_aliases_of=lambda name: ["草图.2"] if name == "草图.3" else [])
     tools = PartDesignTools(connection=None)
     tools.conn = conn
-    payload = json.loads(tools._list_features())
+    payload = tools._list_features()["data"]
     assert payload["sketch_count"] == 2
     assert payload["sketches"][1]["name"] == "草图.3"
     assert payload["sketches"][1]["aliases"] == ["草图.2"]
@@ -346,7 +346,7 @@ def test_the_dispatch_uses_it():
 def test_a_warm_up_returns_the_cost_and_not_the_geometry():
     tools = _assembly_tools()
     box = tools._assembly_box(_Doc("ASM.CATProduct"), "vertices")
-    report = json.loads(tools._warm_up_report(box))
+    report = tools._warm_up_report(box)["data"]
     assert report["warm_up"] is True
     # The geometry is deliberately absent: this call was not asked for a box.
     for gone in ("min", "max", "dimensions", "components"):
@@ -372,7 +372,7 @@ def test_a_warm_up_on_one_part_reports_that_parts_regime():
                          "first_measure": True, "elapsed_ms": 86.9,
                          "cells_scanned": 12, "sweep_route": "one_call",
                          "elapsed_note": "cold"})
-    report = json.loads(MeasurementTools(connection=None)._warm_up_report(single))
+    report = MeasurementTools(connection=None)._warm_up_report(single)["data"]
     assert report["warm_up"] is True
     assert report["first_measure"] is True
     assert report["cells_scanned"] == 12
@@ -385,7 +385,9 @@ def test_a_failed_measurement_is_not_reported_as_a_warm_up():
 
     failed = json.dumps({"ok": False, "code": "PART_NOT_LOADED",
                          "message": "part not loaded"})
-    assert MeasurementTools(connection=None)._warm_up_report(failed) == failed
+    res = MeasurementTools(connection=None)._warm_up_report(failed)
+    assert res["data"] == json.loads(failed)
+    assert "warm_up" not in res["data"]
 
 
 # ─────────────── 7. the cold note quotes this release's measurement

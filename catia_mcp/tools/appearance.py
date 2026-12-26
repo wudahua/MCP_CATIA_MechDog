@@ -363,15 +363,43 @@ class AppearanceTools:
         doc_name = str(getattr(doc, "Name", "?"))
 
         if kind == "product":
-            return (self._set_component_colour(tree, doc, doc_name, target, rgb,
-                                               all_instances, opacity)
-                    + self._flush_display(doc))
+            msg = (self._set_component_colour(tree, doc, doc_name, target, rgb,
+                                              all_instances, opacity)
+                   + self._flush_display(doc))
+            return success_result(
+                "catia_set_color",
+                msg,
+                data={
+                    "document": doc_name,
+                    "scope": "product",
+                    "target": target,
+                    "color": hex_of(rgb),
+                    "rgb": list(rgb),
+                    "all_instances": all_instances,
+                    "opacity": opacity,
+                },
+                modified=True,
+            )
         note = ""
         if all_instances:
             note = (" 'all_instances' means nothing in a part document and was "
                     "ignored.")
-        return (self._set_part_colour(tree, doc, doc_name, target, rgb, opacity)
-                + note + self._flush_display(doc))
+        msg = (self._set_part_colour(tree, doc, doc_name, target, rgb, opacity)
+               + note + self._flush_display(doc))
+        return success_result(
+            "catia_set_color",
+            msg,
+            data={
+                "document": doc_name,
+                "scope": "part",
+                "target": target,
+                "color": hex_of(rgb),
+                "rgb": list(rgb),
+                "all_instances": all_instances,
+                "opacity": opacity,
+            },
+            modified=True,
+        )
 
     @staticmethod
     def _opacity_note(selection: Any, node: Any, opacity: int) -> str:

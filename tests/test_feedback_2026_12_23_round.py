@@ -291,7 +291,7 @@ def test_get_parameters_filters_by_feature():
     tools = MeasurementTools(SimpleNamespace(
         ensure_connected=lambda: None, get_active_part=lambda: part))
     raw = tools._get_parameters(None, "加厚曲面.4")
-    data = json.loads(raw)
+    data = raw["data"]["parameters"]
     assert len(data) == 1 and "加厚曲面.4" in data[0]["name"]
     tool = next(d for d in MeasurementTools(connection=None).get_tool_definitions()
                 if d["name"] == "catia_get_parameters")

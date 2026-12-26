@@ -36,7 +36,7 @@ from typing import Any
 
 from catia_mcp import sheetmetal
 from catia_mcp.results import (ArgumentRejected, CodedError, InternalError,
-                               PreconditionRejected)
+                               PreconditionRejected, success_result)
 
 #: The range each value has to fall in before anything is written. Loose on
 #: purpose - these reject typos (a negative thickness, a K factor of 5), not
@@ -324,7 +324,18 @@ class SheetMetalTools:
         if created_document is not None:
             report["new_part"] = created_document
         report["notes"] = self._notes(report, located, created, bool(wanted))
-        return json.dumps(report, ensure_ascii=False, indent=2)
+        wrote = any(entry.get("written") for entry in writes)
+        msg = (
+            f"Sheet-metal parameters on '{report['document']}' "
+            f"(container={report['container']}, created={created}, "
+            f"written={sum(1 for e in writes if e.get('written'))})."
+        )
+        return success_result(
+            "catia_sheetmetal_parameters",
+            msg,
+            data=report,
+            modified=bool(created or wrote),
+        )
 
     @staticmethod
     def _read_values(located: dict, table: dict[str, Any]) -> dict[str, Any]:
@@ -499,8 +510,12 @@ class SheetMetalTools:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         located, made = self._locate_or_create(part, True)
-        report = json.loads(
-            self._parameters({**values, "create": True}, created_document=created))
+        res = self._parameters({**values, "create": True}, created_document=created)
+        report = dict(res["data"])
         report["created"] = made
         report["container"] = located["container"]
-        return json.dumps(report, ensure_ascii=False, indent=2)
+        msg = (
+            f"Created sheet-metal part '{report.get('document', '?')}' "
+            f"(container={located['container']}, created={made})."
+        )
+        return success_result("catia_new_sheetmetal", msg, data=report, modified=True)

@@ -38,7 +38,7 @@ import math
 from typing import Any
 
 from catia_mcp import blueprint, fidelity, sketch_frames
-from catia_mcp.results import ArgumentRejected, PreconditionRejected
+from catia_mcp.results import ArgumentRejected, PreconditionRejected, success_result
 from catia_mcp.tools.sketcher import SketcherTools
 
 #: Sketch elements one import may create. A pad on a 3 000-element profile takes
@@ -625,7 +625,14 @@ class BlueprintTools:
                 "every page was read into one coordinate system: two views land on "
                 "top of each other and `bounds_mm` describes neither. Pass "
                 "page=N to read one."]
-        return json.dumps(report, ensure_ascii=False, indent=2)
+        counts = report.get("counts") or {}
+        msg = (
+            f"Read {report.get('format')} drawing '{report.get('file')}': "
+            f"{counts.get('contours', len(contours))} contour(s), "
+            f"units={report.get('units')} (scale={report.get('scale')}), "
+            f"described={report.get('described')}."
+        )
+        return success_result("catia_read_drawing", msg, data=report, modified=False)
 
     # ── import ────────────────────────────────────────────────────────────
     def _profile_mode(self, arguments: dict[str, Any]) -> str:

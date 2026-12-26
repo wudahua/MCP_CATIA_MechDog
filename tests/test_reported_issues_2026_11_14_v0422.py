@@ -181,9 +181,9 @@ def test_chinese_text_is_drawn_and_the_reply_names_the_face() -> None:
     reply = tools.execute("catia_text_strokes", {"text": "中文", "height": 10.0})
 
     assert factory.lines, "the contours must be drawn"
-    assert "OUTLINE FONT" in reply
-    assert "closed contour(s)" in reply
-    assert "PROFILE" in reply, "a closed contour is a pad profile, not lettering"
+    assert "OUTLINE FONT" in reply["message"]
+    assert "closed contour(s)" in reply["message"]
+    assert "PROFILE" in reply["message"], "a closed contour is a pad profile, not lettering"
 
 
 @needs_font
@@ -191,8 +191,8 @@ def test_ascii_still_comes_from_hershey_single_lines() -> None:
     tools, _factory = _tools()
     reply = tools.execute("catia_text_strokes", {"text": "OK", "height": 10.0})
 
-    assert "Hershey simplex, single-line" in reply
-    assert "OUTLINE FONT" not in reply
+    assert "Hershey simplex, single-line" in reply["message"]
+    assert "OUTLINE FONT" not in reply["message"]
 
 
 @needs_font
@@ -200,7 +200,7 @@ def test_outline_true_forces_the_outline_face_for_ascii() -> None:
     tools, _factory = _tools()
     reply = tools.execute("catia_text_strokes",
                           {"text": "OK", "height": 10.0, "outline": True})
-    assert "OUTLINE FONT" in reply
+    assert "OUTLINE FONT" in reply["message"]
 
 
 @needs_font

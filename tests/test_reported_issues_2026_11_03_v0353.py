@@ -278,8 +278,8 @@ def test_the_region_reaches_the_report(tmp_path, monkeypatch):
     })()
     tools._mesh_export = fake_export
     tools._visible_hybrid_sets = lambda part: (None, 0)
-    payload = json.loads(tools._check_surface(
-        25.0, 600000, None, {"z": [5, 20]}))
+    payload = tools._check_surface(
+        25.0, 600000, None, {"z": [5, 20]})["data"]
     assert payload["region"] == {"z": [5, 20]}
     assert payload["interior_edges_outside_region"] == 1
     assert "region only" in payload["how_to_read"]

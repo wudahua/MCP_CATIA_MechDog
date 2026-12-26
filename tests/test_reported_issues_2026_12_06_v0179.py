@@ -163,8 +163,8 @@ def test_a_failed_placement_is_named_in_the_first_line() -> None:
                                         "matches_request": True}})
 
     tools._set_component_transform = place
-    reply = json.loads(tools._apply_placements(
-        [{"component_name": "P01.1"}, {"component_name": "missing"}]))
+    reply = tools._apply_placements(
+        [{"component_name": "P01.1"}, {"component_name": "missing"}])["data"]
     assert reply["failed_components"] == ["missing"]
     assert reply["note"].startswith("1 of 2 placement(s) DID NOT MOVE: missing.")
     assert "still at the pose it had" in reply["note"]
@@ -179,6 +179,6 @@ def test_a_clean_placement_batch_says_every_entry_moved() -> None:
     tools._set_component_transform = lambda args: json.dumps({
         "component": args["component_name"],
         "verified": {"max_deviation": 0.0, "matches_request": True}})
-    reply = json.loads(tools._apply_placements([{"component_name": "P01.1"}]))
+    reply = tools._apply_placements([{"component_name": "P01.1"}])["data"]
     assert "failed_components" not in reply
     assert reply["note"].startswith("One call, one display refresh. Every entry")

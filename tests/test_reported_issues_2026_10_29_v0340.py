@@ -77,11 +77,11 @@ TRANSLATION = [520.0, -266.355, -771.191]
 # ─────────────── 1. the batch inherits the convention
 def test_batch_inherits_the_top_level_basis_convention():
     tools, comps = _assembly()
-    out = json.loads(tools._set_component_transform({
+    out = tools._set_component_transform({
         "placements": [{"component_name": "F Linkage.1",
                         "rotation_rows": BASIS, "translation": TRANSLATION}],
         "rotation_convention": "basis",
-    }))
+    })["data"]
     assert out["placed"] == 1
     assert out["rotation_convention"] == {
         "value": "basis", "from": "top level",
@@ -98,10 +98,10 @@ def test_batch_inherits_the_top_level_basis_convention():
 def test_the_same_basis_rows_without_the_convention_are_the_transpose():
     """The failure the report measured: same input, no convention -> transposed."""
     tools, comps = _assembly()
-    out = json.loads(tools._set_component_transform({
+    out = tools._set_component_transform({
         "placements": [{"component_name": "F Linkage.1",
                         "rotation_rows": BASIS, "translation": TRANSLATION}],
-    }))
+    })["data"]
     assert out["placed"] == 1
     assert "rotation_convention" not in out
     assert comps[0].Position.values[:9] == pytest.approx(MATRIX_OF_BASIS)
@@ -109,14 +109,14 @@ def test_the_same_basis_rows_without_the_convention_are_the_transpose():
 
 def test_an_entry_may_override_the_inherited_convention():
     tools, comps = _assembly(("A.1", "B.1"))
-    out = json.loads(tools._set_component_transform({
+    out = tools._set_component_transform({
         "placements": [
             {"component_name": "A.1", "rotation_rows": BASIS},
             {"component_name": "B.1", "rotation_rows": BASIS,
              "rotation_convention": "matrix"},
         ],
         "rotation_convention": "basis",
-    }))
+    })["data"]
     assert out["rotation_convention"]["inherited_by"] == 1
     assert out["rotation_convention"]["overridden_by"] == 1
     assert comps[0].Position.values[:9] == pytest.approx(
@@ -136,23 +136,23 @@ def test_a_top_level_convention_that_makes_no_sense_is_refused():
 
 def test_top_level_arguments_the_batch_did_not_use_are_named():
     tools, _ = _assembly()
-    out = json.loads(tools._set_component_transform({
+    out = tools._set_component_transform({
         "placements": [{"component_name": "F Linkage.1", "rotation_rows": BASIS}],
         "rotation_convention": "basis",
         "rotation_rows": BASIS,
         "component_name": "stale",
-    }))
+    })["data"]
     assert out["ignored_top_level_keys"] == ["component_name", "rotation_rows"]
     assert "conflicted with the batch" in out["note"]
 
 
 def test_the_single_call_still_reads_basis_as_basis():
     tools, comps = _assembly()
-    out = json.loads(tools._set_component_transform({
+    out = tools._set_component_transform({
         "component_name": "F Linkage.1", "rotation_rows": BASIS,
         "translation": TRANSLATION, "rotation_convention": "basis",
         "verify": False,
-    }))
+    })["data"]
     assert "convention=basis" in out["source"]
     assert comps[0].Position.values[:9] == pytest.approx(
         [1.0, 0.0, 0.0, 0.0, -0.1152, 0.9933, 0.0, -0.9933, -0.1152])

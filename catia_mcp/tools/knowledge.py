@@ -41,6 +41,7 @@ from catia_mcp.results import (
     ArgumentRejected,
     FeatureRejected,
     PreconditionRejected,
+    success_result,
 )
 
 _UNITS = {"length": "mm", "angle": "deg"}
@@ -498,8 +499,19 @@ class KnowledgeTools:
                 continue
             rows.append(row)
         if not rows:
-            return "No relations" + (f" matching '{name_filter}'" if name_filter else "") + " on the active part."
-        return json.dumps(rows, indent=2, ensure_ascii=False)
+            msg = "No relations" + (f" matching '{name_filter}'" if name_filter else "") + " on the active part."
+            return success_result(
+                "catia_list_relations",
+                msg,
+                data={"relations": [], "count": 0},
+                modified=False,
+            )
+        return success_result(
+            "catia_list_relations",
+            f"{len(rows)} relation(s) on the active part.",
+            data={"relations": rows, "count": len(rows)},
+            modified=False,
+        )
 
     def _delete_relation(self, name: str) -> str:
         self.conn.ensure_connected()

@@ -1166,6 +1166,8 @@ class PlannerTools:
                             raw_json_data = raw["data"]
                         elif "data" in raw:
                             raw_json_data = raw["data"]
+                        if isinstance(raw.get("warnings"), list) and raw["warnings"]:
+                            entry["warnings"] = list(raw["warnings"])
                         if raw.get("ok") is not True:
                             entry["error"] = raw.get("message")
                     else:
@@ -2420,7 +2422,10 @@ class PlannerTools:
             measurements["document"] = document
         try:
             raw = self._router["catia_get_inertia"].execute("catia_get_inertia", target)
-            inertia = raw if isinstance(raw, dict) else json.loads(raw)
+            if isinstance(raw, dict) and "ok" in raw and isinstance(raw.get("data"), dict):
+                inertia = raw["data"]
+            else:
+                inertia = raw if isinstance(raw, dict) else json.loads(raw)
             measurements["volume_mm3"] = inertia.get("volume_mm3")
             measurements["area_mm2"] = inertia.get("area_mm2")
             # Carried through, not recomputed: on a part with two bodies these

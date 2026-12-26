@@ -455,7 +455,7 @@ def test_read_drawing_tool_needs_no_catia_and_returns_json(tmp_path):
     body = dxf_polyline([(0, 0, 0), (40, 0, 0), (40, 20, 0), (0, 20, 0)])
     path = write(tmp_path, "plate.dxf", dxf(body))
     tools = BlueprintTools(connection=None)
-    report = json.loads(tools.execute("catia_read_drawing", {"file_path": path}))
+    report = tools.execute("catia_read_drawing", {"file_path": path})["data"]
     assert report["format"] == "dxf"
     assert report["counts"]["contours"] == 1
     assert report["counts"]["closed"] == 1
@@ -513,7 +513,8 @@ def test_a_session_free_tool_never_opens_catia(tmp_path, monkeypatch):
                                    (0, 20, 0)])))
     reply = json.loads(server._execute_tool(
         "catia_read_drawing", {"file_path": path}).content[0].text)
-    assert reply["counts"]["elements"] == 4
+    assert reply["ok"] is True
+    assert reply["data"]["counts"]["elements"] == 4
 
     info = json.loads(server._execute_tool("catia_server_info", {}).content[0].text)
     assert info["data"]["catia"]["connected"] is False

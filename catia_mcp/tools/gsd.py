@@ -27,7 +27,7 @@ from catia_mcp.connection import CATIAConnection
 from catia_mcp.sketch_frames import ORIGIN_AXIS, plane_angle_frame, point_world
 from catia_mcp.results import (ArgumentOutOfRange, ArgumentRejected,
                                CodedError, PreconditionRejected,
-                               operation_result)
+                               operation_result, success_result)
 from catia_mcp.topo_search import search_topology, topology_cells
 
 # Origin plane aliases (same convention as sketcher.py)
@@ -1466,7 +1466,12 @@ class GSDTools:
             except Exception:
                 pass
 
-        return json.dumps(result, indent=2, ensure_ascii=False)
+        return success_result(
+            "catia_gsd_list_elements",
+            f"{len(result.get('geometrical_sets') or [])} geometrical set(s) listed.",
+            data=result,
+            modified=False,
+        )
 
     # ────────────────────────────────────────────────────────────
     # Wireframe
@@ -7257,11 +7262,23 @@ class GSDTools:
         zero_note = (" 0.0000 mm means ON or INSIDE the target: the distance is "
                      "to a solid body, so a sample buried in the material also "
                      "reads 0." if not target_name else "")
-        return (
+        msg = (
             header + "\n" + verdict
             + f" The grid is {samples} samples, not a proof: a curve can leave "
             "the target and come back between two of them, so raise 'samples' "
             "where clearance matters." + zero_note + minimum_note + cleanup
+        )
+        return success_result(
+            "catia_measure_deviation",
+            msg,
+            data={
+                "samples": samples,
+                "header": header,
+                "verdict": verdict,
+                "notes": notes,
+                "left_behind": list(still),
+            },
+            modified=bool(args.get("keep_points", False)),
         )
 
     def _surface_probe(self, args: dict[str, Any]) -> str:
@@ -7517,7 +7534,12 @@ class GSDTools:
             tips.append(
                 f"{int(result['left_behind'])} helper element(s) could not be "
                 "removed and are still in the tree; they reference nothing.")
-        return json.dumps(report, ensure_ascii=False, indent=2)
+        return success_result(
+            "catia_surface_probe",
+            f"Surface probe complete ({len(report.get('probes') or [])} probe(s), {len(failed)} failed).",
+            data=report,
+            modified=False,
+        )
 
     def _probe_surface_ref(self, part: Any, name: str) -> Any:
         """A reference to the thing the caller NAMED, not to a propagated copy.

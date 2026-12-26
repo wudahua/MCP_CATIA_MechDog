@@ -162,7 +162,7 @@ def test_names_only_omits_the_rotation_convention():
     placement = _Placement()
     tools = _assembly_tools(_Comp("P03_prop.1", "P03_prop", placement),
                             _Comp("P03_prop.2", "P03_prop", placement))
-    payload = json.loads(tools._list_components(names_only=True))
+    payload = tools._list_components(names_only=True)["data"]
 
     assert "convention" not in payload
     assert all("convention" not in entry for entry in payload["components"])
@@ -180,7 +180,7 @@ def test_the_full_listing_still_labels_the_convention():
                                                    0.0, 1.0, 0.0,
                                                    0.0, 0.0, 1.0,
                                                    10.0, 20.0, 30.0]
-    payload = json.loads(tools._list_components())
+    payload = tools._list_components()["data"]
 
     assert payload["convention"] == "matrix"
     assert payload["components"][0]["convention"] == "matrix"

@@ -2853,8 +2853,18 @@ class DocumentTools:
             # the reply's TYPE depend on the session - the same defect the three
             # listings were fixed for on 2026-10-28 (list_features / _components /
             # _constraints).
-            return "[]"
-        return json.dumps(result, indent=2, ensure_ascii=False)
+            return success_result(
+                "catia_list_documents",
+                "0 open documents in CATIA.",
+                data={"documents": [], "count": 0},
+                modified=False,
+            )
+        return success_result(
+            "catia_list_documents",
+            f"{len(result)} open document(s) in CATIA.",
+            data={"documents": result, "count": len(result)},
+            modified=False,
+        )
 
     def _component_usage(self, deep: bool = False) -> dict[str, list[str]]:
         """Part document name -> the open assemblies whose components use it.

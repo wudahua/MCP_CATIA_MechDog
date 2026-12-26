@@ -110,7 +110,7 @@ def _part_that_is_also_a_component(shared):
         part_of=lambda doc: SimpleNamespace(Name=doc.Name),
         product_of=lambda doc: (_ for _ in ()).throw(RuntimeError("not a product")))
     tools._component_usage = lambda: {"LAND38.CATPart": ["C37PROD.CATProduct"]}
-    return json.loads(tools._list_documents())
+    return tools._list_documents()["data"]["documents"]
 
 
 def test_the_two_notes_read_as_two_sentences():
@@ -219,7 +219,7 @@ def test_the_active_part_route_closes_the_same_way():
         GetMeasurable=lambda ref: _Measurable())
     tools._evaluate_floats = lambda script, name, args: (
         [0.0155, 1.0e-6, 0.0, 0.0, 0.0, 2.6e-6, 0.0, 0.0, 0.0, 2.6e-6])
-    reply = json.loads(tools._get_inertia())
+    reply = tools._get_inertia()["data"]
     assert "parts_other_ms" in reply
     closed = (reply["measure_ms"] + reply["tensor_ms"] + reply["parts_other_ms"])
     assert abs(round(closed, 1) - reply["parts_ms"]) <= 0.1

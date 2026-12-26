@@ -168,8 +168,7 @@ def _part_tools(shapes=(), sketches=("草图.1",)):
 
 def test_a_body_with_only_sketches_still_answers_with_an_object():
     """The report's P1: a bare string here breaks every resp["sketches"]."""
-    payload = json.loads(_part_tools(shapes=(), sketches=("草图.1",))
-                         ._list_features())
+    payload = _part_tools(shapes=(), sketches=("草图.1",))._list_features()["data"]
     assert payload["count"] == 0
     assert payload["features"] == []
     assert payload["sketch_count"] == 1
@@ -178,7 +177,7 @@ def test_a_body_with_only_sketches_still_answers_with_an_object():
 
 
 def test_a_body_with_nothing_in_it_also_answers_with_an_object():
-    payload = json.loads(_part_tools(shapes=(), sketches=())._list_features())
+    payload = _part_tools(shapes=(), sketches=())._list_features()["data"]
     assert payload["sketches"] == [] and payload["sketch_count"] == 0
     assert payload["count"] == 0
 
@@ -200,7 +199,7 @@ def test_an_empty_assembly_listing_is_an_object_too():
         product_of=lambda doc: product,
         active_document=SimpleNamespace(Name="ASM.CATProduct",
                                         Type="ProductDocument"))
-    payload = json.loads(tools._list_components())
+    payload = tools._list_components()["data"]
     assert payload["components"] == [] and payload["count"] == 0
     assert "holds no component" in payload["note"]
 
@@ -211,7 +210,7 @@ def test_an_empty_constraint_listing_is_an_object_too():
     product = SimpleNamespace(Connections=lambda name: SimpleNamespace(Count=0))
     tools = AssemblyTools(connection=None)
     tools.conn = SimpleNamespace(get_active_product=lambda: product)
-    payload = json.loads(tools._list_constraints())
+    payload = tools._list_constraints()["data"]
     # 0.3.191 added `readable`: a collection that WAS read and is empty (true,
     # here) must not look like one that could not be reached at all (false,
     # the B32 build) — see test_list_constraints_says_unknown_not_zero.

@@ -1,6 +1,6 @@
 # MCP_CATIA_MechDog — 薄壳 fork 使用说明
 
-> **文档状态（2026-12-26）**：本文保留早期薄壳 fork 的设计背景与实测记录，部分数字（如“127 工具”、旧的“已知限制”）已随迭代过期。当前 **v0.4.0（165 个工具 / 14 个模块）** 的完整现状请以 [README.md](README.md)、[README.en.md](README.en.md) 与 [CHANGELOG.md](CHANGELOG.md) 为准。
+> **文档状态（2026-12-26）**：本文保留早期薄壳 fork 的设计背景与实测记录，部分数字（如“127 工具”、旧的“已知限制”）已随迭代过期。当前 **v0.4.1（165 个工具 / 14 个模块）** 的完整现状请以 [README.md](README.md)、[README.en.md](README.en.md) 与 [CHANGELOG.md](CHANGELOG.md) 为准。
 
 上游：[daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，作者 Adam M'HAMDI）
 本 fork 保留上游全部 COM 现场知识，补上"建模—验收"闭环最缺的能力与防呆校验。

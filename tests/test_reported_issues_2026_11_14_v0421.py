@@ -231,9 +231,9 @@ def test_five_samples_are_five_points_and_the_table_is_the_measurement() -> None
     assert len(tools.points) == 5
     assert [round(point.ratio, 3) for point in tools.points] == [0.0, 0.25, 0.5,
                                                                 0.75, 1.0]
-    assert "t=0.250  0.7500 mm" in reply
-    assert "t=1.000  3.0000 mm" in reply
-    assert "MAXIMUM, 3.0000 mm at t=1.000" in reply
+    assert "t=0.250  0.7500 mm" in reply["message"]
+    assert "t=1.000  3.0000 mm" in reply["message"]
+    assert "MAXIMUM, 3.0000 mm at t=1.000" in reply["message"]
 
 
 def test_the_points_are_removed_again_by_default() -> None:
@@ -242,7 +242,7 @@ def test_the_points_are_removed_again_by_default() -> None:
 
     assert len(tools.dropped) == 3
     assert all(point.deleted for point in tools.points)
-    assert "The 3 sample point(s) this call created were removed again" in reply
+    assert "The 3 sample point(s) this call created were removed again" in reply["message"]
 
 
 def test_keep_points_leaves_the_scaffolding_in_the_tree() -> None:
@@ -251,25 +251,25 @@ def test_keep_points_leaves_the_scaffolding_in_the_tree() -> None:
                                       "keep_points": True})
 
     assert tools.dropped == []
-    assert "were KEPT" in reply
-    assert "Ramp_t00" in reply
+    assert "were KEPT" in reply["message"]
+    assert "Ramp_t00" in reply["message"]
 
 
 def test_the_reply_says_the_grid_is_not_a_proof() -> None:
     reply = _Recording()._measure_deviation({"curve": "Ramp", "samples": 3})
 
-    assert "not a proof" in reply
-    assert "between two of them" in reply
+    assert "not a proof" in reply["message"]
+    assert "between two of them" in reply["message"]
     # And says what 0.0000 means when the target is a solid body.
-    assert "ON or INSIDE" in reply
+    assert "ON or INSIDE" in reply["message"]
 
 
 def test_the_whole_curves_minimum_is_reported_as_the_thing_that_cannot_help() -> None:
     reply = _Recording()._measure_deviation({"curve": "Ramp", "samples": 3})
 
-    assert "GetMinimumDistance to the same target is 0.0000 mm" in reply
-    assert "that is a MINIMUM" in reply
-    assert "catia_measure_distance" in reply
+    assert "GetMinimumDistance to the same target is 0.0000 mm" in reply["message"]
+    assert "that is a MINIMUM" in reply["message"]
+    assert "catia_measure_distance" in reply["message"]
 
 
 # ── the claim that had blocked this, now corrected ───────────────────

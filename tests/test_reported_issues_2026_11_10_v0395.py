@@ -256,7 +256,7 @@ def test_list_bodies_names_the_active_body_and_says_when_it_is_gone():
     # The state a boolean leaves behind: the handle sits on the body it consumed.
     conn.active_body = types.SimpleNamespace(Name="几何体.5")
 
-    payload = __import__("json").loads(tools._list_bodies())
+    payload = tools._list_bodies()["data"]
     assert payload["active_body"] == "几何体.5"
     assert payload["active_body_missing"] is True
     assert "NOT in this list" in payload["active_body_note"]
@@ -269,6 +269,6 @@ def test_list_bodies_is_quiet_when_the_active_body_exists():
     tools, conn, part = _pd_with_bodies(["零件几何体"], main="零件几何体")
     conn.hso = types.SimpleNamespace(Clear=lambda: None, Add=lambda o: None,
                                      Count=0)
-    payload = __import__("json").loads(tools._list_bodies())
+    payload = tools._list_bodies()["data"]
     assert payload["active_body"] == "零件几何体"
     assert "active_body_missing" not in payload

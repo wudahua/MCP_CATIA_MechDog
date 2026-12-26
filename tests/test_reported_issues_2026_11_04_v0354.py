@@ -166,7 +166,7 @@ def test_the_how_to_read_paragraph_warns_about_the_two_skins(tmp_path):
     })()
     tools._mesh_export = lambda part, limit, visit: visit(_thin_wall(tmp_path))
     tools._visible_hybrid_sets = lambda part: (None, 0)
-    payload = json.loads(tools._check_surface(25.0, 600000, None, None))
+    payload = tools._check_surface(25.0, 600000, None, None)["data"]
     assert "fold_deg_by_side" in payload
     assert "two skins" in payload["how_to_read"]
     assert "IDENTICAL statistics" in payload["how_to_read"]

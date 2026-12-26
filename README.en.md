@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.4.0** · [what changed](CHANGELOG.md) ·
+**0.4.1** · [what changed](CHANGELOG.md) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
 
@@ -3211,6 +3211,70 @@ Place the result with `catia_get_component_transform`.
   the two distances in the reply are what was sent - which the reply now says.
 * The watchdog answers `#32770` message boxes only; CATIA's own `CATDlgDialog`
   panels are left alone so a human working alongside the agent is not interrupted.
+
+## Practical workflows (v0.4+)
+
+### 1. Toolset filtering (`--profile` / `CATIA_MCP_PROFILE`)
+
+Loading all 165 tool schemas increases token overhead. Select a narrower profile
+to keep only the relevant groups (default: `full`):
+
+```powershell
+# Choices: full (default, 165 tools), core, solid, surface, assembly, drawing
+python -m catia_mcp --profile solid
+# or via environment variable
+$env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
+```
+
+`catia_server_info` echoes the active `profile` and explicitly reports
+`connection_attempted: false` when disconnected.
+
+### 2. Step output references & unified success envelopes
+
+Wave 1A/1B migrated high-frequency query, inspection, and measurement tools to
+the unified `success_result` envelope (`ok`, `code`, `message`, `data`,
+`effects`, reducing the legacy `bare_tools` baseline from **111 → 71**).
+`catia_run_plan` can reference upstream outputs via `$<step_id>.data.<path>`,
+`$<step_id>.created.0`, and `$<step_id>.result` to eliminate localized feature
+name hard-coding (`Pad.1` vs `凸台.1`):
+
+```jsonc
+{
+  "steps": [
+    {"id": "sk",  "tool": "catia_create_sketch",    "args": {"plane": "xy"}},
+    {"tool": "catia_sketch_rectangle", "args": {"x1": -20, "y1": -10, "x2": 20, "y2": 10}},
+    {"tool": "catia_close_sketch",     "args": {}},
+    {"id": "pad", "tool": "catia_pad",              "args": {"sketch_name": "$sk.created.0", "height": 10}},
+    {"id": "in",  "tool": "catia_get_inertia",      "args": {}},
+    {"id": "ed",  "tool": "catia_list_edges",       "args": {}}
+  ],
+  "expect": {"volume_mm3": 8000, "faces": 6, "edges": 12, "vertices": 8}
+}
+```
+
+`dry_run: true` statically rejects duplicate IDs, forward references, and
+invalid roots; unresolved paths at runtime fail with
+`UNRESOLVED_STEP_REFERENCE` without calling downstream tools.
+
+### 3. Pure-math alignment solver (`catia_solve_alignment`)
+
+Because COM assembly constraints fail on B30/B32, use `catia_solve_alignment`
+to compute exact rigid transforms (`mate`, `align`, `coaxial`, `offset_mm`,
+`spin_deg`, `flip`, `target_pose` composition) and optionally apply them
+directly via `apply_to_component`. When neither `target_component` nor
+`apply_to_component` is passed, it runs fully offline (`NO_SESSION`).
+
+### 4. Opt-in sidecar persistence & Golden Live Suite
+
+* **Sidecar metadata (off by default):** set `CATIA_MCP_SIDECAR=1` to persist
+  session metadata atomically to `<doc_path>.catia_mcp.meta.json` with
+  `size_bytes` + `mtime_ns` staleness checks. `SaveAs` renames migrate cached
+  session keys unconditionally via `rename_document_entries()`.
+* **Golden Live Suite (15 scenarios):** run
+  `.\.venv\Scripts\python.exe -u scripts\golden_suite.py --json out.json --md out.md`
+  against a live CATIA V5 instance. Every scenario uses fresh temporary
+  documents, closes them without saving in `finally`, and asserts
+  `documents_before == documents_after`.
 
 ## License and attribution
 

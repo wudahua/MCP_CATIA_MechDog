@@ -149,8 +149,8 @@ def test_text_is_drawn_as_the_font_says_and_the_reply_says_so():
     wanted = fonts.text_to_strokes("HI", height_mm=10.0)
     segments = sum(len(stroke) - 1 for stroke in wanted.strokes)
     assert len(factory.lines) == segments
-    assert "2 glyph(s)" in reply and "1 line(s)" in reply
-    assert "10 mm cap height" in reply
+    assert "2 glyph(s)" in reply["message"] and "1 line(s)" in reply["message"]
+    assert "10 mm cap height" in reply["message"]
 
 
 def test_the_reply_repeats_the_measured_engraving_catch():
@@ -158,8 +158,8 @@ def test_the_reply_repeats_the_measured_engraving_catch():
     glyphs; saying it here is the difference between a tool and a trap."""
     tools, _factory = _tools()
     reply = tools.execute("catia_text_strokes", {"text": "O", "height": 10.0})
-    assert "81 %" in reply and "57 %" in reply
-    assert "catia_diagnose" in reply
+    assert "81 %" in reply["message"] and "57 %" in reply["message"]
+    assert "catia_diagnose" in reply["message"]
 
 
 # 0.3.120: CJK is no longer the case that cannot be drawn - it comes from a
@@ -191,7 +191,7 @@ def test_a_partly_unknown_string_draws_what_it_can_and_names_the_rest():
     tools, factory = _tools()
     reply = tools.execute("catia_text_strokes",
                           {"text": "A中" + _UNASSIGNED, "height": 10.0})
-    assert "SKIPPED" in reply
+    assert "SKIPPED" in reply["message"]
     assert factory.lines, "the known characters must still be drawn"
 
 

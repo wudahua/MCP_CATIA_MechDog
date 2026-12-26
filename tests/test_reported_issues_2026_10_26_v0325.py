@@ -133,7 +133,7 @@ def _components_tools(comps):
 def test_occurrence_is_the_ordinal_within_the_part_not_the_assembly():
     comps = [_Comp(f"P01 I{i:03d}", "P01") for i in range(1, 3)] + \
             [_Comp(f"P02 I{i:03d}", "P02") for i in range(3, 6)]
-    payload = json.loads(_components_tools(comps)._list_components())
+    payload = _components_tools(comps)._list_components()["data"]
 
     assert payload["occurrence_scope"] == "per_part"
     seen = [(e["index"], e["part_number"], e["occurrence"])
@@ -146,8 +146,7 @@ def test_occurrence_is_the_ordinal_within_the_part_not_the_assembly():
 def test_a_filtered_listing_numbers_the_same_way():
     comps = [_Comp(f"P01 I{i:03d}", "P01") for i in range(1, 3)] + \
             [_Comp(f"P02 I{i:03d}", "P02") for i in range(3, 6)]
-    payload = json.loads(
-        _components_tools(comps)._list_components(part_number="P02"))
+    payload = _components_tools(comps)._list_components(part_number="P02")["data"]
     assert [e["occurrence"] for e in payload["components"]] == [1, 2, 3]
 
 

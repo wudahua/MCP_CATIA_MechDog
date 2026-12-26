@@ -3788,7 +3788,7 @@ class SketcherTools(SketcherStrokesMixin):
                 "nothing was drawn in their place."
             )
         if args.get("structured"):
-            return json.dumps({
+            payload = {
                 "text": raw,
                 "strokes": result.strokes,
                 "bbox": {"h_min": round(box[0], 4), "h_max": round(box[1], 4),
@@ -3804,11 +3804,17 @@ class SketcherTools(SketcherStrokesMixin):
                 "lines": result.lines,
                 "missing": list(result.missing),
                 "drawn": drawn,
-            }, indent=2)
+            }
+            return success_result(
+                "catia_text_strokes",
+                f"Text '{raw}' converted to {len(result.strokes)} stroke(s).",
+                data=payload,
+                modified=bool(args.get("draw")),
+            )
         if wants_font:
             closed = sum(1 for stroke in result.strokes
                          if stroke[0] == stroke[-1])
-            return (
+            msg = (
                 note
                 + f" FROM AN OUTLINE FONT ({result.source}), {closed} closed "
                 "contour(s) - NOT single lines. Two consequences, both measured "
@@ -3824,7 +3830,21 @@ class SketcherTools(SketcherStrokesMixin):
                 + _stroke_data(result.strokes,
                                bool(args.get("include_points", False)))
             )
-        return (
+            return success_result(
+                "catia_text_strokes",
+                msg,
+                data={
+                    "text": raw,
+                    "source": result.source,
+                    "closed_contours": closed,
+                    "stroke_count": len(result.strokes),
+                    "width_mm": round(result.width_mm, 4),
+                    "missing": list(result.missing),
+                    "drawn": drawn,
+                },
+                modified=bool(args.get("draw")),
+            )
+        msg = (
             note
             + " Hershey simplex, single-line: one stroke per stem, which is what a "
             "sub-millimetre groove can resolve. "
@@ -3839,6 +3859,19 @@ class SketcherTools(SketcherStrokesMixin):
             "numbers and what is NOT explained are in catia_diagnose's ceilings."
             + _stroke_data(result.strokes,
                            bool(args.get("include_points", False)))
+        )
+        return success_result(
+            "catia_text_strokes",
+            msg,
+            data={
+                "text": raw,
+                "source": "hershey_simplex",
+                "stroke_count": len(result.strokes),
+                "width_mm": round(result.width_mm, 4),
+                "missing": list(result.missing),
+                "drawn": drawn,
+            },
+            modified=bool(args.get("draw")),
         )
 
     def _draw_rectangle(self, x1: float, y1: float, x2: float, y2: float) -> str:
@@ -5450,7 +5483,12 @@ class SketcherTools(SketcherStrokesMixin):
                     "(catia_list_features now reports the conflict).")
                 payload["drawn_this_session_note"] = (
                     payload.get("drawn_this_session_note", "") + same_name_note)
-        return json.dumps(payload, indent=2)
+        return success_result(
+            "catia_sketch_get_geometry",
+            f"Sketch '{payload.get('sketch', '?')}': {payload.get('count', len(elements))} element(s).",
+            data=payload,
+            modified=False,
+        )
 
     def _edit_sketch(self, sketch_name: str | None = None) -> str:
         """Reopen a closed sketch for editing; later draws append to it."""

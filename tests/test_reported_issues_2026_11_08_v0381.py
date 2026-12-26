@@ -176,7 +176,7 @@ def test_list_elements_publishes_parent_and_depth():
     tools.execute("catia_gsd_create_geoset", {"name": "OUTER"})
     tools.execute("catia_gsd_create_geoset", {"name": "INNER", "parent": "OUTER"})
 
-    listing = json.loads(tools.execute("catia_gsd_list_elements", {}))
+    listing = tools.execute("catia_gsd_list_elements", {})["data"]
     by_name = {entry["name"]: entry for entry in listing["geometrical_sets"]}
     assert by_name["OUTER"]["parent"] is None
     assert by_name["OUTER"]["depth"] == 0
@@ -447,8 +447,8 @@ def test_list_components_can_report_the_reference():
                                                    0.0, 1.0, 0.0,
                                                    0.0, 0.0, 1.0,
                                                    0.0, 0.0, 0.0]
-    payload = json.loads(tools.execute("catia_list_components",
-                                       {"include_reference": True}))
+    payload = tools.execute("catia_list_components",
+                                       {"include_reference": True})["data"]
     entry = payload["components"][0]
     assert entry["reference_path"] == r"D:\out\A.CATPart"
     assert "reference_error" not in entry

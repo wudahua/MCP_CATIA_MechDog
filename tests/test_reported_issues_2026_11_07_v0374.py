@@ -166,7 +166,7 @@ def _listing_tools(drawings=(), others=()):
 def test_a_drawing_is_listed_as_a_drawing():
     tools = _listing_tools(drawings=("Drawing1.CATDrawing",),
                            others=("MyCatalog.CATfct",))
-    rows = {row["name"]: row["type"] for row in json.loads(tools._list_documents())}
+    rows = {row["name"]: row["type"] for row in tools._list_documents()["data"]["documents"]}
     assert rows["P01.CATPart"] == "CATPart"
     assert rows["ASM.CATProduct"] == "CATProduct"
     assert rows["Drawing1.CATDrawing"] == "CATDrawing"

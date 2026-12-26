@@ -67,7 +67,7 @@ def test_extreme_point_uses_tip_feature_reference():
     body = SimpleNamespace(Name="MainBody", Shapes=shapes)
     tools, seen_refs = _extreme_setup(body, lambda obj: ("REF", obj))
 
-    payload = json.loads(tools._extreme_point(axis="+y"))
+    payload = tools._extreme_point(axis="+y")["data"]
     assert payload["reference_source"] == "tip_feature"
     assert payload["reference_feature"] == "Pad.Tip"
     assert seen_refs == [("REF", tip)]
@@ -81,7 +81,7 @@ def test_extreme_point_falls_back_to_body_when_tip_item_fails():
     body = SimpleNamespace(Name="MainBody", Shapes=shapes)
     tools, seen_refs = _extreme_setup(body, lambda obj: ("REF", obj))
 
-    payload = json.loads(tools._extreme_point(axis="-y"))
+    payload = tools._extreme_point(axis="-y")["data"]
     assert payload["reference_source"] == "body"
     assert "reference_feature" not in payload
     assert seen_refs == [("REF", body)]

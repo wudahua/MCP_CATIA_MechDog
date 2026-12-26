@@ -125,7 +125,10 @@ def _tools(part: _Part) -> MeasurementTools:
 
 
 def _payload(raw) -> dict:
-    return json.loads(raw) if isinstance(raw, str) else raw
+    parsed = json.loads(raw) if isinstance(raw, str) else raw
+    if isinstance(parsed, dict) and "ok" in parsed and isinstance(parsed.get("data"), dict):
+        return parsed["data"]
+    return parsed
 
 
 BOX = {"x": (0.0, 40.0), "y": (0.0, 30.0), "z": (0.0, 20.0)}

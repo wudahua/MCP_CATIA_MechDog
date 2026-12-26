@@ -46,6 +46,13 @@ def _unwrap(result: Any) -> dict[str, Any]:
     return {"ok": not bool(getattr(result, "isError", False)), "message": text}
 
 
+def _data(res: dict[str, Any]) -> dict[str, Any]:
+    """Unwrap operation-envelope ``data`` payload when present."""
+    if isinstance(res, dict) and "ok" in res and isinstance(res.get("data"), dict):
+        return res["data"]
+    return res
+
+
 def _close_quiet(doc: Any) -> None:
     if doc is None:
         return
@@ -66,10 +73,10 @@ def _new_part(srv: CATIAMCPServer) -> Any:
 def s01_server_info_and_diagnose(srv: CATIAMCPServer) -> dict[str, Any]:
     info = _unwrap(srv._execute_tool("catia_server_info", {}))
     diag = _unwrap(srv._execute_tool("catia_diagnose", {"brief": True}))
-    assert info["ok"] is True
+    assert info["ok"] is True and diag["ok"] is True
     assert info["data"]["tool_count"] == 165
     assert "connection_attempted" in info["data"]["catia"]
-    caps = diag.get("capabilities") or {}
+    caps = _data(diag).get("capabilities") or {}
     diffs = caps.get("known_release_differences") or []
     assert len(diffs) == 2
     return {
@@ -134,7 +141,7 @@ def s04_extreme_point_tip_feature(srv: CATIAMCPServer) -> dict[str, Any]:
         srv._execute_tool("catia_close_sketch", {})
         srv.connection.get_active_part().Update()
 
-        res = _unwrap(srv._execute_tool("catia_get_extreme_point", {"axis": "all"}))
+        res = _data(_unwrap(srv._execute_tool("catia_get_extreme_point", {"axis": "all"})))
         assert res.get("reference_source") == "tip_feature", res
         assert res.get("proved") is True, res
         assert abs(res["box"]["min"]["y"] - (-10.0)) < 0.01
@@ -168,12 +175,12 @@ def s05_multibody_mesh_bbox_isolation(srv: CATIAMCPServer) -> dict[str, Any]:
         if hasattr(srv.connection, "visibility_dirty"):
             srv.connection.visibility_dirty.clear()
 
-        b_main = _unwrap(srv._execute_tool("catia_get_bounding_box", {
+        b_main = _data(_unwrap(srv._execute_tool("catia_get_bounding_box", {
             "body": main_name, "method": "mesh"
-        }))
-        b_two = _unwrap(srv._execute_tool("catia_get_bounding_box", {
+        })))
+        b_two = _data(_unwrap(srv._execute_tool("catia_get_bounding_box", {
             "body": "Body2", "method": "mesh"
-        }))
+        })))
         assert abs(b_main["max"]["x"] - 10.0) < 0.2, b_main
         assert abs(b_two["min"]["x"] - 100.0) < 0.2, b_two
         assert b_main["sibling_bodies_isolated"]["hidden"] == 1
@@ -201,8 +208,8 @@ def s06_hole_and_edge_fingerprints(srv: CATIAMCPServer) -> dict[str, Any]:
             "diameter": 10, "through_all": True, "threaded": False,
         }))
         assert hole_res["ok"] is True, hole_res
-        inertia = _unwrap(srv._execute_tool("catia_get_inertia", {}))
-        edges = _unwrap(srv._execute_tool("catia_list_edges", {}))
+        inertia = _data(_unwrap(srv._execute_tool("catia_get_inertia", {})))
+        edges = _data(_unwrap(srv._execute_tool("catia_list_edges", {})))
         expected = 40 * 40 * 10 - math.pi * 25 * 10
         vol = inertia["volume_mm3"]
         assert abs(vol - expected) / expected < 0.005, (vol, expected)
@@ -307,7 +314,7 @@ def s08_assembly_alignment_solver_live(srv: CATIAMCPServer) -> dict[str, Any]:
         srv._execute_tool("catia_add_component", {"file_path": base_path})
         srv._execute_tool("catia_add_component", {"file_path": pin_path})
 
-        comps = _unwrap(srv._execute_tool("catia_list_components", {}))
+        comps = _data(_unwrap(srv._execute_tool("catia_list_components", {})))
         names = [c["name"] for c in comps["components"]]
         base_name, pin_name = names[0], names[1]
 
@@ -322,9 +329,9 @@ def s08_assembly_alignment_solver_live(srv: CATIAMCPServer) -> dict[str, Any]:
             "apply_to_component": pin_name,
         }))
         assert solved["ok"] is True, solved
-        rb = _unwrap(srv._execute_tool("catia_get_component_transform", {
+        rb = _data(_unwrap(srv._execute_tool("catia_get_component_transform", {
             "component_name": pin_name
-        }))
+        })))
         det = rb["checks"]["det"]
         assert abs(det - 1.0) < 1e-6, rb
         assert rb["checks"]["orthogonal"] is True, rb
@@ -384,6 +391,296 @@ def s10_sidecar_opt_in_roundtrip(srv: CATIAMCPServer) -> dict[str, Any]:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def s11_fillet_overcut_rollback(srv: CATIAMCPServer) -> dict[str, Any]:
+    doc = _new_part(srv)
+    try:
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_rectangle", {"x1": -10, "y1": -10, "x2": 10, "y2": 10})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"})
+        vol_before = _data(_unwrap(srv._execute_tool("catia_get_inertia", {})))["volume_mm3"]
+        edges = _data(_unwrap(srv._execute_tool("catia_list_edges", {})))["edges"]
+        target_edge = edges[0]["name"]
+
+        res = _unwrap(srv._execute_tool("catia_fillet", {
+            "radius": 2.0,
+            "edge_name": target_edge,
+            "overcut_budget_mm3": 0.1,
+        }))
+        assert res["ok"] is False, res
+        assert res["code"] == "FILLET_OVERCUT", res
+        assert (res.get("effects") or {}).get("modified") is False, res
+        vol_after = _data(_unwrap(srv._execute_tool("catia_get_inertia", {})))["volume_mm3"]
+        assert abs(vol_after - vol_before) < 0.1, (vol_before, vol_after)
+        return {
+            "code": res["code"],
+            "edge": target_edge,
+            "volume_unchanged": round(vol_after, 3),
+        }
+    finally:
+        _close_quiet(doc)
+
+
+def s12_drawing_projection_dxf_and_pdf_guard(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = tempfile.mkdtemp(prefix="catia_golden_drw_")
+    part_path = os.path.join(tmp_dir, "GoldenDrw.CATPart")
+    dxf_path = os.path.join(tmp_dir, "GoldenDrw.dxf")
+    pdf_path = os.path.join(tmp_dir, "GoldenDrw.pdf")
+    d_part = d_drw = None
+    try:
+        d_part = _new_part(srv)
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_rectangle", {"x1": -20, "y1": -10, "x2": 20, "y2": 10})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"})
+        srv._execute_tool("catia_save_document", {"file_path": part_path, "overwrite": True})
+
+        nd = _unwrap(srv._execute_tool("catia_new_drawing", {}))
+        assert nd["ok"] is True, nd
+        d_drw = srv.connection.active_document
+
+        v1 = _unwrap(srv._execute_tool("catia_drawing_add_view", {
+            "part_name": str(d_part.Name), "plane": "xy", "x": 120, "y": 150
+        }))
+        assert v1["ok"] is True, v1
+        v2 = _unwrap(srv._execute_tool("catia_drawing_projection_view", {
+            "direction": "right", "gap": 90
+        }))
+        assert v2["ok"] is True, v2
+        txt = _unwrap(srv._execute_tool("catia_drawing_add_text", {
+            "text": "黄金回归图纸", "x": 30, "y": 25
+        }))
+        assert txt["ok"] is True, txt
+
+        # Positive control: DXF export writes a real non-empty drawing file.
+        exp_dxf = _unwrap(srv._execute_tool("catia_export", {
+            "file_path": dxf_path, "format": "dxf"
+        }))
+        assert exp_dxf["ok"] is True, exp_dxf
+        assert os.path.isfile(dxf_path) and os.path.getsize(dxf_path) > 10000
+
+        # PDF export must either produce a real PDF or refuse with EXPORT_FILE_MISSING
+        # (B30 silently writes nothing on ExportData(..., 'pdf')).
+        exp_pdf = _unwrap(srv._execute_tool("catia_export", {
+            "file_path": pdf_path, "format": "pdf"
+        }))
+        if exp_pdf["ok"] is True:
+            assert os.path.isfile(pdf_path) and os.path.getsize(pdf_path) > 500
+            pdf_outcome = f"written:{os.path.getsize(pdf_path)}"
+        else:
+            assert exp_pdf["code"] == "EXPORT_FILE_MISSING", exp_pdf
+            assert not os.path.exists(pdf_path)
+            pdf_outcome = "refused:EXPORT_FILE_MISSING"
+        return {"dxf_bytes": os.path.getsize(dxf_path), "pdf_outcome": pdf_outcome}
+    finally:
+        _close_quiet(d_drw)
+        _close_quiet(d_part)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s13_assembly_replace_component_file_path_map(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = tempfile.mkdtemp(prefix="catia_golden_rep_")
+    old_path = os.path.join(tmp_dir, "GoldenOld.CATPart")
+    bak_path = os.path.join(tmp_dir, "GoldenOld.CATPart.bak")
+    new_path = os.path.join(tmp_dir, "GoldenNew.CATPart")
+    asm_path = os.path.join(tmp_dir, "GoldenRep.CATProduct")
+    d_old = d_new = d_asm = None
+    try:
+        d_old = _new_part(srv)
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_rectangle", {"x1": -10, "y1": -10, "x2": 10, "y2": 10})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"})
+        srv._execute_tool("catia_save_document", {"file_path": old_path, "overwrite": True})
+        _close_quiet(d_old)
+        d_old = None
+
+        d_new = _new_part(srv)
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_rectangle", {"x1": -10, "y1": -10, "x2": 10, "y2": 10})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 15, "direction": "normal"})
+        srv._execute_tool("catia_save_document", {"file_path": new_path, "overwrite": True})
+        _close_quiet(d_new)
+        d_new = None
+
+        d_asm = srv.connection.documents.Add("Product")
+        d_asm.Activate()
+        srv._execute_tool("catia_add_component", {"file_path": old_path})
+        srv._execute_tool("catia_save_document", {"file_path": asm_path, "overwrite": True})
+        _close_quiet(d_asm)
+        d_asm = None
+        # Close any silently loaded component doc so we can move the source file
+        for idx in range(int(srv.connection.documents.Count), 0, -1):
+            doc_i = srv.connection.documents.Item(idx)
+            if "GoldenOld" in str(getattr(doc_i, "Name", "")):
+                _close_quiet(doc_i)
+
+        os.replace(old_path, bak_path)
+        op = _unwrap(srv._execute_tool("catia_open_document", {"file_path": asm_path}))
+        assert op["ok"] is True, op
+        d_asm = srv.connection.active_document
+
+        comps = _data(_unwrap(srv._execute_tool("catia_list_components", {})))
+        assert comps.get("broken", 0) >= 1, comps
+        broken_name = comps["components"][0]["name"]
+
+        rep = _unwrap(srv._execute_tool("catia_replace_component", {
+            "file_path_map": {broken_name: new_path}
+        }))
+        assert rep["ok"] is True, rep
+        rdata = _data(rep)
+        assert rdata.get("repaired") == 1, rdata
+        assert "tree_order_changed" in rdata, rdata
+        assert rdata.get("remaining_broken") == [], rdata
+        return {
+            "repaired": rdata["repaired"],
+            "tree_order_changed": rdata["tree_order_changed"],
+            "remaining_broken": rdata["remaining_broken"],
+        }
+    finally:
+        _close_quiet(d_asm)
+        _close_quiet(d_new)
+        _close_quiet(d_old)
+        # Close any component document opened by the assembly
+        for idx in range(int(srv.connection.documents.Count), 0, -1):
+            doc_i = srv.connection.documents.Item(idx)
+            nm = str(getattr(doc_i, "Name", ""))
+            if nm.startswith("Golden"):
+                _close_quiet(doc_i)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s14_gsd_helix_and_sweep_cut(srv: CATIAMCPServer) -> dict[str, Any]:
+    doc = _new_part(srv)
+    try:
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_circle", {"cx": 0, "cy": 0, "radius": 3.0})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 8, "direction": "normal"})
+        vol_before = _data(_unwrap(srv._execute_tool("catia_get_inertia", {})))["volume_mm3"]
+
+        hx = _unwrap(srv._execute_tool("catia_helix", {
+            "radius": 3.0,
+            "height": 4.5,
+            "pitch": 1.5,
+            "center": [0, 0, 1.0],
+            "name": "Helix_Golden",
+        }))
+        assert hx["ok"] is True, hx
+        cut = _unwrap(srv._execute_tool("catia_sweep_cut", {
+            "guide": "Helix_Golden",
+            "profile_points": [
+                [2.5, 0.0, 1.0],
+                [3.4, 0.0, 1.3],
+                [3.4, 0.0, 0.7],
+            ],
+            "name": "SweepCut_Golden",
+        }))
+        assert cut["ok"] is True, cut
+        vol_after = _data(_unwrap(srv._execute_tool("catia_get_inertia", {})))["volume_mm3"]
+        assert 0 < vol_after < vol_before, (vol_before, vol_after)
+        return {
+            "vol_before": round(vol_before, 3),
+            "vol_after": round(vol_after, 3),
+            "removed": round(vol_before - vol_after, 3),
+        }
+    finally:
+        _close_quiet(doc)
+
+
+def s15_end_to_end_plan_align_sidecar_wave1b(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = tempfile.mkdtemp(prefix="catia_golden_e2e_")
+    base_path = os.path.join(tmp_dir, "GoldenE2EBase.CATPart")
+    pin_path = os.path.join(tmp_dir, "GoldenE2EPin.CATPart")
+    prev = os.environ.get("CATIA_MCP_SIDECAR")
+    os.environ["CATIA_MCP_SIDECAR"] = "1"
+    d_base = d_pin = d_asm = None
+    try:
+        d_base = _new_part(srv)
+        plan = _unwrap(srv._execute_tool("catia_run_plan", {
+            "steps": [
+                {"id": "sk", "tool": "catia_create_sketch", "args": {"plane": "xy"}},
+                {"tool": "catia_sketch_rectangle",
+                 "args": {"x1": -20, "y1": -10, "x2": 20, "y2": 10}},
+                {"tool": "catia_close_sketch", "args": {}},
+                {"tool": "catia_pad",
+                 "args": {"sketch_name": "$sk.created.0", "height": 10, "direction": "normal"}},
+                {"id": "in", "tool": "catia_get_inertia", "args": {}},
+                {"id": "ed", "tool": "catia_list_edges", "args": {}},
+            ],
+            "expect": {"volume_mm3": 8000, "faces": 6, "edges": 12, "vertices": 8},
+            "auto_save": False,
+        }))
+        assert plan["ok"] is True and plan["code"] == "PLAN_OK", plan
+        assert plan["data"]["steps"][4]["metrics"]["volume_mm3"] == 8000.0
+        assert plan["data"]["steps"][5]["metrics"]["count"] == 12
+        srv._execute_tool("catia_save_document", {"file_path": base_path, "overwrite": True})
+        base_doc_name = str(d_base.Name)
+        fresh = CATIAConnection()
+        sc = sidecar.load_sidecar(fresh, base_path, base_doc_name)
+        assert sc["loaded"] is True and sc["stale"] is False, sc
+        assert sc["counts"]["sketch_outlines"] >= 1, sc
+        _close_quiet(d_base)
+        d_base = None
+
+        d_pin = _new_part(srv)
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_circle", {"cx": 0, "cy": 0, "radius": 3})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 15, "direction": "normal"})
+        srv._execute_tool("catia_save_document", {"file_path": pin_path, "overwrite": True})
+        _close_quiet(d_pin)
+        d_pin = None
+
+        d_asm = srv.connection.documents.Add("Product")
+        d_asm.Activate()
+        srv._execute_tool("catia_add_component", {"file_path": base_path})
+        srv._execute_tool("catia_add_component", {"file_path": pin_path})
+        comps = _data(_unwrap(srv._execute_tool("catia_list_components", {})))["components"]
+        base_name, pin_name = comps[0]["name"], comps[1]["name"]
+
+        # 90-degree alignment: local +Z -> target +X at (20, 0, 5) with 3 mm offset
+        solved = _unwrap(srv._execute_tool("catia_solve_alignment", {
+            "source_origin": [0, 0, 0],
+            "source_axis": [0, 0, 1],
+            "target_origin": [20, 0, 5],
+            "target_axis": [1, 0, 0],
+            "mode": "align",
+            "offset_mm": 3.0,
+            "target_component": base_name,
+            "apply_to_component": pin_name,
+        }))
+        assert solved["ok"] is True, solved
+        rb = _data(_unwrap(srv._execute_tool("catia_get_component_transform", {
+            "component_name": pin_name
+        })))
+        assert rb["checks"]["orthogonal"] is True, rb
+        assert abs(rb["checks"]["det"] - 1.0) < 1e-6, rb
+        assert abs(rb["translation"][0] - 23.0) < 1e-3, rb
+        assert abs(rb["translation"][2] - 5.0) < 1e-3, rb
+        return {
+            "plan_vol": plan["data"]["steps"][4]["metrics"]["volume_mm3"],
+            "sidecar_outlines": sc["counts"]["sketch_outlines"],
+            "aligned_translation": rb["translation"],
+            "det": rb["checks"]["det"],
+        }
+    finally:
+        if prev is None:
+            os.environ.pop("CATIA_MCP_SIDECAR", None)
+        else:
+            os.environ["CATIA_MCP_SIDECAR"] = prev
+        _close_quiet(d_asm)
+        _close_quiet(d_pin)
+        _close_quiet(d_base)
+        for idx in range(int(srv.connection.documents.Count), 0, -1):
+            doc_i = srv.connection.documents.Item(idx)
+            nm = str(getattr(doc_i, "Name", ""))
+            if nm.startswith("GoldenE2E"):
+                _close_quiet(doc_i)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("01_server_info_and_diagnose", s01_server_info_and_diagnose),
     ("02_save_chinese_folder_ascii_name", s02_save_chinese_folder_ascii_name),
@@ -395,6 +692,11 @@ SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("08_assembly_alignment_solver_live", s08_assembly_alignment_solver_live),
     ("09_set_view_parallel_and_readback", s09_set_view_parallel_and_readback),
     ("10_sidecar_opt_in_roundtrip", s10_sidecar_opt_in_roundtrip),
+    ("11_fillet_overcut_rollback", s11_fillet_overcut_rollback),
+    ("12_drawing_projection_dxf_and_pdf_guard", s12_drawing_projection_dxf_and_pdf_guard),
+    ("13_assembly_replace_component_file_path_map", s13_assembly_replace_component_file_path_map),
+    ("14_gsd_helix_and_sweep_cut", s14_gsd_helix_and_sweep_cut),
+    ("15_end_to_end_plan_align_sidecar_wave1b", s15_end_to_end_plan_align_sidecar_wave1b),
 ]
 
 

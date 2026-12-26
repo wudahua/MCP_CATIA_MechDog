@@ -339,7 +339,7 @@ def test_broken_instances_are_listed_by_part_with_the_call_that_repairs_them():
     products = _Products([_Broken("P05.1"), _Broken("P05.2"), _Broken("P06.1")])
     tools = _tools(products)
 
-    payload = json.loads(tools.execute("catia_list_components", {}))
+    payload = tools.execute("catia_list_components", {})["data"]
     assert payload["broken"] == 3
     assert payload["broken_instances"] == ["P05.1", "P05.2", "P06.1"]
     assert payload["broken_by_part"] == {"P05": ["P05.1", "P05.2"],
@@ -357,7 +357,7 @@ def test_a_broken_instance_with_no_readable_name_is_counted_not_listed():
     products = _Products([_Broken("P05.1"), _Nameless()])
     tools = _tools(products)
 
-    payload = json.loads(tools.execute("catia_list_components", {}))
+    payload = tools.execute("catia_list_components", {})["data"]
     assert payload["broken"] == 2
     assert payload["broken_by_part"] == {"P05": ["P05.1"]}
     assert "1 further broken instance(s) could not even be named" in payload["note"]
@@ -368,7 +368,7 @@ def test_a_healthy_listing_carries_none_of_the_repair_fields(tmp_path):
     products = _Products([_component("P05.1", path)])
     tools = _tools(products)
 
-    payload = json.loads(tools.execute("catia_list_components", {}))
+    payload = tools.execute("catia_list_components", {})["data"]
     assert "broken" not in payload
     assert "broken_by_part" not in payload
 

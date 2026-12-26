@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.4.0
+# MCP_CATIA_MechDog 0.4.1
 
-![version](https://img.shields.io/badge/version-0.4.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.4.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.4.0**（2026-12-26 MINOR，公开工具 165 / 14 组，离线测试 3100，B30 真机黄金套件 10/10 PASS）。本版落地三阶段演进路线：① 收口 `catia_get_extreme_point` 末特征引用防草图污染、多 Body `catia_get_bounding_box(body=, method='mesh')` 同级实体临时隔离、`catia_server_info` 连接态说明 / `catia_diagnose` B32 差异表 / `catia_set_view` 角度偏差自动重试与文档同步；② 升级递归 AST 守卫支持子包跨文件 Mixin，提取 6,098 行静态 schema 至 `catia_mcp/tools/_schemas/` 并将 `sketcher.py` 拆为 `sketcher/` 子包，Wave 1A 将 8 个工具迁至操作信封（`bare_tools` 基线 `111 → 103`），为 `catia_run_plan` 新增步骤输出引用 `$<id>.data.<path>` / `$<id>.created.0` / `$<id>.result`，新增可选 `CATIA_MCP_SIDECAR=1` 会话元数据持久化并修复 `SaveAs` 文档键迁移；③ 新增纯数学声明式几何对齐位姿求解器 `catia_solve_alignment`（离线可用、可直写装配组件）、`--profile` / `CATIA_MCP_PROFILE` 工具集裁剪（6 套预设）与 10 场景 B30/B32 真机黄金回归套件 `scripts/golden_suite.py`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.4.0)
+当前正式版 **0.4.1**（2026-12-26 PATCH，公开工具 165 / 14 组，离线测试 3106，B30 真机黄金套件 15/15 PASS）。在 v0.4.0 三阶段骨架之上：① 完成 **Wave 1B** 结构化成功信封迁移，将 **32 个**查询/检查/测量工具迁至 `success_result(...)`（`bare_tools` 基线 `103 → 71`，`appearance`/`blueprint`/`diagnostics`/`sheetmetal`/`measurement` 5 模块达成 **0 裸文本**），`success_result` 支持 `warnings` 且 `catia_run_plan` 自动透传与解包；② 扩充真机黄金套件至 **15 场景**（`scripts/golden_suite.py`，B30 实测 15/15 PASS），并修复 2 个真机缺陷：`catia_fillet` 单边路径透传/执行 `overcut_budget_mm3`，`catia_export` 补齐 `dxf`/`pdf` 枚举并增加全格式落盘非空校验（B30 `CATDrawing` PDF 导出静默无文件时报错 `EXPORT_FILE_MISSING`）；③ 在 `README.md` / `README.en.md` 新增 `v0.4+` 实战工作流速览。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.4.1)
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
@@ -132,6 +132,57 @@ python -m venv .venv
 
 ---
 
+## v0.4+ 实战工作流速览
+
+### 1. 按需裁剪工具集（`--profile` / `CATIA_MCP_PROFILE`）
+大模型一次注入全部 165 个工具会消耗较多 schema token；按任务切换 profile 可显著降低上下文开销与选错概率（默认 `full`）：
+```powershell
+# 可选: full（默认，165 工具）/ core / solid / surface / assembly / drawing
+python -m catia_mcp --profile solid
+# 或使用环境变量
+$env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
+```
+`catia_server_info` 会在 `data.catia` 中回显 `connection_attempted: false` 与当前生效的 `profile`。
+
+### 2. `catia_run_plan` 步骤输出引用 + 统一成功信封
+Wave 1A/1B 已将高频查询、测量与诊断工具统一迁至 `success_result` 操作信封（`ok` / `code` / `message` / `data` / `effects`；遗留 `bare_tools` 基线已从 **111 → 71**）。计划步骤可直接通过 `$<step_id>.data.<path>`、 `$<step_id>.created.0`、 `$<step_id>.result` 引用上游产出，告别中英文特征名硬编码：
+```jsonc
+{
+  "steps": [
+    {"id": "sk",  "tool": "catia_create_sketch",    "args": {"plane": "xy"}},
+    {"tool": "catia_sketch_rectangle", "args": {"x1": -20, "y1": -10, "x2": 20, "y2": 10}},
+    {"tool": "catia_close_sketch",     "args": {}},
+    {"id": "pad", "tool": "catia_pad",              "args": {"sketch_name": "$sk.created.0", "height": 10}},
+    {"id": "in",  "tool": "catia_get_inertia",      "args": {}},
+    {"id": "ed",  "tool": "catia_list_edges",       "args": {}}
+  ],
+  "expect": {"volume_mm3": 8000, "faces": 6, "edges": 12, "vertices": 8}
+}
+```
+`dry_run: true` 会静态拦截重复 ID、前向引用与非法根段；运行期缺失路径抛出 `UNRESOLVED_STEP_REFERENCE` 且不调用下游工具。
+
+### 3. 纯数学几何对齐求解（`catia_solve_alignment`）
+针对 B30/B32 上 COM 装配约束不可用的限制，使用纯数学刚体求解器替代手算 3×3 旋转矩阵（支持 `mate` / `align` / `coaxial`、`offset_mm`、`spin_deg`、`flip`、`target_pose` 链式合成与可选 `apply_to_component` 直写）：
+```jsonc
+{
+  "source_origin": [0, 0, 0],   "source_axis": [0, 0, 1],
+  "target_origin": [0, 0, 10],  "target_axis": [0, 0, 1],
+  "mode": "mate", "offset_mm": 5.0,
+  "target_component": "Base.1", "apply_to_component": "Pin.1"
+}
+```
+不传 `target_component` 与 `apply_to_component` 时无需连接 CATIA（已注册 `NO_SESSION`）。
+
+### 4. 可选 Sidecar 持久化与黄金真机回归套件
+- **跨会话元数据（默认关闭）**：设置 `CATIA_MCP_SIDECAR=1` 后，保存文档时会在同目录原子写入 `<doc_path>.catia_mcp.meta.json`（含 `size_bytes` + `mtime_ns` 过期校验）；`SaveAs` 改名时自动迁移会话键前缀。
+- **一键真机黄金回归（15 场景）**：
+  ```powershell
+  .\.venv\Scripts\python.exe -u scripts\golden_suite.py --json golden.json --md golden.md
+  ```
+  每个场景创建独立临时文档并在 `finally` 中无损关闭（断言 `documents_before == documents_after`），覆盖中文目录保存、步骤引用、末特征极值防污染、多体 mesh 包围盒隔离、圆角过切回滚、工程图投影导 DXF 与 PDF 落盘守卫、`file_path_map` 断链修复、GSD 螺旋线扫掠切除、对齐求解与 Sidecar 往返。
+
+---
+
 ## 关于我们 · 机械狗社区
 
 本项目由 **[机械狗社区](https://mechdog.cn/about.html)** 发起人 **David（[@wudahua](https://github.com/wudahua)）** 发起维护。
@@ -188,6 +239,6 @@ python -m venv .venv
 
 ## 参与开发与许可证
 
-- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3100 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
+- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3106 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
 - **问题反馈**：欢迎在 [GitHub Issues](https://github.com/wudahua/MCP_CATIA_MechDog/issues) 提交使用反馈、环境适配日志或功能建议。
 - **许可证**：[MIT](LICENSE)。上游版权（Adam M'HAMDI、Ondřej Schiller、Chong Zhu）保留在 `LICENSE` 中；本 fork 的改动范围见 [FORK.md](FORK.md) 与 [CHANGELOG.md](CHANGELOG.md)。CATIA 软件与许可不包含在本项目中。

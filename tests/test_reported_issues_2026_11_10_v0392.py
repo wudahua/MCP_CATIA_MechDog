@@ -282,8 +282,8 @@ def _measure(tmp_path, visible, include_construction: bool = True):
     tools._mesh_export = (lambda part, limit, visit:
                           visit(_three_faces_on_one_edge(tmp_path)))
     tools._visible_hybrid_sets = lambda part: visible
-    return json.loads(tools._check_surface(25.0, 600000, None, None, 8, None,
-                                           include_construction))
+    return tools._check_surface(25.0, 600000, None, None, 8, None,
+                                include_construction)["data"]
 
 
 def test_the_visibility_hint_leads_the_report(tmp_path):
