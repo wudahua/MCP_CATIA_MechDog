@@ -18,6 +18,7 @@ from catia_mcp.results import (
     ComponentNotFound,
     PathNotSupported,
     PreconditionRejected,
+    envelope_message,
     success_result,
 )
 
@@ -875,7 +876,7 @@ class DocumentTools:
                 # it" told callers to pass something they had no way to pass (found
                 # 2026-11-11 while writing a probe, which then stopped on its own
                 # leftovers exactly as the 0.3.104 audit had to work around).
-                saved = " " + self._save_document(str(file_path), overwrite)
+                saved = " " + envelope_message(self._save_document(str(file_path), overwrite))
                 # SaveAs renames the document to the file name; a stale remembered
                 # name would send drafting to a part that no longer exists.
                 self.conn.last_part_name = str(doc.Name)
@@ -978,13 +979,24 @@ class DocumentTools:
             f" The unmodified document '{closed_clean}' that held this path was "
             "closed first (overwrite=true), so this is one document, not two."
             if closed_clean else "")
-        return (self._rebuild_warning_lead(overwrite_facts)
-                + f"Created new Part document: '{part_name}'"
-                + (f" [{part_number}]" if part_number else "")
-                + f".{note}{saved}{hint}{fallback_note}"
-                + self._name_collision_note(doc)
-                + reused_note
-                + overwrite_note)
+        msg = (self._rebuild_warning_lead(overwrite_facts)
+               + f"Created new Part document: '{part_name}'"
+               + (f" [{part_number}]" if part_number else "")
+               + f".{note}{saved}{hint}{fallback_note}"
+               + self._name_collision_note(doc)
+               + reused_note
+               + overwrite_note)
+        return success_result(
+            "catia_new_part",
+            msg,
+            data={
+                "document": str(getattr(doc, "Name", part_name)),
+                "part_name": str(part_name),
+                "part_number": part_number,
+                "file_path": str(file_path) if file_path else None,
+            },
+            modified=True,
+        )
 
     @staticmethod
     def _rebuild_warning_lead(facts: dict[str, Any] | None) -> str:
@@ -1248,7 +1260,7 @@ class DocumentTools:
                 str(file_path), overwrite_facts, occurred=True)
         if file_path:
             try:
-                saved = " " + self._save_document(str(file_path), overwrite)
+                saved = " " + envelope_message(self._save_document(str(file_path), overwrite))
                 # SaveAs renames the document to the FILE name. Reporting the name
                 # it was CREATED with left the caller guessing which of the two
                 # `document=` takes (reported 2026-11-06, P3-9: created as
@@ -1290,7 +1302,7 @@ class DocumentTools:
                         "and the tree show",
                     ],
                 ) from exc
-        return (
+        msg = (
             f"Created a Product document '{doc_name}' whose root product is "
             f"'{product_name}'{rename_note}. In this session the document is called "
             f"'{doc_name}'; a path you save it to decides the FILE name "
@@ -1308,6 +1320,16 @@ class DocumentTools:
             + saved
             + self._constraint_ceiling_note()
             + self._name_collision_note(doc)
+        )
+        return success_result(
+            "catia_new_product",
+            msg,
+            data={
+                "document": str(doc_name),
+                "product_name": str(product_name),
+                "file_path": str(file_path) if file_path else None,
+            },
+            modified=True,
         )
 
     #: Said ONCE, when the assembly is created, and measured rather than assumed.
@@ -1408,9 +1430,15 @@ class DocumentTools:
             # 70-1: four follow-up calls were rejected, all pointing back at this
             # sentence). Same post-check, same envelope, one implementation.
             self._activate_or_refuse(existing)
-            return (f"Document '{existing.Name}' is already open and is now the "
-                    "active document - not reopened (CATIA would ask whether to "
-                    "reload it, and a reload discards unsaved edits).")
+            msg = (f"Document '{existing.Name}' is already open and is now the "
+                   "active document - not reopened (CATIA would ask whether to "
+                   "reload it, and a reload discards unsaved edits).")
+            return success_result(
+                "catia_open_document",
+                msg,
+                data={"document": str(existing.Name), "file_path": str(file_path), "already_open": True},
+                modified=False,
+            )
         # CATIA's Documents.Open rejects forward-slash paths (E_FAIL);
         # normalize to native Windows separators first.
         doc = docs.Open(os.path.normpath(file_path))
@@ -1471,7 +1499,12 @@ class DocumentTools:
                     self.conn, opened_path or os.path.normpath(file_path), str(doc.Name))
             except Exception:  # noqa: BLE001 - best-effort opt-in metadata
                 pass
-        return f"Opened document: '{doc.Name}' from {file_path}"
+        return success_result(
+            "catia_open_document",
+            f"Opened document: '{doc.Name}' from {file_path}",
+            data={"document": str(doc.Name), "file_path": str(file_path), "already_open": False},
+            modified=False,
+        )
 
     @staticmethod
     def _document_has_path(doc: Any) -> bool:
@@ -2100,7 +2133,12 @@ class DocumentTools:
                 self._save_sidecar_if_enabled(
                     doc, str(getattr(doc, "FullName", "") or ""),
                     before_name=before_doc_name)
-                return f"Document '{name}' saved"
+                return success_result(
+                    "catia_save_document",
+                    f"Document '{name}' saved",
+                    data={"document": str(name), "file_path": str(getattr(doc, "FullName", "") or "")},
+                    modified=False,
+                )
             if existing and not overwrite:
                 raise ArgumentRejected(
                     f"'{file_path}' already exists ({existing}) and is not this "
@@ -2157,7 +2195,7 @@ class DocumentTools:
                     self._clear_visibility_dirty(document)
                     self._save_sidecar_if_enabled(
                         doc, str(target), before_name=before_doc_name)
-                    return (
+                    msg = (
                         f"Document saved as: {target}{note} (through an ASCII "
                         "staging file: this document had never been saved, and a "
                         "first save is the one call this build refuses on some "
@@ -2166,6 +2204,12 @@ class DocumentTools:
                         f"miss it. Folder '{folder}' is "
                         f"{'ASCII' if self._path_is_ascii(folder) else 'non-ASCII'}, "
                         "which no longer decides anything)")
+                    return success_result(
+                        "catia_save_document",
+                        msg,
+                        data={"document": str(getattr(doc, "Name", "")), "file_path": str(target), "via_staging": True},
+                        modified=False,
+                    )
             # CATIA's SaveAs rejects forward-slash paths (E_FAIL) and pops a
             # modal prompt when the target exists, which freezes the STA worker.
             try:
@@ -2206,11 +2250,17 @@ class DocumentTools:
                 self._clear_visibility_dirty(document)
                 self._save_sidecar_if_enabled(
                     doc, str(target), before_name=before_doc_name)
-                return (
+                msg = (
                     f"Document saved as: {target} (moved here from an ASCII staging "
                     "file: the first SaveAs to this path was refused - "
                     f"{str(first_error).splitlines()[0][:90]} - and the move, from "
                     f"a document that already had a path, was not){fallback_note}")
+                return success_result(
+                    "catia_save_document",
+                    msg,
+                    data={"document": str(getattr(doc, "Name", "")), "file_path": str(target), "via_staging": True},
+                    modified=False,
+                )
             # Always say whether the path was free. A caller in a finished-parts
             # directory should never have to check the folder afterwards to know
             # whether it just replaced something (reported 2026-10-25).
@@ -2219,7 +2269,12 @@ class DocumentTools:
             self._clear_visibility_dirty(document)
             self._save_sidecar_if_enabled(
                 doc, str(target), before_name=before_doc_name)
-            return f"Document saved as: {target}{note}{fallback_note}"
+            return success_result(
+                "catia_save_document",
+                f"Document saved as: {target}{note}{fallback_note}",
+                data={"document": str(getattr(doc, "Name", "")), "file_path": str(target), "via_staging": False},
+                modified=False,
+            )
         if not self._document_has_path(doc):
             # doc.Save() on a never-saved document raises E_FAIL and retrying it
             # is pure delay: there is no path to write to, and SaveAs is refused
@@ -2246,7 +2301,12 @@ class DocumentTools:
         self._save_sidecar_if_enabled(
             doc, str(getattr(doc, "FullName", "") or ""),
             before_name=before_doc_name)
-        return f"Document '{name}' saved"
+        return success_result(
+            "catia_save_document",
+            f"Document '{name}' saved",
+            data={"document": str(name), "file_path": str(getattr(doc, "FullName", "") or "")},
+            modified=False,
+        )
 
     @staticmethod
     def _existing_file_note(path: str) -> str | None:
@@ -2321,8 +2381,19 @@ class DocumentTools:
         )
         wanted = (part_number or "").strip()
         if not wanted:
-            return reply
-        return reply + " " + self._rewrite_part_number(target, wanted, doc)
+            return success_result(
+                "catia_save_as_copy",
+                reply,
+                data={"source": str(source), "file_path": str(target)},
+                modified=False,
+            )
+        msg = reply + " " + self._rewrite_part_number(target, wanted, doc)
+        return success_result(
+            "catia_save_as_copy",
+            msg,
+            data={"source": str(source), "file_path": str(target), "part_number": wanted},
+            modified=False,
+        )
 
     def _rewrite_part_number(self, path: str, part_number: str,
                              reactivate: Any) -> str:
@@ -2496,7 +2567,12 @@ class DocumentTools:
                     "save=true and all_unmodified=true contradict each other: an "
                     "unmodified document has nothing to save. Send one or the "
                     "other.", code="BAD_ARGUMENT", stage="validate")
-            return self._close_unmodified()
+            return success_result(
+            "catia_close_document",
+            self._close_unmodified(),
+            data={"scope": "unmodified"},
+            modified=False,
+        )
         if document:
             doc = self._locate_document(document)
             # Deliberately NOT activated first: Activate() on a document without
@@ -2560,7 +2636,7 @@ class DocumentTools:
                     )
                 else:
                     focus = "active_document_now: none (no document is active). "
-                return (
+                msg = (
                     f"Document '{name}' is STILL OPEN (closed: false). This is "
                     "not a failure: CATIA keeps a document that an open assembly "
                     "references, and "
@@ -2573,6 +2649,12 @@ class DocumentTools:
                     "part goes with it. Until then a Save As of this part fails "
                     "with '方法 SaveAs 失败', and that error looks unrelated to "
                     "the assembly."
+                )
+                return success_result(
+                    "catia_close_document",
+                    msg,
+                    data={"document": str(name), "closed": False, "referenced_by": list(users)},
+                    modified=False,
                 )
             products_open = self._product_document_count()
             checked = (
@@ -2610,8 +2692,14 @@ class DocumentTools:
                     "the state this reply is about",
                 ],
             )
-        return (f"Document '{named or name}' closed"
-                + (" (saved)" if save else ""))
+        msg = (f"Document '{named or name}' closed"
+               + (" (saved)" if save else ""))
+        return success_result(
+            "catia_close_document",
+            msg,
+            data={"document": str(named or name), "closed": True, "saved": bool(save)},
+            modified=False,
+        )
 
     def _close_unmodified(self) -> str:
         """Close every open document CATIA reports as unmodified.
@@ -2965,13 +3053,19 @@ class DocumentTools:
         # back with the empty main body in work, and the next measurement then
         # says "no solid in '零件几何体'" (2026-11-15 report C4). That is a fact
         # about this call, so it is said here rather than three steps later.
-        return (f"Activated document: '{target.Name}'"
-                + self._work_body_note(target)
-                + (f" - but {len(twins) + 1} open documents carry that name, and "
-                   "this activated the first match, which may not be the one you "
-                   f"mean. Tell them apart with catia_list_documents (a saved copy "
-                   "shows its path) and measure by full path, or close one."
-                   if twins else ""))
+        msg = (f"Activated document: '{target.Name}'"
+               + self._work_body_note(target)
+               + (f" - but {len(twins) + 1} open documents carry that name, and "
+                  "this activated the first match, which may not be the one you "
+                  f"mean. Tell them apart with catia_list_documents (a saved copy "
+                  "shows its path) and measure by full path, or close one."
+                  if twins else ""))
+        return success_result(
+            "catia_activate_document",
+            msg,
+            data={"document": str(target.Name), "name_collision": bool(twins)},
+            modified=False,
+        )
 
     def _work_body_note(self, target: Any) -> str:
         """Which body the next feature will land in, when that is a surprise.

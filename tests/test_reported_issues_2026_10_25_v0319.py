@@ -70,7 +70,7 @@ def test_a_new_path_is_announced_as_new(monkeypatch, tmp_path):
     tools = _document_tools()
     path = tmp_path / "fresh.CATPart"
     monkeypatch.setattr(dialogs, "save_as", lambda doc, target: str(path))
-    reply = tools._save_document(str(path))
+    reply = tools._save_document(str(path))["message"]
     assert "new file - nothing was overwritten" in reply
 
 
@@ -81,7 +81,7 @@ def test_a_replaced_path_is_announced_as_replaced(monkeypatch, tmp_path):
     path = tmp_path / "old.CATPart"
     path.write_bytes(b"x" * 2048)
     monkeypatch.setattr(dialogs, "save_as", lambda doc, target: str(path))
-    reply = tools._save_document(str(path), overwrite=True)
+    reply = tools._save_document(str(path), overwrite=True)["message"]
     assert "replaced the existing file" in reply
     assert "KB" in reply
 
@@ -160,7 +160,7 @@ def test_copy_component_repeats_one_reference():
     tools = AssemblyTools(_Conn())
     product = _product([_Component("MOTOR.1", "MOTOR")])
     tools._require_active_product = lambda: product
-    reply = tools._copy_component({"component_name": "MOTOR.1", "count": 3})
+    reply = tools._copy_component({"component_name": "MOTOR.1", "count": 3})["message"]
     assert "Added 3 instance(s)" in reply
     assert "they share one reference" in reply.lower()
     assert product.Products.Count == 4

@@ -257,7 +257,7 @@ def test_constraining_index_one_explains_itself():
 
 def test_the_second_index_is_the_first_line_and_it_works():
     tools, sketch = _sketcher(["绝对轴", "直线.1", "直线.2"])
-    reply = tools._add_constraint({"type": "fix", "geometry_index_1": 2})
+    reply = tools._add_constraint({"type": "fix", "geometry_index_1": 2})["message"]
     assert "固定的.1" in reply
     assert sketch.Constraints.calls == [("mono", 0, ("ref", "直线.1"))]
 

@@ -226,7 +226,7 @@ def test_a_remove_that_bit_reports_both_volumes():
     tools, part, made, removed = _boolean_harness([168902.1, 168607.5])
 
     reply = tools._boolean({"operation": "remove", "tool_body": "Tool",
-                            "target_body": "PartBody"})
+                            "target_body": "PartBody"})["message"]
 
     assert "168902.1 -> 168607.5 mm3" in reply
     assert removed == []
@@ -238,7 +238,7 @@ def test_an_intersect_that_changes_nothing_is_not_called_a_failure():
     tools, part, made, removed = _boolean_harness([100.0, 100.0])
 
     reply = tools._boolean({"operation": "intersect", "tool_body": "Tool",
-                            "target_body": "PartBody"})
+                            "target_body": "PartBody"})["message"]
 
     assert "Boolean 'intersect'" in reply
     assert removed == []
@@ -393,7 +393,7 @@ def test_angles_given_in_descending_order_sweep_the_short_way():
     import math
 
     tools = _arc_tools()
-    reply = tools._draw_arc(0, 0, 10, start_angle=90, end_angle=0)
+    reply = tools._draw_arc(0, 0, 10, start_angle=90, end_angle=0)["message"]
 
     start, end = tools._active_factory.calls[0][3:]
     assert math.degrees(end - start) == pytest.approx(90, abs=1e-6)

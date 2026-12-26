@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.4.1** · [what changed](CHANGELOG.md) ·
+**0.4.2** · [what changed](CHANGELOG.md) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
 
@@ -3231,9 +3231,9 @@ $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
 
 ### 2. Step output references & unified success envelopes
 
-Wave 1A/1B migrated high-frequency query, inspection, and measurement tools to
-the unified `success_result` envelope (`ok`, `code`, `message`, `data`,
-`effects`, reducing the legacy `bare_tools` baseline from **111 → 71**).
+All **165/165** public tools now return the unified `success_result` envelope
+(`ok`, `code`, `message`, `data`, `effects`), reducing the legacy `bare_tools`
+baseline from **111 → 0** under a permanent zero-baseline AST guard.
 `catia_run_plan` can reference upstream outputs via `$<step_id>.data.<path>`,
 `$<step_id>.created.0`, and `$<step_id>.result` to eliminate localized feature
 name hard-coding (`Pad.1` vs `凸台.1`):

@@ -276,7 +276,7 @@ def test_opening_an_already_open_document_activates_it_instead(tmp_path):
                                  last_sketch="stale", active_body="stale",
                                  refresh_display=lambda: None,
                                  app=SimpleNamespace(ActiveDocument=doc))
-    reply = tools._open_document(str(path))
+    reply = tools._open_document(str(path))["message"]
 
     assert opened["count"] == 0, "must not call Documents.Open on an open file"
     assert doc.activated == 1
@@ -308,6 +308,6 @@ def test_opening_a_file_that_is_not_open_still_opens_it(tmp_path):
     tools = DocumentTools(connection=None)
     tools.conn = SimpleNamespace(ensure_connected=lambda: None, documents=_Docs(),
                                  last_sketch=None, active_body=None)
-    reply = tools._open_document(str(path))
+    reply = tools._open_document(str(path))["message"]
     assert opened["count"] == 1
     assert reply.startswith("Opened document: 'NEW.CATPart'")

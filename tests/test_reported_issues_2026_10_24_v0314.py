@@ -209,7 +209,7 @@ def test_new_product_no_longer_contradicts_itself():
     source = inspect.getsource(DocumentTools._new_product)
     # Only the reply matters - the docstring/comment above it quotes the old text
     # on purpose, to say what stopped being true.
-    reply = source[source.index("return ("):]
+    reply = source[source.index("msg = ("):]
     assert "always 'Product1.CATProduct'" not in reply
     assert "In this session the document is called " in reply
     assert "decides the FILE name" in reply

@@ -61,7 +61,7 @@ def test_a_connected_loop_given_out_of_order_is_not_reported_as_broken():
     """
     tools = _Recorder()
 
-    reply = tools._draw_profile([RIGHT, TOP, LEFT, BOTTOM])
+    reply = tools._draw_profile([RIGHT, TOP, LEFT, BOTTOM])["message"]
 
     assert "NOT CLOSED" not in reply
     assert "WARNING" not in reply
@@ -75,7 +75,7 @@ def test_a_connected_loop_given_out_of_order_is_not_reported_as_broken():
 def test_the_order_note_is_silent_when_the_segments_do_follow_each_other():
     tools = _Recorder()
 
-    reply = tools._draw_profile([TOP, RIGHT, BOTTOM, LEFT])
+    reply = tools._draw_profile([TOP, RIGHT, BOTTOM, LEFT])["message"]
 
     assert "Every segment end meets another one within 0.0000 mm" in reply
     assert "do not follow each other" not in reply
@@ -86,7 +86,7 @@ def test_a_real_gap_still_reads_as_not_closed_and_names_the_nearest_end():
     gapped = [TOP, RIGHT,
               {"type": "line", "p1": [60.06, -20], "p2": [0, -20]}, LEFT]
 
-    reply = tools._draw_profile(gapped)
+    reply = tools._draw_profile(gapped)["message"]
 
     assert "NOT CLOSED" in reply
     assert "0.0600 mm" in reply

@@ -150,7 +150,7 @@ def test_activating_a_unique_name_does_not_claim_two_documents():
 
     conn, session = _live_conn([("SOLO37.CATPart", "SOLO37.CATPart")], active=None)
     tools = DocumentTools(conn)
-    reply = tools._activate_document("SOLO37.CATPart")
+    reply = tools._activate_document("SOLO37.CATPart")["message"]
     assert reply == "Activated document: 'SOLO37.CATPart'"
     assert "carry that name" not in reply
     assert session["active"] == 1
@@ -161,7 +161,7 @@ def test_activating_one_of_a_pair_says_two():
 
     conn, _ = _live_conn(PAIR, active=1)
     tools = DocumentTools(conn)
-    reply = tools._activate_document("DUP37.CATPart")
+    reply = tools._activate_document("DUP37.CATPart")["message"]
     assert "2 open documents carry that name" in reply
 
 

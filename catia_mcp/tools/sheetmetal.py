@@ -36,7 +36,8 @@ from typing import Any
 
 from catia_mcp import sheetmetal
 from catia_mcp.results import (ArgumentRejected, CodedError, InternalError,
-                               PreconditionRejected, success_result)
+                               PreconditionRejected, envelope_message,
+                               success_result)
 
 #: The range each value has to fall in before anything is written. Loose on
 #: purpose - these reject typos (a negative thickness, a K factor of 5), not
@@ -506,7 +507,7 @@ class SheetMetalTools:
         forward = {key: arguments[key] for key in
                    ("name", "file_path", "overwrite", "ascii_fallback", "ascii_name")
                    if arguments.get(key) is not None}
-        created = self._documents.execute("catia_new_part", forward)
+        created = envelope_message(self._documents.execute("catia_new_part", forward))
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         located, made = self._locate_or_create(part, True)

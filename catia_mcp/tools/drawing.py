@@ -649,10 +649,16 @@ class DraftingTools:
         self.conn.ensure_connected()
         drawing = self.conn.documents.Add("Drawing")
         sheet = drawing.Sheets.ActiveSheet
-        return (
+        msg = (
             f"Drawing created: '{drawing.Name}' (active sheet '{sheet.Name}', "
             f"{drawing.Sheets.Count} sheet(s)). Use catia_drawing_add_view "
             "to project a part onto it."
+        )
+        return success_result(
+            "catia_new_drawing",
+            msg,
+            data={"document": str(drawing.Name), "sheet": str(sheet.Name), "sheet_count": int(drawing.Sheets.Count)},
+            modified=True,
         )
 
     # ── sheet setup and the frame ────────────────────────────────────────────
@@ -763,11 +769,17 @@ class DraftingTools:
                                   args.get("orientation"), args.get("scale"))
         self.conn.refresh_display()
         changed = state != before
-        return (
+        msg = (
             f"Sheet '{sheet.Name}' is now {self._sheet_summary(state)} "
             f"(read back from CATIA)."
             + ("" if changed else
                " Nothing changed - no paper, orientation or scale was given.")
+        )
+        return success_result(
+            "catia_drawing_set_sheet",
+            msg,
+            data={"sheet": str(sheet.Name), "changed": bool(changed)},
+            modified=bool(changed),
         )
 
     def _add_frame(self, args: dict[str, Any]) -> str:
@@ -981,7 +993,7 @@ class DraftingTools:
         if problems:
             note = (" NOT EVERYTHING TOOK: " + "; ".join(problems[:6])
                     + (f" (+{len(problems) - 6} more)" if len(problems) > 6 else ""))
-        return (
+        msg = (
             f"Frame drawn on sheet '{sheet.Name}' ({self._sheet_summary(state)}): "
             f"{lines} border line(s) at {margin_left:g}/{margin:g} mm margins, "
             f"title block {block_w:g} x {block_h:g} mm at ({bx:g}, {by:g}) with "
@@ -992,6 +1004,12 @@ class DraftingTools:
             f"Drawing area is x {x0:g}..{x1:g}, y {y0:g}..{y1:g} mm - views placed "
             "outside it land on the border (this tool does not move views)."
             + note
+        )
+        return success_result(
+            "catia_drawing_add_frame",
+            msg,
+            data={"sheet": str(sheet.Name), "lines": lines, "filled": filled, "elements": elements},
+            modified=True,
         )
 
     def _find_part_document(self, part_name: str | None) -> Any:
@@ -1135,10 +1153,16 @@ class DraftingTools:
         gb.Update()
 
         self.conn.refresh_display()
-        return (
+        msg = (
             f"View '{view.Name}' of '{source}' added to sheet "
             f"'{sheet.Name}' ({projection}) and updated."
             + unescaped_name_note(str(view.Name))
+        )
+        return success_result(
+            "catia_drawing_add_view",
+            msg,
+            data={"view_name": str(view.Name), "sheet": str(sheet.Name), "source": str(source)},
+            modified=True,
         )
 
     # CatDimType is 0-based in R20 (enum_CatDimType, 21 values, verified
@@ -1275,9 +1299,15 @@ class DraftingTools:
             ) from error
 
         self.conn.refresh_display()
-        return (
+        msg = (
             f"{dim_type.capitalize()} dimension '{dim.Name}' added on view "
             f"'{view.Name}' (associative value computed by CATIA)."
+        )
+        return success_result(
+            "catia_drawing_add_dimension",
+            msg,
+            data={"dimension": str(dim.Name), "type": dim_type, "view_name": str(view.Name)},
+            modified=True,
         )
 
     def _face_plane(self, part_doc: Any, body_name: str | None, face_name: str) -> list[float]:
@@ -1580,10 +1610,16 @@ class DraftingTools:
         view.GenerativeBehavior.Update()
         self.conn.refresh_display()
         method = "first angle" if first_angle else "third angle"
-        return (
+        msg = (
             f"Projection view '{view.Name}' ({direction}) of '{parent.Name}' "
             f"added to sheet '{sheet.Name}' ({method} layout) and updated."
             + unescaped_name_note(str(view.Name))
+        )
+        return success_result(
+            "catia_drawing_projection_view",
+            msg,
+            data={"view_name": str(view.Name), "direction": direction, "parent_view": str(parent.Name)},
+            modified=True,
         )
 
     def _section_view(self, args: dict[str, Any]) -> str:
@@ -1616,10 +1652,16 @@ class DraftingTools:
         self._place(view, args.get("x", px + 150.0), args.get("y", py), pscale)
         view.GenerativeBehavior.Update()
         self.conn.refresh_display()
-        return (
+        msg = (
             f"{section_type} '{view.Name}' from '{parent.Name}' added to sheet "
             f"'{sheet.Name}' ({profile_type}, {len(profile) // 2} profile points) and updated."
             + unescaped_name_note(str(view.Name))
+        )
+        return success_result(
+            "catia_drawing_section_view",
+            msg,
+            data={"view_name": str(view.Name), "section_type": section_type, "parent_view": str(parent.Name)},
+            modified=True,
         )
 
     def _detail_view(self, args: dict[str, Any]) -> str:
@@ -1641,10 +1683,16 @@ class DraftingTools:
         view.GenerativeBehavior.Update()
         self.conn.refresh_display()
         scale_note = f"scale {applied:g}" if applied else "scale unchanged (CATIA kept the parent scale)"
-        return (
+        msg = (
             f"Detail view '{view.Name}' of '{parent.Name}' (r={radius} mm at "
             f"({cx}, {cy}), {scale_note}) added."
             + unescaped_name_note(str(view.Name))
+        )
+        return success_result(
+            "catia_drawing_detail_view",
+            msg,
+            data={"view_name": str(view.Name), "parent_view": str(parent.Name), "radius": radius},
+            modified=True,
         )
 
     def _add_text(self, args: dict[str, Any]) -> str:
@@ -1652,7 +1700,13 @@ class DraftingTools:
         view = self._find_view_any(args.get("view_name"))
         text = view.Texts.Add(str(args["text"]), float(args["x"]), float(args["y"]))
         self.conn.refresh_display()
-        return f"Text '{text.Name}' added to view '{view.Name}' at ({args['x']}, {args['y']}) mm."
+        msg = f"Text '{text.Name}' added to view '{view.Name}' at ({args['x']}, {args['y']}) mm."
+        return success_result(
+            "catia_drawing_add_text",
+            msg,
+            data={"name": str(text.Name), "view_name": str(view.Name), "x": args["x"], "y": args["y"]},
+            modified=True,
+        )
 
     def _add_table(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -1676,7 +1730,13 @@ class DraftingTools:
                 table.SetCellString(r, c, str(value))
                 filled += 1
         self.conn.refresh_display()
-        return (
+        msg = (
             f"Table '{table.Name}' ({rows}x{cols}) added to view '{view.Name}' "
             f"at ({args['x']}, {args['y']}) mm, {filled} cell(s) filled."
+        )
+        return success_result(
+            "catia_drawing_add_table",
+            msg,
+            data={"name": str(table.Name), "view_name": str(view.Name), "rows": rows, "columns": cols, "filled": filled},
+            modified=True,
         )

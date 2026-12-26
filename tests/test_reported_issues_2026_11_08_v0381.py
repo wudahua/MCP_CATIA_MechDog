@@ -129,7 +129,7 @@ def test_a_duplicate_geoset_is_renamed_not_duplicated():
     tools = _gsd(part)
     tools.execute("catia_gsd_create_geoset", {"name": "OUTER"})
     tools.execute("catia_gsd_create_geoset", {"name": "INNER", "parent": "OUTER"})
-    reply = tools.execute("catia_gsd_create_geoset", {"name": "OUTER"})
+    reply = tools.execute("catia_gsd_create_geoset", {"name": "OUTER"})["message"]
 
     assert "'OUTER#2'" in reply, reply
     assert "already exists" in reply
@@ -493,7 +493,7 @@ def test_close_document_closes_the_named_one_not_the_active_one():
     tools = _docs_stub(first, second, active=1)
 
     reply = tools.execute("catia_close_document",
-                          {"document": r"D:\a\P05.CATPart"})
+                          {"document": r"D:\a\P05.CATPart"})["message"]
     assert "closed" in reply
     assert first.was_closed() is True
     assert second.was_closed() is False

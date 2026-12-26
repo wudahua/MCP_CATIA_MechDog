@@ -257,7 +257,7 @@ def test_activate_document_matches_ignoring_case() -> None:
     """new_part(name="CaseTest") then save to casetest.CATPart: both work."""
     part = _DocStub("casetest.CATPart")
     tools = DocumentTools(_DocConn([_DocStub("assy.CATProduct"), part]))  # type: ignore[arg-type]
-    assert tools._activate_document("CaseTest") == "Activated document: 'casetest.CATPart'"
+    assert tools._activate_document("CaseTest")["message"] == "Activated document: 'casetest.CATPart'"
     assert part.activated
 
 

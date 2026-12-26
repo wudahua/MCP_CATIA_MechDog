@@ -20,7 +20,7 @@ import sys
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
-from catia_mcp.results import ArgumentRejected, success_result
+from catia_mcp.results import ArgumentRejected, envelope_message, success_result
 
 # Factory methods probed on an active Part document. These lists mirror
 # the methods the real tools call, so a probe that fails here fails the
@@ -1735,8 +1735,8 @@ class DiagnosticsTools:
                                                      "name": "PROBE"})
             sketcher.execute("catia_sketch_line", {"x1": 0, "y1": 0,
                                                    "x2": 20, "y2": 0})
-            reply = sketcher.execute("catia_sketch_constraint",
-                                     {"type": "fix", "geometry_index_1": 2})
+            reply = envelope_message(sketcher.execute("catia_sketch_constraint",
+                                     {"type": "fix", "geometry_index_1": 2}))
             control_ok = True
             step("control: AddMonoEltCst(0, Reference) on a SKETCH", True,
                  str(reply)[:120])

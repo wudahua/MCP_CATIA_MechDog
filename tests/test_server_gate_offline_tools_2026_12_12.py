@@ -289,51 +289,14 @@ def test_no_tool_dispatch_returns_bare_text() -> None:
     and envelope calls; 26 of the 29 were converted to the operation envelope,
     the rest are listed in BASELINE with the legacy bare-text tools.
 
-    BASELINE is the debt this repo still carries (71 tools that answer in bare
-    text before the rule existed, down from 111 after Wave 1A/1B). New tools
-    have no entry: any new one that answers in a bare string fails here.
+    BASELINE is now EMPTY (0 / 165 bare tools after Wave 1A + 1B + 2 + 3):
+    every tool in every module returns the unified operation envelope on
+    success as well as failure. Any regression fails CI immediately.
     """
     from pathlib import Path
 
-    # Tools that answered in bare text before the rule existed, pinned so the
-    # ratchet cannot slip: convert one and delete its line (the test below
-    # fails on a stale entry, so the list cannot grow out of date).
-    BASELINE = frozenset({
-        "catia_activate_document", "catia_add_new_part", "catia_angle_constraint",
-        "catia_apply_design_table", "catia_boolean", "catia_chamfer",
-        "catia_circ_pattern", "catia_close_document",
-        "catia_coincidence_constraint", "catia_copy_component",
-        "catia_create_design_table", "catia_create_parameter",
-        "catia_create_sketch", "catia_delete_relation",
-        "catia_draft", "catia_drawing_add_dimension",
-        "catia_drawing_add_frame", "catia_drawing_add_table",
-        "catia_drawing_add_text", "catia_drawing_add_view",
-        "catia_drawing_detail_view",
-        "catia_drawing_projection_view", "catia_drawing_section_view",
-        "catia_drawing_set_sheet", "catia_edit_pad", "catia_export",
-        "catia_fillet", "catia_fix_constraint",
-        "catia_groove", "catia_gsd_close_surface", "catia_gsd_create_geoset",
-        "catia_gsd_set_active_geoset",
-        "catia_gsd_splines", "catia_gsd_thick_surface", "catia_hole",
-        "catia_mirror", "catia_move_body",
-        "catia_move_component",
-        "catia_new_drawing",
-        "catia_new_part", "catia_new_product",
-        "catia_offset_constraint", "catia_open_document", "catia_pad",
-        "catia_rect_pattern",
-        "catia_reorder_feature", "catia_save_as_copy", "catia_save_document",
-        "catia_screenshot",
-        "catia_set_constraint_value",
-        "catia_set_formula",
-        "catia_set_view", "catia_set_visibility", "catia_shaft",
-        "catia_shell",
-        "catia_sketch_arc", "catia_sketch_circle", "catia_sketch_constraint",
-        "catia_sketch_copy", "catia_sketch_delete_element", "catia_sketch_edit",
-        "catia_sketch_ellipse", "catia_sketch_line",
-        "catia_sketch_point", "catia_sketch_profile", "catia_sketch_rectangle",
-        "catia_sketch_strokes", "catia_solid_loft", "catia_split_solid",
-        "catia_thickness", "catia_user_pattern",
-    })
+    # Permanent zero-baseline ratchet: NO tool may return bare text on success.
+    BASELINE: frozenset[str] = frozenset()
 
     tools_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools"
     bare = bare_tools(tools_dir)

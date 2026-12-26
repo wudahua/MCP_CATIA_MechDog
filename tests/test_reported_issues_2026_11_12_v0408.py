@@ -73,7 +73,7 @@ def test_a_bad_segment_is_refused_before_a_single_element_is_drawn():
 def test_a_closed_stadium_reports_every_junction_as_joined():
     tools = _Recorder()
 
-    reply = tools._draw_profile(STADIUM)
+    reply = tools._draw_profile(STADIUM)["message"]
 
     assert [call[0] for call in tools.calls] == ["line", "arc", "line", "arc"]
     assert "4 segment(s)" in reply and "2 line(s), 2 arc(s)" in reply
@@ -96,7 +96,7 @@ def test_a_gap_is_named_with_both_coordinates():
          "start_angle": -90, "end_angle": 90, "direction": "cw"},
     ]
 
-    reply = tools._draw_profile(gapped)
+    reply = tools._draw_profile(gapped)["message"]
 
     assert "NOT CLOSED" in reply
     assert "0.0600 mm" in reply
@@ -116,8 +116,8 @@ def test_the_tolerance_is_what_decides_joined_not_the_drawing():
         {"type": "arc", "center": [0, 0], "radius": 20,
          "start_angle": -90, "end_angle": 90, "direction": "cw"},
     ]
-    assert "WARNING" not in tools._draw_profile(gapped)
-    assert "NOT CLOSED" in tools._draw_profile(gapped, tolerance=0.01)
+    assert "WARNING" not in tools._draw_profile(gapped)["message"]
+    assert "NOT CLOSED" in tools._draw_profile(gapped, tolerance=0.01)["message"]
 
 
 @pytest.mark.parametrize("segment, needle", [

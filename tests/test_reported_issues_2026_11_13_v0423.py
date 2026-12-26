@@ -108,7 +108,7 @@ def test_front_forces_parallel_projection_and_prints_the_read_back():
     viewpoint = _Viewpoint(sight=(0, 1, 0), up=(0, 0, 1))
     system = _SystemService([0, 1, 0, 0, 0, 1])
     tools, viewer = _export(viewpoint, system)
-    reply = tools.execute("catia_set_view", {"view": "front"})
+    reply = tools.execute("catia_set_view", {"view": "front"})["message"]
     assert viewpoint.ProjectionMode == 1, "parallel, or the picture is perspective"
     assert "parallel projection" in reply
     assert "Read back from CATIA: sight [0.0, 1.0, 0.0], up [0.0, 0.0, 1.0]" in reply
@@ -120,7 +120,7 @@ def test_perspective_is_still_available_when_asked_for():
     viewpoint = _Viewpoint()
     tools, _ = _export(viewpoint, _SystemService([0, 1, 0, 0, 0, 1]))
     reply = tools.execute("catia_set_view",
-                          {"view": "front", "projection": "perspective"})
+                          {"view": "front", "projection": "perspective"})["message"]
     assert viewpoint.ProjectionMode == 0
     assert "perspective projection" in reply
 
@@ -134,7 +134,7 @@ def test_a_put_that_catia_ignores_is_reported_not_photographed():
     """
     viewpoint = _Viewpoint()
     tools, _ = _export(viewpoint, _SystemService([0, 0, -1, 0, 1, 0]))
-    reply = tools.execute("catia_set_view", {"view": "front"})
+    reply = tools.execute("catia_set_view", {"view": "front"})["message"]
     # 0.3.123 reworded this: a normalisation difference and an ignored Put have to
     # be told apart, so the sentence says which one it is and by how many degrees.
     assert "NOT the direction asked for" in reply
@@ -143,7 +143,7 @@ def test_a_put_that_catia_ignores_is_reported_not_photographed():
 
 def test_an_unreadable_read_back_does_not_claim_the_camera_took_them():
     tools, _ = _export(_Viewpoint(), _SystemService(fail=True))
-    reply = tools.execute("catia_set_view", {"view": "front"})
+    reply = tools.execute("catia_set_view", {"view": "front"})["message"]
     assert "does NOT confirm" in reply
     assert "Read back from CATIA" not in reply
 
@@ -152,7 +152,7 @@ def test_direction_and_up_replace_the_named_table():
     viewpoint = _Viewpoint()
     tools, _ = _export(viewpoint, _SystemService([0, 0, -1, 0, 1, 0]))
     reply = tools.execute("catia_set_view",
-                          {"direction": [0, 0, -1], "up": [0, 1, 0]})
+                          {"direction": [0, 0, -1], "up": [0, 1, 0]})["message"]
     assert viewpoint.sight == (0.0, 0.0, -1.0)
     assert viewpoint.up == (0.0, 1.0, 0.0)
     assert reply.startswith("View set to custom direction:")
@@ -161,7 +161,7 @@ def test_direction_and_up_replace_the_named_table():
 def test_a_direction_without_an_up_gets_one_that_is_not_parallel():
     viewpoint = _Viewpoint()
     tools, _ = _export(viewpoint, _SystemService([0, 0, -1, 0, 1, 0]))
-    reply = tools.execute("catia_set_view", {"direction": [0, 0, -1]})
+    reply = tools.execute("catia_set_view", {"direction": [0, 0, -1]})["message"]
     assert viewpoint.up == (0.0, 1.0, 0.0), "Z would be parallel to a -Z sight"
     assert "up defaulted" in reply
 

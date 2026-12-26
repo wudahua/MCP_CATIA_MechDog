@@ -254,7 +254,7 @@ def _with_constraints(values):
 
 def test_setting_a_constraint_value_reports_what_moved():
     tools = _with_constraints([("半径.1", 9.0)])
-    reply = tools._set_constraint_value(None, "半径.1", 12.0)
+    reply = tools._set_constraint_value(None, "半径.1", 12.0)["message"]
     assert "9 -> 12 mm" in reply
     assert "no curve dimension in this sketch changed" in reply, (
         "the fake element does not move, so the reply must say so rather than "

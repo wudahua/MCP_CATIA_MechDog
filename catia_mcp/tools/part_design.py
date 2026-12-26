@@ -2150,6 +2150,7 @@ class PartDesignTools:
                  "without failing - that is what makes this route look healthy "
                  "until the next feature"])
         note = ""
+        gain = None
         if before is not None and after is not None:
             gain = after - before
             note = (f" Volume {before:.1f} -> {after:.1f} mm3 "
@@ -2171,8 +2172,22 @@ class PartDesignTools:
             # Reads the tree back: the volume says the material is there, and only
             # the tree says WHERE in the history it went.
             note += self._verify_insertion(part, body, [pad], insert)
-        return (f"Pad created: {span} ({direction}). Feature: '{pad.Name}'"
-                f"{note}{append_note}")
+        msg = (f"Pad created: {span} ({direction}). Feature: '{pad.Name}'"
+               f"{note}{append_note}")
+        return success_result(
+            "catia_pad",
+            msg,
+            data={
+                "feature_name": str(pad.Name),
+                "direction": str(direction),
+                "span": span,
+                "volume_before_mm3": before,
+                "volume_after_mm3": after,
+                "delta_mm3": gain,
+                "flipped": bool(flipped),
+            },
+            modified=True,
+        )
 
     def _recorded_profile(self, sketch: Any) -> tuple[float, list[str]] | None:
         """The sketch's area from the DRAWING record, when the record can say it.
@@ -3611,10 +3626,16 @@ class PartDesignTools:
                  if not second else
                  f"{angle}deg + {second}deg the other side "
                  f"(total {angle + second}deg, centred on the profile plane)")
-        return (
+        msg = (
             f"Shaft created: {swept} about "
             f"{self._axis_label(axis_mode, sketch, self._sketch_axes(sketch))}."
             f"{detail} Feature: '{shaft.Name}'"
+        )
+        return success_result(
+            "catia_shaft",
+            msg,
+            data={"feature_name": str(shaft.Name), "angle": angle, "second_angle": second},
+            modified=True,
         )
 
     def _groove(self, args: dict[str, Any]) -> str:
@@ -3680,10 +3701,23 @@ class PartDesignTools:
                  if not second else
                  f"{angle}deg + {second}deg the other side "
                  f"(total {angle + second}deg, centred on the profile plane)")
-        return (
+        msg = (
             f"Groove created: {swept} about {axis_text}."
             f"{(' ' + normal_text + '.') if normal_text else ''}"
             f"{side_note}{detail} Feature: '{groove.Name}'"
+        )
+        return success_result(
+            "catia_groove",
+            msg,
+            data={
+                "feature_name": str(groove.Name),
+                "angle": angle,
+                "second_angle": second,
+                "volume_before_mm3": before,
+                "volume_after_mm3": after,
+                "removed_mm3": (before - after) if (before is not None and after is not None) else None,
+            },
+            modified=True,
         )
 
     def _remove_feature(self, part: Any, feature: Any,
@@ -4333,7 +4367,23 @@ class PartDesignTools:
             "data": data,
         }
 
-    def _fillet(self, args: dict[str, Any]) -> str:
+    @staticmethod
+    def _wrap_ok(
+        tool: str,
+        reply: str | dict[str, Any],
+        *,
+        data: dict[str, Any] | None = None,
+        modified: bool = True,
+    ) -> dict[str, Any]:
+        if isinstance(reply, dict) and "ok" in reply:
+            return reply
+        return success_result(tool, str(reply), data=data or {}, modified=modified)
+
+    def _fillet(self, args: dict[str, Any]) -> dict[str, Any]:
+        res = self._fillet_impl(args)
+        return self._wrap_ok("catia_fillet", res, data={"radius": args.get("radius")}, modified=True)
+
+    def _fillet_impl(self, args: dict[str, Any]) -> Any:
         names = args.get("edge_names") or []
         if isinstance(names, str):
             names = [names]
@@ -6221,24 +6271,27 @@ class PartDesignTools:
         if isinstance(names, str):
             names = [names]
         if len(names) > 1 or (names and not args.get("edge_name")):
-            return (self._chamfer_many(args["length"], args.get("angle", 45),
-                                       list(names), length2=length2)
-                    if length2 else
-                    self._chamfer_many(args["length"], args.get("angle", 45),
-                                       list(names)))
+            res = (self._chamfer_many(args["length"], args.get("angle", 45),
+                                      list(names), length2=length2)
+                   if length2 else
+                   self._chamfer_many(args["length"], args.get("angle", 45),
+                                      list(names)))
+            return self._wrap_ok("catia_chamfer", res, data={"length": args["length"], "angle": args.get("angle", 45)}, modified=True)
         if args.get("edge_name") is None:
-            return (self._chamfer_all_edges(
-                        args["length"], args.get("angle", 45),
-                        self._edge_budget(args), length2=length2)
-                    if length2 else
-                    self._chamfer_all_edges(
-                        args["length"], args.get("angle", 45),
-                        self._edge_budget(args)))
-        return (self._chamfer_one(args["length"], args.get("angle", 45),
-                                  args.get("edge_name"), length2=length2)
-                if length2 else
-                self._chamfer_one(args["length"], args.get("angle", 45),
-                                  args.get("edge_name")))
+            res = (self._chamfer_all_edges(
+                       args["length"], args.get("angle", 45),
+                       self._edge_budget(args), length2=length2)
+                   if length2 else
+                   self._chamfer_all_edges(
+                       args["length"], args.get("angle", 45),
+                       self._edge_budget(args)))
+            return self._wrap_ok("catia_chamfer", res, data={"length": args["length"], "angle": args.get("angle", 45)}, modified=True)
+        res = (self._chamfer_one(args["length"], args.get("angle", 45),
+                                 args.get("edge_name"), length2=length2)
+               if length2 else
+               self._chamfer_one(args["length"], args.get("angle", 45),
+                                 args.get("edge_name")))
+        return self._wrap_ok("catia_chamfer", res, data={"length": args["length"], "angle": args.get("angle", 45)}, modified=True)
 
     def _chamfer_all_edges(self, length: float, angle: float,
                            limit: int, length2: float | None = None) -> str:
@@ -6751,11 +6804,23 @@ class PartDesignTools:
                 before, cog_before, after, cog_after, target, placement, diameter)
             placed = (self._verify_insertion(part, body, [hole], insert)
                       if insert is not None else "")
-            return (
+            msg = (
                 f"Hole created: D{diameter} mm, {extent}. Removed {removed:.1f} mm3 "
                 f"({before:.1f} -> {after:.1f}). Feature: '{hole.Name}'."
                 f"{length_note}{position_note}{axis_note}{type_note}"
                 f"{thread_note}{note}{placed}{append_note}"
+            )
+            return success_result(
+                "catia_hole",
+                msg,
+                data={
+                    "feature_name": str(hole.Name),
+                    "diameter": diameter,
+                    "volume_before_mm3": before,
+                    "volume_after_mm3": after,
+                    "removed_mm3": removed,
+                },
+                modified=True,
             )
         why = volume_note or "the volume came back empty"
         return self._unverified(
@@ -7336,10 +7401,16 @@ class PartDesignTools:
                     "them all outside it. Set reverse_dir1 / reverse_dir2 to flip "
                     "that side, or use a larger spacing."
                 )
-        return (
+        msg = (
             f"Rectangular pattern '{pattern.Name}' created: {d1_count}x{d2_count}, "
             f"spacing {d1_spacing}x{d2_spacing} mm, directions: {directions}."
             + effect
+        )
+        return success_result(
+            "catia_rect_pattern",
+            msg,
+            data={"feature_name": str(pattern.Name), "d1_count": d1_count, "d2_count": d2_count},
+            modified=True,
         )
 
     # Measured on V5-6R2020 B30, 2026-10-24: the old recipe minted the axis line
@@ -7428,7 +7499,7 @@ class PartDesignTools:
         """
         names = args.get("feature_names")
         if not names:
-            return self._circ_pattern(args)
+            return self._wrap_ok("catia_circ_pattern", self._circ_pattern(args), modified=True)
         if not isinstance(names, list) or any(not isinstance(item, str)
                                               for item in names):
             raise ArgumentRejected(
@@ -7436,7 +7507,7 @@ class PartDesignTools:
                 "['凸台.1', '凹槽.1']. Nothing was created.",
                 code="BAD_ARGUMENT", stage="validate", modified=False)
         if len(names) == 1:
-            return self._circ_pattern({**args, "feature_name": names[0]})
+            return self._wrap_ok("catia_circ_pattern", self._circ_pattern({**args, "feature_name": names[0]}), modified=True)
         lines: list[str] = []
         done: list[str] = []
         for name in names:
@@ -7459,7 +7530,12 @@ class PartDesignTools:
                 "as 'not a COM object'). The geometry is the report's requirement "
                 "- the counterbore is copied with the boss - and the tree holds "
                 f"{len(done)} nodes instead of 1.")
-        return head + "\n  " + "\n  ".join(lines) + tail
+        return success_result(
+            "catia_circ_pattern",
+            head + "\n  " + "\n  ".join(lines) + tail,
+            data={"requested": len(names), "done": list(done)},
+            modified=bool(done),
+        )
 
     def _circ_pattern(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -7694,7 +7770,13 @@ class PartDesignTools:
                     f"{'y' if points == 1 else 'ies'}, not {count}. Nothing was "
                     f"rolled back - this is the shape of the feature, not a "
                     f"failure.")
-        return f"User pattern '{pattern.Name}' created: " + summary + effect + note
+        msg = f"User pattern '{pattern.Name}' created: " + summary + effect + note
+        return success_result(
+            "catia_user_pattern",
+            msg,
+            data={"feature_name": str(pattern.Name)},
+            modified=True,
+        )
 
     def _mirror(self, args: dict[str, Any]) -> str:
         """Mirror the body about a plane - and refuse the case that lies.
@@ -7855,7 +7937,7 @@ class PartDesignTools:
                 # hand. So the node this call created goes again, and the reply
                 # says the tree is back where it started.
                 removed = self._discard_feature(part, mirror)
-                return (
+                msg = (
                     f"Mirror about {plane_key.upper()} plane: the body "
                     f"('{body.Name}') is already symmetric about this plane, so the "
                     f"operation added nothing - volume {before:.4f} mm3 before and "
@@ -7867,6 +7949,12 @@ class PartDesignTools:
                        "The geometry is unchanged either way.")
                     + " If you wanted ONE feature mirrored, this is not that "
                       "operation - see the tool description for the two-call route.")
+                return success_result(
+                    "catia_mirror",
+                    msg,
+                    data={"body": str(body.Name), "plane": plane_key, "no_change": True, "removed": bool(removed)},
+                    modified=not bool(removed),
+                )
             volume_sentence = (
                 f" Volume {before:.4f} -> {after:.4f} mm3 (delta {delta:+.4f}): "
                 "the whole body was mirrored and the copy added to it, which is "
@@ -7881,12 +7969,18 @@ class PartDesignTools:
                 # So the envelope is measured, and the reply says which of the two
                 # it found instead of leaving a suspicious number unexplained.
                 volume_sentence += self._duplication_note(envelope, plane_key)
-        return (
+        msg = (
             f"Mirror created about {plane_key.upper()} plane: the WHOLE body "
             f"('{body.Name}', last feature '{last_name}' = {last_kind}) was mirrored "
             f"and the copy added to it. Feature: '{mirror.Name}'." + volume_sentence
             + " If you wanted ONE feature mirrored, this is not that operation - "
             "see the tool description for the two-call route that is."
+        )
+        return success_result(
+            "catia_mirror",
+            msg,
+            data={"feature_name": str(mirror.Name), "body": str(body.Name), "plane": plane_key, "no_change": False},
+            modified=True,
         )
 
     def _duplication_note(self, extent: Any, plane_key: str) -> str:
@@ -8072,10 +8166,16 @@ class PartDesignTools:
         elif volume_note:
             note += (f" The volume could not be measured ({volume_note}), so the "
                      "wall is reported on CATIA's return alone.")
-        return (
+        msg = (
             f"Shell created: {self._shell_wall_text(thickness, external)}, removed "
             f"{len(faces) - len(skipped)} face(s){note}{resolved} "
             f"Feature: '{shell.Name}'"
+        )
+        return success_result(
+            "catia_shell",
+            msg,
+            data={"feature_name": str(shell.Name), "thickness": thickness, "removed_faces": len(faces) - len(skipped)},
+            modified=True,
         )
 
     @staticmethod
@@ -8169,8 +8269,14 @@ class PartDesignTools:
             update_error = self._try_update(part, draft)
             if update_error is None:
                 self.conn.refresh_display()
-                return (f"Draft created: {angle} deg on {face_name}, {neutral_note}. "
-                        f"Feature: '{draft.Name}'")
+                msg = (f"Draft created: {angle} deg on {face_name}, {neutral_note}. "
+                       f"Feature: '{draft.Name}'")
+                return success_result(
+                    "catia_draft",
+                    msg,
+                    data={"feature_name": str(draft.Name), "angle": angle, "face": str(face_name)},
+                    modified=True,
+                )
             gone = self._remove_feature(part, draft, body)
             errors.append(f"{neutral_name}: {update_error}"
                           + ("" if gone else " (and the dead feature could NOT be "
@@ -8210,7 +8316,13 @@ class PartDesignTools:
 
         self._safe_update(part, thickness)
         self.conn.refresh_display()
-        return f"Thickness added: {offset} mm on {face_name}. Feature: '{thickness.Name}'"
+        msg = f"Thickness added: {offset} mm on {face_name}. Feature: '{thickness.Name}'"
+        return success_result(
+            "catia_thickness",
+            msg,
+            data={"feature_name": str(thickness.Name), "offset": offset, "face": str(face_name)},
+            modified=True,
+        )
 
     def _element_names(self, part: Any) -> list[str]:
         """Every name this tool could delete, in tree order.
@@ -8488,13 +8600,19 @@ class PartDesignTools:
                                "sketch area answers the same number, and the sign "
                                "of the volume change is just which way it moved.")
         self.conn.refresh_display()
-        return (f"'{name}' changed: {'; '.join(changes)}. {read_back}."
-                + delta_note
-                + " The DIRECTION of an existing feature cannot be read or "
-                "changed on this build (measured 2026-11-23: Pad.Direction, "
-                "Pad.Reversed, Pad.Symmetric and FirstLimit.Type all raise "
-                "Item.X) - a feature that points the wrong way still has to be "
-                "rebuilt, but its depth no longer does.")
+        msg = (f"'{name}' changed: {'; '.join(changes)}. {read_back}."
+               + delta_note
+               + " The DIRECTION of an existing feature cannot be read or "
+               "changed on this build (measured 2026-11-23: Pad.Direction, "
+               "Pad.Reversed, Pad.Symmetric and FirstLimit.Type all raise "
+               "Item.X) - a feature that points the wrong way still has to be "
+               "rebuilt, but its depth no longer does.")
+        return success_result(
+            "catia_edit_pad",
+            msg,
+            data={"feature_name": str(name), "changes": list(changes)},
+            modified=True,
+        )
 
     @staticmethod
     def _mm_text(value: float | None) -> str:
@@ -11078,7 +11196,7 @@ class PartDesignTools:
                             + " - where the sections move sideways this is what "
                               "stops one side of the surface twisting against the "
                               "other.")
-        return (
+        msg = (
             f"Solid loft created through {count} section(s)"
             + (f" ({'; '.join(tangency)})" if tangency else "")
             + f". Feature: '{feature.Name}' in '{body.Name}', a Part Design solid, "
@@ -11090,6 +11208,12 @@ class PartDesignTools:
             + section_note
             + twist
             + closing_note
+        )
+        return success_result(
+            "catia_solid_loft",
+            msg,
+            data={"feature_name": str(feature.Name), "body": str(body.Name), "sections": count},
+            modified=True,
         )
 
     @staticmethod
@@ -11764,7 +11888,12 @@ class PartDesignTools:
                ", and it is still VISIBLE.")
             + (f" {target_note}." if target_note else "")
         )
-        return reply
+        return success_result(
+            "catia_move_body",
+            reply,
+            data={"body": str(body_name)},
+            modified=True,
+        )
 
     # ────────────────────────────────────────────────────────────
     # Reordering — the answer is "this build cannot", with the plan
@@ -11953,15 +12082,25 @@ class PartDesignTools:
         target = resulting.index(name) + 1
 
         if resulting == order:
-            return (
+            msg = (
                 f"'{name}' is already at position {current} of {len(order)} in "
                 f"'{body.Name}', and the order that was asked for is the order it "
                 f"has: {', '.join(order)}. Nothing was changed."
                 + (f" {note}." if note else ""))
+            return success_result(
+                "catia_reorder_feature",
+                msg,
+                data={"feature_name": str(name), "body": str(body.Name), "position": current, "changed": False},
+                modified=False,
+            )
 
         if args.get("force"):
-            return self._reorder_capability_report(part, body, name, order,
-                                                   resulting)
+            return self._wrap_ok(
+                "catia_reorder_feature",
+                self._reorder_capability_report(part, body, name, order, resulting),
+                data={"feature_name": str(name), "body": str(body.Name), "changed": False},
+                modified=False,
+            )
 
         raise CodedError(
             f"'{name}' cannot be moved: THIS BUILD HAS NO REORDER, and this is a "
@@ -12708,12 +12847,18 @@ class PartDesignTools:
                 f"show=true))."
                 if (show and parent_set) else "")
             self._note_visibility_unsaved([_label])
-            return (f"'{name}' ({where}) is now {state}{extra}.{solid_note}"
-                    f"{parent_note} Unsaved: visibility is a per-document session "
-                    f"state - catia_save_document(document='{_label}') writes it "
-                    "(Document.Saved may stay True after a visibility change on "
-                    "some builds; this session records the change so the save "
-                    "step still runs).")
+            msg = (f"'{name}' ({where}) is now {state}{extra}.{solid_note}"
+                   f"{parent_note} Unsaved: visibility is a per-document session "
+                   f"state - catia_save_document(document='{_label}') writes it "
+                   "(Document.Saved may stay True after a visibility change on "
+                   "some builds; this session records the change so the save "
+                   "step still runs).")
+            return success_result(
+                "catia_set_visibility",
+                msg,
+                data={"name": str(name), "show": bool(show), "scope": "document", "document": str(_label)},
+                modified=True,
+            )
 
         where = hits[0][1]
         children = sum(hit[2] for hit in hits)
@@ -12741,10 +12886,16 @@ class PartDesignTools:
                      "not in the body, so the body has nothing to show back - "
                      "re-show the set instead.")
         self._note_visibility_unsaved([hit[0] for hit in hits])
-        return (f"'{name}' ({where}) is now {state} in {len(hits)} of "
-                f"{len(targets)} part(s) of '{active}': {labels}{extra}.{note}"
-                " Unsaved: catia_save_document(document=...) writes the "
-                "visibility of each part.")
+        msg = (f"'{name}' ({where}) is now {state} in {len(hits)} of "
+               f"{len(targets)} part(s) of '{active}': {labels}{extra}.{note}"
+               " Unsaved: catia_save_document(document=...) writes the "
+               "visibility of each part.")
+        return success_result(
+            "catia_set_visibility",
+            msg,
+            data={"name": str(name), "show": bool(show), "scope": "assembly", "matched_parts": len(hits)},
+            modified=True,
+        )
 
     # A solid made BY a surface operation is a GSD element, and it lives in the
     # geometrical set that owns it - not in the body. Hiding that set therefore
@@ -13371,10 +13522,23 @@ class PartDesignTools:
         if volume_before is not None and volume_after is not None:
             volume_note = (f" Volume of '{target.Name}': {volume_before:.1f} -> "
                            f"{volume_after:.1f} mm3.")
-        return (
+        msg = (
             f"Boolean '{operation}': '{tool.Name}' into '{target.Name}' "
             f"(feature '{feature.Name}').{volume_note} Active body is now "
             f"'{target.Name}'."
+        )
+        return success_result(
+            "catia_boolean",
+            msg,
+            data={
+                "operation": str(operation),
+                "feature_name": str(feature.Name),
+                "tool_body": str(tool.Name),
+                "target_body": str(target.Name),
+                "volume_before_mm3": volume_before,
+                "volume_after_mm3": volume_after,
+            },
+            modified=True,
         )
 
     def _split_solid(self, args: dict[str, Any]) -> str:
@@ -13519,7 +13683,7 @@ class PartDesignTools:
                        f"({share:.1f}% kept).")
         else:
             volumes = " Volume not measured (" + str(why_not) + ")."
-        return (
+        msg = (
             f"Split '{body.Name}' with '{args['cutter']}' ({cutter_note}), keeping "
             f"the '{keep}' side"
             + (" - the side the cutter's normal points to" if keep == "front"
@@ -13528,6 +13692,12 @@ class PartDesignTools:
             "geometrical set. If that is the wrong half, "
             f"catia_delete_feature(feature_name='{feature.Name}') and run again "
             f"with keep='{'back' if keep == 'front' else 'front'}'."
+        )
+        return success_result(
+            "catia_split_solid",
+            msg,
+            data={"feature_name": str(feature.Name), "body": str(body.Name), "cutter": str(args["cutter"]), "keep": keep},
+            modified=True,
         )
 
     def _body_named(self, part: Any, name: str) -> Any:

@@ -371,7 +371,7 @@ def _new_part_tools(path):
 
 def test_new_part_names_the_file_a_plan_must_assert_on():
     tools = _new_part_tools("D:/work/_v322_test.CATPart")
-    reply = tools._new_part(name="V322test", file_path="D:/work/_v322_test.CATPart")
+    reply = tools._new_part(name="V322test", file_path="D:/work/_v322_test.CATPart")["message"]
 
     assert "expect.document" in reply
     assert "'_v322_test.CATPart'" in reply
@@ -400,7 +400,7 @@ def test_new_part_without_a_path_is_refused_before_the_document_exists():
 
 def test_new_part_with_defer_save_is_the_deliberate_scratch_document():
     tools = _new_part_tools(None)
-    reply = tools._new_part(name="V322scratch", defer_save=True)
+    reply = tools._new_part(name="V322scratch", defer_save=True)["message"]
     assert "catia_save_document" in reply
     assert "expect.document" not in reply
 
@@ -439,7 +439,7 @@ def test_a_deferred_close_reports_the_new_active_document():
 
     part.Close = close_then_hand_over
 
-    reply = tools._close_document()
+    reply = tools._close_document()["message"]
     assert "closed: false" in reply
     assert "active_document_now: 'P00_Assembly.CATProduct'" in reply
     assert "moved focus" in reply
@@ -473,7 +473,7 @@ def test_the_focus_line_survives_having_no_active_document():
 
     part.Close = close_and_drop_focus
 
-    reply = tools._close_document()
+    reply = tools._close_document()["message"]
     assert "active_document_now: none" in reply
 
 
@@ -569,7 +569,7 @@ def test_an_unreadable_window_list_says_it_cannot_tell():
 def test_a_successful_activation_says_so():
     tools, conn, _ = _activate_tools(["P09_skin.CATPart"], "P09_skin.CATPart",
                                      ["P09_skin.CATPart"])
-    assert tools._activate_document("P09_skin") == \
+    assert tools._activate_document("P09_skin")["message"] == \
         "Activated document: 'P09_skin.CATPart'"
 
 

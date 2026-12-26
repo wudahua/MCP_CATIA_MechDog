@@ -222,7 +222,7 @@ def test_export_refuses_when_catia_writes_no_file(tmp_path) -> None:
         active_document=_WritingDoc(),
         app=SimpleNamespace(DisplayFileAlerts=True),
     ))
-    msg = tools_ok._export(str(written), "pdf")
+    msg = tools_ok._export(str(written), "pdf")["message"]
     assert "Exported to" in msg and "bytes)" in msg
 
 
@@ -232,7 +232,7 @@ def test_fillet_single_edge_accepts_budget_override() -> None:
 
     sig = inspect.signature(PartDesignTools._fillet_one)
     assert "budget_override" in sig.parameters
-    src = inspect.getsource(PartDesignTools._fillet)
+    src = inspect.getsource(PartDesignTools._fillet_impl)
     assert "budget_override=float(" in src
     src_one = inspect.getsource(PartDesignTools._fillet_one)
     assert "if budget_override is not None" in src_one

@@ -534,8 +534,14 @@ class ExportTools:
                          "are opened by other software). Do not read it as a licence "
                          "for catia_save_document: that one is refused, because this "
                          "build cannot reopen a non-ASCII .CATPart name.")
-        return (f"Exported to {file_path}{size_info} (format: {fmt_key.upper()})"
-                + non_ascii)
+        msg = f"Exported to {file_path}{size_info} (format: {fmt_key.upper()})" + non_ascii
+        size_bytes = os.path.getsize(file_path) if os.path.isfile(file_path) else 0
+        return success_result(
+            "catia_export",
+            msg,
+            data={"file_path": str(file_path), "format": fmt_key, "size_bytes": size_bytes},
+            modified=False,
+        )
 
     @staticmethod
     def _image_size(path: str) -> str | None:
@@ -774,9 +780,16 @@ class ExportTools:
                 crop_note = f" [cropped to {cropped} px]"
                 actual = cropped
         size_note = f"{actual} px" if actual else "size unreadable"
-        return (f"Screenshot saved to {file_path} ({size_note}){note}"
-                f"{resize_note}{crop_note}{zoom_note}{hidden_note}"
-                + (self._AXIS_TRIAD_NOTE if clean else ""))
+        msg = (f"Screenshot saved to {file_path} ({size_note}){note}"
+               f"{resize_note}{crop_note}{zoom_note}{hidden_note}"
+               + (self._AXIS_TRIAD_NOTE if clean else ""))
+        size_bytes = os.path.getsize(file_path) if os.path.isfile(file_path) else 0
+        return success_result(
+            "catia_screenshot",
+            msg,
+            data={"file_path": str(file_path), "size": actual, "size_bytes": size_bytes},
+            modified=False,
+        )
 
     # ── the size and the crop, in one place ───────────────────────────────
     @staticmethod
@@ -1182,8 +1195,19 @@ class ExportTools:
         mode_text = ("parallel projection" if got_mode == 1
                      else "perspective projection" if got_mode == 0
                      else "projection unknown")
-        return (f"View set to {label}: {mode_text}, sight {list(sight)}, up "
-                f"{list(up_vec)}.{up_note}{mode_note}{read_back}")
+        msg = (f"View set to {label}: {mode_text}, sight {list(sight)}, up "
+               f"{list(up_vec)}.{up_note}{mode_note}{read_back}")
+        return success_result(
+            "catia_set_view",
+            msg,
+            data={
+                "view": label,
+                "projection": mode_text,
+                "sight": list(sight),
+                "up": list(up_vec),
+            },
+            modified=False,
+        )
 
     @staticmethod
     def _unit(vector: Any) -> list[float]:

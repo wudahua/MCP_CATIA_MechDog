@@ -316,8 +316,14 @@ class KnowledgeTools:
                     "is never changed by this tool, only the value)."
                 ) from error
             part.Update()
-            return (f"Parameter '{existing.Name}' already existed; value set to "
-                    f"{value}{_UNITS.get(ptype, '')} (type unchanged).")
+            msg = (f"Parameter '{existing.Name}' already existed; value set to "
+                   f"{value}{_UNITS.get(ptype, '')} (type unchanged).")
+            return success_result(
+                "catia_create_parameter",
+                msg,
+                data={"name": str(existing.Name), "type": ptype, "value": value, "existed": True},
+                modified=True,
+            )
 
         created: Any = None
         try:
@@ -367,8 +373,14 @@ class KnowledgeTools:
                 ) from error
             raise
         part.Update()
-        return (f"Parameter '{created.Name}' ({ptype}) created with value "
-                f"{value}{_UNITS.get(ptype, '')}.")
+        msg = (f"Parameter '{created.Name}' ({ptype}) created with value "
+               f"{value}{_UNITS.get(ptype, '')}.")
+        return success_result(
+            "catia_create_parameter",
+            msg,
+            data={"name": str(created.Name), "type": ptype, "value": value, "existed": False},
+            modified=True,
+        )
 
     @staticmethod
     def _discard_parameter(params: Any, param: Any, name: str) -> str:
@@ -474,10 +486,22 @@ class KnowledgeTools:
         if existing is not None:
             existing.Modify(expression)
             part.Update()
-            return f"Formula '{name}' updated: {expression}"
+            msg = f"Formula '{name}' updated: {expression}"
+            return success_result(
+                "catia_set_formula",
+                msg,
+                data={"name": str(name), "expression": expression, "updated": True},
+                modified=True,
+            )
         formula = relations.CreateFormula(name, comment, target, expression)
         part.Update()
-        return f"Formula '{formula.Name}' created on '{target.Name}': {expression}"
+        msg = f"Formula '{formula.Name}' created on '{target.Name}': {expression}"
+        return success_result(
+            "catia_set_formula",
+            msg,
+            data={"name": str(formula.Name), "target": str(target.Name), "expression": expression, "updated": False},
+            modified=True,
+        )
 
     def _list_relations(self, name_filter: str | None) -> str:
         self.conn.ensure_connected()
@@ -523,7 +547,12 @@ class KnowledgeTools:
             raise ArgumentRejected(f"No relation named '{name}'. See catia_list_relations.")
         relations.Remove(name)
         part.Update()
-        return f"Relation '{name}' deleted."
+        return success_result(
+            "catia_delete_relation",
+            f"Relation '{name}' deleted.",
+            data={"name": str(name), "deleted": True},
+            modified=True,
+        )
 
     def _create_design_table(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -559,11 +588,17 @@ class KnowledgeTools:
             rows = table.ConfigurationsNb
         except Exception:  # noqa: BLE001
             pass
-        return (
+        msg = (
             f"Design table '{table.Name}' created from '{path}' with "
             f"{len(names)} association(s): {', '.join(names)}. "
             f"Rows: {rows}. " + _TABLE_UNIT_NOTE +
             " Switch to a row with catia_apply_design_table."
+        )
+        return success_result(
+            "catia_create_design_table",
+            msg,
+            data={"name": str(table.Name), "file_path": str(path), "associations": list(names), "rows": rows},
+            modified=True,
         )
 
     def _apply_design_table(self, args: dict[str, Any]) -> str:
@@ -599,9 +634,15 @@ class KnowledgeTools:
                 f"({str(error).splitlines()[0][:110]}). The part may be in an "
                 "intermediate state - check it in CATIA."
             ) from error
-        return (
+        msg = (
             f"Design table '{name}' applied configuration {wanted} of {total}. "
             "Every associated parameter now holds that row's value; read them with "
             "catia_get_parameters. A length cell without a unit is read in metres, "
             "so a value 1000x too large means the sheet needed '30mm'."
+        )
+        return success_result(
+            "catia_apply_design_table",
+            msg,
+            data={"name": str(name), "configuration": wanted, "total_configurations": total},
+            modified=True,
         )

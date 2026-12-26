@@ -254,6 +254,7 @@ def test_an_unknown_label_key_is_refused_and_names_the_ones_it_has():
 
 def test_the_reply_says_which_language_was_used():
     _, _, reply = _frame(_Sheet())
+    reply = reply["message"]
     assert "中文" in reply or "zh" in reply, (
         "the caller has to be able to tell, from the reply alone, what "
         "language the block came out in")

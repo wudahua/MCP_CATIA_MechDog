@@ -190,7 +190,7 @@ def test_a_profile_arc_given_as_endpoints_reaches_the_arc_tool(monkeypatch):
         {"type": "line", "p1": [0, 0], "p2": [40, 0]},
         {"type": "arc", "center": [40, 20], "radius": 20,
          "p1": [40, 0], "p2": [40, 40]},
-    ], 0.05)
+    ], 0.05)["message"]
     arc = next(call for call in calls if call[0] == "arc")
     assert list(arc[2]["p1"]) == [40.0, 0.0]
     assert list(arc[2]["p2"]) == [40.0, 40.0]

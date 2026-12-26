@@ -1448,8 +1448,14 @@ class AssemblyTools:
                 note = (f" (requested '{name}' was not applied by CATIA; it kept "
                         f"'{applied}' - rename it with catia_rename_component)")
         self.conn.refresh_display()
-        return (f"New Part component created in assembly: '{new_product.Name}'"
-                f"{note}.")
+        msg = (f"New Part component created in assembly: '{new_product.Name}'"
+               f"{note}.")
+        return success_result(
+            "catia_add_new_part",
+            msg,
+            data={"component": str(new_product.Name)},
+            modified=True,
+        )
 
     @staticmethod
     def _is_product_document(doc: Any) -> bool:
@@ -1685,7 +1691,12 @@ class AssemblyTools:
         cst.Name = f"Fix.{component_name}"
 
         self.conn.refresh_display()
-        return f"Fix constraint applied to '{component_name}'"
+        return success_result(
+            "catia_fix_constraint",
+            f"Fix constraint applied to '{component_name}'",
+            data={"component": str(component_name)},
+            modified=True,
+        )
 
     def _coincidence_constraint(self, args: dict[str, Any]) -> str:
         product = self.conn.get_active_product()
@@ -1699,9 +1710,15 @@ class AssemblyTools:
         except Exception as exc:  # noqa: BLE001 - explained by _constraint_failed
             raise self._constraint_failed("Coincidence constraint", exc) from exc
         self.conn.refresh_display()
-        return (
+        msg = (
             f"Coincidence constraint created between "
             f"'{args['component1']}' and '{args['component2']}'"
+        )
+        return success_result(
+            "catia_coincidence_constraint",
+            msg,
+            data={"component1": str(args["component1"]), "component2": str(args["component2"])},
+            modified=True,
         )
 
     def _offset_constraint(self, args: dict[str, Any]) -> str:
@@ -1718,9 +1735,15 @@ class AssemblyTools:
             raise self._constraint_failed("Offset constraint", exc) from exc
 
         self.conn.refresh_display()
-        return (
+        msg = (
             f"Offset constraint: {args['offset']} mm between "
             f"'{args['component1']}' and '{args['component2']}'"
+        )
+        return success_result(
+            "catia_offset_constraint",
+            msg,
+            data={"component1": str(args["component1"]), "component2": str(args["component2"]), "offset": args["offset"]},
+            modified=True,
         )
 
     def _angle_constraint(self, args: dict[str, Any]) -> str:
@@ -1737,9 +1760,15 @@ class AssemblyTools:
             raise self._constraint_failed("Angle constraint", exc) from exc
 
         self.conn.refresh_display()
-        return (
+        msg = (
             f"Angle constraint: {args['angle']}° between "
             f"'{args['component1']}' and '{args['component2']}'"
+        )
+        return success_result(
+            "catia_angle_constraint",
+            msg,
+            data={"component1": str(args["component1"]), "component2": str(args["component2"]), "angle": args["angle"]},
+            modified=True,
         )
 
     # ---- placement matrices -------------------------------------------------
@@ -2928,10 +2957,20 @@ class AssemblyTools:
         position.SetComponents(matrix)
         self.conn.refresh_display()
 
-        return (
+        msg = (
             f"Component '{args['component_name']}' moved: "
             f"T=({args.get('tx', 0)}, {args.get('ty', 0)}, {args.get('tz', 0)}) mm, "
             f"R=({args.get('rx', 0)}, {args.get('ry', 0)}, {args.get('rz', 0)})°"
+        )
+        return success_result(
+            "catia_move_component",
+            msg,
+            data={
+                "component": str(args["component_name"]),
+                "translation": [args.get("tx", 0), args.get("ty", 0), args.get("tz", 0)],
+                "rotation_deg": [args.get("rx", 0), args.get("ry", 0), args.get("rz", 0)],
+            },
+            modified=True,
         )
 
     @staticmethod
@@ -3665,12 +3704,18 @@ class AssemblyTools:
         self.conn.refresh_display()
 
         instances = self._instances_of(product, part_number)
-        return (
+        msg = (
             f"Added {len(made)} instance(s) of '{part_number}' "
             f"({', '.join(made)}). They share one reference, so this is one part "
             f"with {len(instances)} instance(s) - {', '.join(instances)}. "
             f"Assembly now holds {products.Count} component(s) "
             f"({before} before)."
+        )
+        return success_result(
+            "catia_copy_component",
+            msg,
+            data={"part_number": str(part_number), "added": list(made), "instances": list(instances), "count": int(products.Count)},
+            modified=True,
         )
 
     @staticmethod

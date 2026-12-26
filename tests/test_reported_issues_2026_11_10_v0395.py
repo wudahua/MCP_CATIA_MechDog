@@ -159,7 +159,7 @@ def test_a_letter_outline_is_drawn_as_straight_segments_in_one_call():
     tools, factory = _stroke_tools()
     # A very angular "A": two diagonals and a crossbar.
     reply = tools._draw_strokes([[[0, 0], [5, 10], [10, 0]],
-                                 [[2, 0], [8, 0]]])
+                                 [[2, 0], [8, 0]]])["message"]
 
     assert len(factory.lines) == 3          # 2 + 1 segments, not 4 points
     assert "2 stroke(s) drawn as 3 straight line(s)" in reply
@@ -168,7 +168,7 @@ def test_a_letter_outline_is_drawn_as_straight_segments_in_one_call():
 
 def test_a_stroke_that_repeats_its_first_point_is_reported_closed():
     tools, factory = _stroke_tools()
-    reply = tools._draw_strokes([[[0, 0], [10, 0], [10, 10], [0, 0]]])
+    reply = tools._draw_strokes([[[0, 0], [10, 0], [10, 10], [0, 0]]])["message"]
     assert "1 of them closed" in reply
     assert len(factory.lines) == 3
 
@@ -226,21 +226,21 @@ def test_descending_angles_are_described_as_clockwise():
     """Reported 2026-11-10: "from 90 to 0 - swept 90 counter-clockwise", which
     describes no arc at all. 90 -> 0 is clockwise."""
     tools, factory = _arc_tools()
-    reply = tools._draw_arc(0, 0, 10, start_angle=90, end_angle=0)
+    reply = tools._draw_arc(0, 0, 10, start_angle=90, end_angle=0)["message"]
     assert "from 90° clockwise to 0°" in reply
     assert "counter-clockwise" not in reply.split("(")[0]
 
 
 def test_ascending_angles_are_described_as_counter_clockwise():
     tools, factory = _arc_tools()
-    reply = tools._draw_arc(0, 0, 10, start_angle=0, end_angle=90)
+    reply = tools._draw_arc(0, 0, 10, start_angle=0, end_angle=90)["message"]
     assert "from 0° counter-clockwise to 90°" in reply
 
 
 def test_a_major_arc_asked_for_clockwise_says_clockwise():
     tools, factory = _arc_tools()
     reply = tools._draw_arc(0, 0, 10, start_angle=0, end_angle=90,
-                            direction="cw", major=True)
+                            direction="cw", major=True)["message"]
     assert "from 0° clockwise to 90°" in reply
 
 

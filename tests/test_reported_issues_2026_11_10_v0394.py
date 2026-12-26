@@ -158,7 +158,7 @@ def test_the_split_tool_exists_and_states_the_rule_it_cannot_check():
 
 def test_a_split_reports_both_volumes_and_the_side_it_kept():
     tools, part, log = _split_part(before=100000.0, after=70000.0)
-    reply = tools._split_solid({"cutter": "Wall"})
+    reply = tools._split_solid({"cutter": "Wall"})["message"]
 
     assert log["split"] == [("ref:Wall", 0)]      # 'front' -> iSplitSide 0
     # 0.3.95 prints the half that was DISCARDED too: the description promised
@@ -179,7 +179,7 @@ def test_keep_back_is_the_other_side_value():
 
 def test_the_origin_planes_answer_to_the_aliases_the_gsd_tools_use():
     tools, part, log = _split_part()
-    reply = tools._split_solid({"cutter": "zx"})
+    reply = tools._split_solid({"cutter": "zx"})["message"]
     assert log["split"] == [("PlaneZX", 0)]
     assert "origin plane PlaneZX" in reply
 
@@ -314,7 +314,7 @@ def test_touching_bodies_are_not_refused():
     share no volume - so the check must stay one-sided or it blocks real cuts."""
     tools, part, log, _ = _bool_part(gap=0.0)
     reply = tools._boolean({"operation": "remove", "tool_body": "Tool",
-                            "target_body": "PartBody"})
+                            "target_body": "PartBody"})["message"]
     assert log["created"] == 1
     assert "Boolean 'remove'" in reply
 
@@ -322,7 +322,7 @@ def test_touching_bodies_are_not_refused():
 def test_an_unmeasurable_gap_does_not_block_the_cut():
     tools, part, log, _ = _bool_part(gap=None)
     reply = tools._boolean({"operation": "remove", "tool_body": "Tool",
-                            "target_body": "PartBody"})
+                            "target_body": "PartBody"})["message"]
     assert log["created"] == 1
     assert "Boolean 'remove'" in reply
 
@@ -333,7 +333,7 @@ def test_a_union_is_never_judged_by_distance():
     tools, part, log, _ = _bool_part(gap=50.0)
     part.ShapeFactory.AddNewAdd = part.ShapeFactory.AddNewRemove
     reply = tools._boolean({"operation": "add", "tool_body": "Tool",
-                            "target_body": "PartBody"})
+                            "target_body": "PartBody"})["message"]
     assert log["created"] == 1
     assert "Boolean 'add'" in reply
 
@@ -403,7 +403,7 @@ def _copy_tools(lands_in="Label"):
 def test_a_copy_can_be_put_in_another_body_and_says_which():
     tools, part, connector = _copy_tools(lands_in="Label")
     reply = tools._copy_sketch({"source": "Src", "plane": "xy",
-                                "target_body": "Label"})
+                                "target_body": "Label"})["message"]
     assert "in body 'Label'" in reply
     assert tools.conn.active_body is part.Bodies.Item("Label")
     assert str(part.InWorkObject.Name) == "Label"
@@ -414,7 +414,7 @@ def test_a_copy_that_landed_in_the_wrong_body_is_not_reported_as_fine():
     (measured 2026-10-26), so the body that actually holds the sketch is read."""
     tools, part, _ = _copy_tools(lands_in="PartBody")
     reply = tools._copy_sketch({"source": "Src", "plane": "xy",
-                                "target_body": "Label"})
+                                "target_body": "Label"})["message"]
     assert "WARNING" in reply
     assert "the copy is in 'PartBody' instead" in reply
 
@@ -423,7 +423,7 @@ def test_a_copy_that_landed_where_it_was_asked_says_nothing_alarming():
     """The reported bug: the geometry was right and every call warned anyway."""
     tools, part, _ = _copy_tools(lands_in="Label")
     reply = tools._copy_sketch({"source": "Src", "plane": "xy",
-                                "target_body": "Label"})
+                                "target_body": "Label"})["message"]
     assert "WARNING" not in reply
     assert "in body 'Label'" in reply
 
@@ -435,7 +435,7 @@ def test_an_unreadable_body_says_nothing_rather_than_warning():
     part.Bodies.Item("Label").Sketches = types.SimpleNamespace(
         Count=0, Item=lambda i: (_ for _ in ()).throw(RuntimeError("no")))
     reply = tools._copy_sketch({"source": "Src", "plane": "xy",
-                                "target_body": "Label"})
+                                "target_body": "Label"})["message"]
     assert "WARNING" not in reply
 
 

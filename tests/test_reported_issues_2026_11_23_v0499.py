@@ -366,7 +366,7 @@ def test_the_closed_solid_goes_into_a_new_body_not_the_one_it_closes():
 
 def test_the_reply_prints_the_volume_the_area_and_the_cog_displacement():
     tools, part, _conn = _tools()
-    reply = tools._move_body({"dx": 5})
+    reply = tools._move_body({"dx": 5})["message"]
     assert "90000.0000 -> 90000.0000" in reply
     assert "13450.0000 -> 13450.0000" in reply
     assert "centre of gravity moved (5.0000, 0.0000, 0.0000)" in reply
@@ -381,7 +381,7 @@ def test_the_source_is_hidden_and_a_hide_source_false_leaves_it_alone():
     assert part.main_body.hidden_with == 1, "SetShow(1) is the hide on this build"
 
     tools, part, _conn = _tools()
-    reply = tools._move_body({"dx": 5, "hide_source": False})
+    reply = tools._move_body({"dx": 5, "hide_source": False})["message"]
     assert part.main_body.hidden_with is None
     assert "still VISIBLE" in reply
 

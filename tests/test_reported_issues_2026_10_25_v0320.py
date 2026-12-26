@@ -62,7 +62,7 @@ def test_arc_from_two_endpoints_sweeps_the_major_way_when_asked():
     # and that arc then took a shaft down with it (reported 2026-11-01). A 240-
     # degree arc is a legitimate thing to want - it is now something you ASK for,
     # which is what this test's own name has always said.
-    reply = tools._draw_arc(0, 0, 20, p1=p1, p2=p2, direction="ccw", major=True)
+    reply = tools._draw_arc(0, 0, 20, p1=p1, p2=p2, direction="ccw", major=True)["message"]
     assert "swept 240.0000°" in reply
     assert "MAJOR" in reply
     start, end = tools._active_factory.calls[0][3:]
@@ -75,14 +75,14 @@ def test_arc_from_two_endpoints_can_be_entered_clockwise():
     tools = _sketcher_with_factory()
     p1 = [20 * math.cos(math.radians(10)), 20 * math.sin(math.radians(10))]
     p2 = [20 * math.cos(math.radians(250)), 20 * math.sin(math.radians(250))]
-    reply = tools._draw_arc(0, 0, 20, p1=p1, p2=p2, direction="cw")
+    reply = tools._draw_arc(0, 0, 20, p1=p1, p2=p2, direction="cw")["message"]
     assert "swept 120.0000°" in reply
     assert "clockwise from p1 to p2" in reply
 
 
 def test_arc_reports_a_radius_that_does_not_fit_its_endpoints():
     tools = _sketcher_with_factory()
-    reply = tools._draw_arc(0, 0, 20, p1=[25.0, 0.0], p2=[0.0, 20.0])
+    reply = tools._draw_arc(0, 0, 20, p1=[25.0, 0.0], p2=[0.0, 20.0])["message"]
     assert "off the R20 circle" in reply
     assert "5.0000 mm" in reply
 

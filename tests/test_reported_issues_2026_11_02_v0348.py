@@ -84,6 +84,7 @@ def _circ_call(tools, **extra):
 def test_the_default_direction_is_the_measured_one_and_says_so():
     tools = _circ_tools()
     reply, call = _circ_call(tools)
+    reply = reply["message"]
     # (seed, radial, angular, steps, positions, centre, axis, reversed, angle, aligned)
     assert call[9] is False, "the default must not change: it is what 0.3.42 shipped"
     assert "CLOCKWISE" in reply
@@ -93,6 +94,7 @@ def test_the_default_direction_is_the_measured_one_and_says_so():
 def test_reverse_turns_the_copies_the_other_way():
     tools = _circ_tools()
     reply, call = _circ_call(tools, reverse=True)
+    reply = reply["message"]
     assert call[9] is True, "reverse must reach CATIA's reversed-axis flag"
     assert "the other way round" in reply
 
@@ -179,7 +181,7 @@ def _user_tools(names=("绝对轴", "点.1", "点.2", "点.3")):
 def test_the_reply_counts_the_points_not_the_ignored_argument():
     tools, _ = _user_tools()
     reply = tools.execute("catia_user_pattern",
-                          {"count": 5, "sketch_name": "草图.3"})
+                          {"count": 5, "sketch_name": "草图.3"})["message"]
     # Three points and the sketch's own absolute axis make four elements: the
     # axis is not a locating point, and counting it would put the reply one out.
     assert "3 copies placed on the 3 point(s)" in reply
@@ -191,7 +193,7 @@ def test_the_reply_counts_the_points_not_the_ignored_argument():
 def test_a_matching_count_gets_no_warning():
     tools, _ = _user_tools()
     reply = tools.execute("catia_user_pattern",
-                          {"count": 3, "sketch_name": "草图.3"})
+                          {"count": 3, "sketch_name": "草图.3"})["message"]
     assert "3 copies" in reply
     assert "ignores 'count'" not in reply
 
@@ -208,7 +210,7 @@ def test_an_unreadable_sketch_says_nothing_it_cannot_prove():
     tools._get_last_sketch = lambda name: type("S", (), {
         "Name": "草图.3", "GeometricElements": _NoElements()})()
     reply = tools.execute("catia_user_pattern",
-                          {"count": 4, "sketch_name": "草图.3"})
+                          {"count": 4, "sketch_name": "草图.3"})["message"]
     assert "instances placed on the points" in reply
     assert "copies" not in reply.split("Volume")[0]
     assert "does not decide it" in reply

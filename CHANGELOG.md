@@ -2,6 +2,80 @@
 
 All notable changes to this project are documented here.
 
+## [0.4.2] — 2026-12-26 · Zero bare tools (all 165/165 tools on unified success envelopes) & permanent zero-baseline AST gate
+
+A PATCH milestone eliminating all **71 remaining `bare_tools`** (Wave 2 + Wave 3)
+so every public MCP tool returns the unified `success_result(...)` operation
+envelope, locked down by a permanent zero-baseline AST gate. Public tools:
+**165** (14 modules). `bare_tools` legacy baseline: **71 → 0**
+(`BASELINE = frozenset()`). Offline tests: **3106 → 3110** (+4). Golden live
+B30 suite: **15/15 PASS** (`230.08s`, docs `0 → 0`).
+
+### Wave 2 + Wave 3 — Remaining 71 tools migrated (`bare_tools` 71 → 0)
+
+* **Batch A (15 tools)**:
+  - `document.py` (7): `catia_new_part`, `catia_new_product`,
+    `catia_open_document`, `catia_save_document`, `catia_save_as_copy`,
+    `catia_activate_document`, `catia_close_document`
+  - `export.py` (3): `catia_export`, `catia_screenshot`, `catia_set_view`
+  - `knowledge.py` (5): `catia_create_parameter`, `catia_set_formula`,
+    `catia_delete_relation`, `catia_create_design_table`,
+    `catia_apply_design_table`
+* **Batch B (22 tools)**:
+  - `drawing.py` (10): `catia_new_drawing`, `catia_drawing_set_sheet`,
+    `catia_drawing_add_frame`, `catia_drawing_add_view`,
+    `catia_drawing_projection_view`, `catia_drawing_section_view`,
+    `catia_drawing_detail_view`, `catia_drawing_add_dimension`,
+    `catia_drawing_add_text`, `catia_drawing_add_table`
+  - `assembly.py` (7): `catia_add_new_part`, `catia_copy_component`,
+    `catia_move_component`, `catia_fix_constraint`,
+    `catia_coincidence_constraint`, `catia_offset_constraint`,
+    `catia_angle_constraint`
+  - `gsd.py` (5): `catia_gsd_create_geoset`, `catia_gsd_set_active_geoset`,
+    `catia_gsd_splines`, `catia_gsd_close_surface`, `catia_gsd_thick_surface`
+* **Batch C (14 tools)**:
+  - `sketcher/__init__.py` (13): `catia_create_sketch`, `catia_sketch_copy`,
+    `catia_sketch_line`, `catia_sketch_profile`, `catia_sketch_rectangle`,
+    `catia_sketch_circle`, `catia_sketch_ellipse`, `catia_sketch_arc`,
+    `catia_sketch_point`, `catia_sketch_constraint`,
+    `catia_set_constraint_value`, `catia_sketch_edit`,
+    `catia_sketch_delete_element`
+  - `sketcher/strokes.py` (1): `catia_sketch_strokes`
+* **Batch D (20 tools)**:
+  - `part_design.py` (20): `catia_pad`, `catia_edit_pad`, `catia_shaft`,
+    `catia_groove`, `catia_fillet` (via `_fillet_impl` + `_wrap_ok`),
+    `catia_chamfer` (via `_wrap_ok`), `catia_hole`, `catia_rect_pattern`,
+    `catia_circ_pattern` (via `_circ_pattern_many` + `_wrap_ok`),
+    `catia_user_pattern`, `catia_mirror`, `catia_shell`, `catia_draft`,
+    `catia_thickness`, `catia_solid_loft`, `catia_move_body`,
+    `catia_reorder_feature`, `catia_set_visibility`, `catia_boolean`,
+    `catia_split_solid`
+* All existing human-readable reply strings are preserved verbatim inside
+  `message`.
+
+### Envelope unwrapping helper & internal callers
+
+* **`catia_mcp/results.py`**: added `envelope_message(result: Any) -> str` to
+  unwrap both plain strings and `success_result` dicts cleanly.
+* Unwrapped internal chained callers in `document.py` (`_new_part`,
+  `_new_product`), `sheetmetal.py` (`_new_sheetmetal`), `blueprint.py`,
+  `diagnostics.py`, `gsd.py` (`catia_boolean`, `catia_solid_loft`), and
+  `sketcher/__init__.py` (`_draw_centered_rectangle`, `_draw_text` calling
+  `_draw_strokes`).
+
+### Permanent zero-baseline AST gate & tests
+
+* `tests/test_server_gate_offline_tools_2026_12_12.py`: tightened to
+  `BASELINE: frozenset[str] = frozenset()` (**0 / 165** bare tools across all
+  14 modules).
+* Updated existing offline tests solely at call sites (`["message"]` unwraps or
+  `_fillet_impl` / `msg = (` source inspection) with zero weakened assertions.
+* Added `tests/test_zero_bare_tools_2026_12_26.py` (4 tests covering the
+  permanent zero-baseline gate, Wave 2/3 `structuredContent` envelopes through
+  `CATIAMCPServer._execute_tool`, `$sk.data.sketch_name` /
+  `$pad.data.feature_name` planner chaining, and `envelope_message`
+  compatibility).
+
 ## [0.4.1] — 2026-12-26 · Wave 1B structured envelopes (32 tools), 15-scenario Golden Suite, B30 fillet/export fixes & v0.4+ workflow guide
 
 A PATCH milestone completing Wave 1B structured success envelopes, expanding

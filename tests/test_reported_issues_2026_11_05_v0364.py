@@ -200,7 +200,7 @@ def test_a_working_dimension_still_returns_its_name():
     view = _View()
     tools._find_view = lambda name: view  # type: ignore[assignment]
     reply = tools._add_dimension({"type": "distance", "element_index_1": 2,
-                                  "element_index_2": 3})
+                                  "element_index_2": 3})["message"]
     assert "Dimension 1" in reply
     assert view.activated, "Dimensions.Add needs the view active (measured)"
 

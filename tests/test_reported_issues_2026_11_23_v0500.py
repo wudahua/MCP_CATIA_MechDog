@@ -194,7 +194,7 @@ def test_an_index_outside_the_body_is_out_of_range():
 
 def test_asking_for_the_current_order_is_a_success_not_a_refusal():
     tools, _part = _tools()
-    reply = tools._reorder_feature({"feature": "凸台.1", "index": 1})
+    reply = tools._reorder_feature({"feature": "凸台.1", "index": 1})["message"]
     assert "already at position 1 of 3" in reply
     assert "Nothing was changed" in reply
 
@@ -202,7 +202,7 @@ def test_asking_for_the_current_order_is_a_success_not_a_refusal():
 def test_moving_a_feature_before_its_own_successor_is_also_a_no_op():
     """'before 凹槽.1' for 凸台.1 is where it already is - not a move."""
     tools, _part = _tools()
-    reply = tools._reorder_feature({"feature": "凸台.1", "before": "凹槽.1"})
+    reply = tools._reorder_feature({"feature": "凸台.1", "before": "凹槽.1"})["message"]
     assert "already at position 1 of 3" in reply
 
 
@@ -241,7 +241,7 @@ def test_the_refusal_offers_the_three_routes_that_do_work():
 def test_force_reports_no_ordering_member_and_says_the_verdict_stands():
     tools, part = _tools()
     reply = tools._reorder_feature({"feature": "凹槽.1", "index": 1,
-                                    "force": True})
+                                    "force": True})["message"]
     assert "Body.Shapes: 5 member(s)" in reply
     assert "cannot be moved on this build" in reply
     assert part.updated == []
@@ -257,7 +257,7 @@ def test_insert_hybrid_shape_is_named_and_excluded_not_counted():
     """
     tools, _part = _tools()
     reply = tools._reorder_feature({"feature": "凹槽.1", "index": 1,
-                                    "force": True})
+                                    "force": True})["message"]
     assert "Body: 3 member(s), ordering: NONE (not InsertHybridShape:" in reply
     assert "refuses a solid" in reply
     assert "an existing feature cannot be moved on this build" in reply
@@ -275,7 +275,7 @@ def test_a_name_that_merely_CONTAINS_the_letters_is_not_an_ordering_member():
     part.Bodies.Item(1).Shapes._oleobj_ = _Ole(
         ["Item", "Count", "Remove", "Remove2", "OrderedGeometricalSets"])
     reply = tools._reorder_feature({"feature": "凹槽.1", "index": 1,
-                                    "force": True})
+                                    "force": True})["message"]
     assert "Body.Shapes: 5 member(s), ordering: NONE" in reply
     assert "cannot be moved on this build" in reply
 
@@ -286,7 +286,7 @@ def test_force_notices_when_an_ordering_member_has_appeared():
     part.Bodies.Item(1).Shapes._oleobj_ = _Ole(
         ["Item", "Count", "_NewEnum", "GetBoundary", "MoveFeature"])
     reply = tools._reorder_feature({"feature": "凹槽.1", "index": 1,
-                                    "force": True})
+                                    "force": True})["message"]
     assert "MoveFeature" in reply
     assert "may have changed" in reply, (
         "a member that exists but is not implemented must be reported as such, "

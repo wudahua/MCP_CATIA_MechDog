@@ -123,7 +123,7 @@ def test_three_rings_become_three_splines_and_are_checked_by_name():
     tools, calls = _tools(names={"S01", "S02", "S03"})
     reply = tools.execute("catia_gsd_splines", {"entries": [
         _entry("S01", closed=True), _entry("S02", closed=True),
-        _entry("S03", closed=True)]})
+        _entry("S03", closed=True)]})["message"]
     assert [call["name"] for call in calls] == ["S01", "S02", "S03"]
     assert all(call["closed"] for call in calls)
     assert "Built 3 spline(s) in one call" in reply
@@ -148,7 +148,7 @@ def test_a_tree_that_cannot_confirm_a_name_says_what_it_verified():
     """
     tools, _ = _tools(names={"S01", "S03"})
     reply = tools.execute("catia_gsd_splines", {"entries": [
-        _entry("S01"), _entry("S02"), _entry("S03")]})
+        _entry("S01"), _entry("S02"), _entry("S03")]})["message"]
     assert "2 of 3 could be found" in reply
     assert "MISSING: 'S02'" in reply
 
@@ -159,7 +159,7 @@ def test_a_closed_ring_that_repeats_its_start_loses_the_repeat_and_says_so():
     tools, calls = _tools(names={"R01"})
     reply = tools.execute("catia_gsd_splines",
                           {"entries": [{"name": "R01", "points": ring,
-                                        "closed": True}]})
+                                        "closed": True}]})["message"]
     assert len(calls[0]["points"]) == 4, "the repeated closing point was dropped"
     assert "1 closing point(s)" in reply
     assert "'R01' (4 point(s), closed)" in reply, "the reply counts what is ON the curve"

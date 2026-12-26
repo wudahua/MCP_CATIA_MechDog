@@ -173,7 +173,7 @@ def test_groove_zero_removal_reports_when_rollback_failed() -> None:
 
 def test_groove_success_still_reports_the_removed_volume() -> None:
     tools = _groove_tools(100.0, 80.0)
-    text = tools._groove({"axis": "horizontal"})
+    text = tools._groove({"axis": "horizontal"})["message"]
     assert "Groove created" in text
     assert "Removed 20.0 mm3" in text
 

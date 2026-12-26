@@ -254,7 +254,7 @@ def test_allow_overcut_is_only_passed_when_it_is_true():
     """
     import inspect
 
-    source = inspect.getsource(_tools().__class__._fillet)
+    source = inspect.getsource(_tools().__class__._fillet_impl)
     assert 'extra = {"allow_overcut": True} if args.get("allow_overcut") else {}' in source
     assert "**extra" in source
 

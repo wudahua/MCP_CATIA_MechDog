@@ -71,7 +71,7 @@ REPORTED_ARC = {
 def test_the_reporter_arc_is_drawn_and_the_split_is_reported():
     tools = _Recorder()
 
-    reply = tools._draw_profile([REPORTED_ARC])
+    reply = tools._draw_profile([REPORTED_ARC])["message"]
 
     assert [call[0] for call in tools.calls] == ["arc"], (
         "0.000107 mm of split must not stop the draw")
@@ -106,7 +106,7 @@ def test_radius_tolerance_mm_lets_a_deliberate_split_through():
         "direction": "ccw", "radius_tolerance_mm": 1.0,
     }
 
-    reply = tools._draw_profile([wide])
+    reply = tools._draw_profile([wide])["message"]
 
     assert [call[0] for call in tools.calls] == ["arc"]
     assert "0.500000" in reply
@@ -121,7 +121,7 @@ OPEN_V = [
 def test_pending_curves_explains_the_loose_ends_instead_of_calling_it_open():
     tools = _Recorder()
 
-    reply = tools._draw_profile(OPEN_V, pending_curves=1)
+    reply = tools._draw_profile(OPEN_V, pending_curves=1)["message"]
 
     assert "WARNING" not in reply and "NOT CLOSED" not in reply
     assert "NOT a closure verdict" in reply
@@ -131,7 +131,7 @@ def test_pending_curves_explains_the_loose_ends_instead_of_calling_it_open():
 def test_a_pending_count_too_small_still_warns_and_says_what_remains():
     tools = _Recorder()
 
-    reply = tools._draw_profile(OPEN_V, pending_curves=0)
+    reply = tools._draw_profile(OPEN_V, pending_curves=0)["message"]
 
     assert "WARNING: NOT CLOSED" in reply
     assert "2 of 4" in reply
@@ -146,7 +146,7 @@ def test_ends_that_meet_geometry_already_in_the_sketch_count_as_joined():
         ],
     }
 
-    reply = tools._draw_profile(OPEN_V)
+    reply = tools._draw_profile(OPEN_V)["message"]
 
     assert "WARNING" not in reply, (
         "the spline drawn by its own call closes both ends of this profile")

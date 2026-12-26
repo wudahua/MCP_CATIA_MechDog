@@ -211,7 +211,7 @@ def test_save_as_overwrites_when_told_to(monkeypatch, tmp_path):
     path = tmp_path / "existing.CATPart"
     path.write_bytes(b"x" * 10)
     monkeypatch.setattr(dialogs, "save_as", lambda doc, target: str(path))
-    reply = tools._save_document(str(path), overwrite=True)
+    reply = tools._save_document(str(path), overwrite=True)["message"]
     assert "replaced the existing file" in reply
 
 

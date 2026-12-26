@@ -84,7 +84,7 @@ def test_isometric_reads_back_normalised_and_is_not_an_ignored_put():
     the Put - a correct picture labelled as a fake one.
     """
     tools, _ = _export(_ISO_READBACK)
-    reply = tools.execute("catia_set_view", {"view": "isometric"})
+    reply = tools.execute("catia_set_view", {"view": "isometric"})["message"]
     assert "the camera took them" in reply
     assert "NOT the direction asked for" not in reply
     assert "sight is 0.00 deg" in reply
@@ -94,7 +94,7 @@ def test_a_non_unit_direction_is_not_an_ignored_put_either():
     """Reproduction B: [0.45, 1, -0.18] -> [0.4049, 0.8999, -0.162], 0.00 deg."""
     tools, _ = _export([0.4049, 0.8999, -0.162, 0.0665, 0.1477, 0.9868])
     reply = tools.execute("catia_set_view",
-                          {"direction": [0.45, 1.0, -0.18], "up": [0, 0, 1]})
+                          {"direction": [0.45, 1.0, -0.18], "up": [0, 0, 1]})["message"]
     assert "the camera took them" in reply
     assert "0.00 deg" in reply
 
@@ -104,7 +104,7 @@ def test_the_up_vector_is_squared_to_the_sight_before_it_is_compared():
     a different view, it is the same view in CATIA's normal form."""
     tools, _ = _export([0.4049, 0.8999, -0.162, 0.0665, 0.1477, 0.9868])
     reply = tools.execute("catia_set_view",
-                          {"direction": [0.45, 1.0, -0.18], "up": [0, 0, 1]})
+                          {"direction": [0.45, 1.0, -0.18], "up": [0, 0, 1]})["message"]
     assert "squares the up vector to the sight" in reply
     assert "[0.0, 0.0, 1.0]" in reply, "the request is echoed as it was given"
     assert "the camera took them" in reply
@@ -114,7 +114,7 @@ def test_a_camera_that_really_looks_somewhere_else_is_still_reported():
     """The guard must not become a rubber stamp: a 90 degree difference is a
     different view and has to say so."""
     tools, _ = _export([0.0, 0.0, -1.0, 0.0, 1.0, 0.0])
-    reply = tools.execute("catia_set_view", {"view": "front"})
+    reply = tools.execute("catia_set_view", {"view": "front"})["message"]
     assert "NOT the direction asked for" in reply
     assert "90.00 deg" in reply
     assert "not a normalisation difference" in reply
@@ -125,10 +125,10 @@ def test_the_angle_thresholds_are_the_documented_ones():
     rounding of the normalisation, fifteen is a different camera."""
     tools, _ = _export([0.0, 0.99999, 0.0044, 0.0, 0.0044, 0.99999])  # ~0.25 deg
     assert "the camera took them" in tools.execute("catia_set_view",
-                                                   {"view": "front"})
+                                                   {"view": "front"})["message"]
     tools, _ = _export([0.0, 0.9962, 0.0872, 0.0, -0.0872, 0.9962])  # 5 deg
     assert "NOT the direction asked for" in tools.execute("catia_set_view",
-                                                          {"view": "front"})
+                                                          {"view": "front"})["message"]
 
 
 # ── 2. a batch deletes names first and updates ONCE ────────────────────────

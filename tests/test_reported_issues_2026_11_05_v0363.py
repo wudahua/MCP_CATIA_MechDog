@@ -144,7 +144,7 @@ def test_text_that_is_not_a_boolean_is_refused_not_guessed(value):
 def test_applying_a_row_sets_the_configuration_and_updates():
     tools, part = _tools(relations={"DT1": _Table("DT1", rows=3)})
     reply = tools.execute("catia_apply_design_table",
-                          {"name": "DT1", "configuration": 2})
+                          {"name": "DT1", "configuration": 2})["message"]
     assert part.Relations.Item("DT1").Configuration == 2
     assert part.updates == 1
     assert "2 of 3" in reply
@@ -191,7 +191,7 @@ def test_an_unknown_table_points_at_the_listing():
 def test_the_apply_reply_carries_the_unit_warning():
     tools, _part = _tools(relations={"DT1": _Table("DT1", rows=2)})
     reply = tools.execute("catia_apply_design_table",
-                          {"name": "DT1", "configuration": 1})
+                          {"name": "DT1", "configuration": 1})["message"]
     assert "1000x" in reply or "metres" in reply.lower(), (
         "a length column without a unit multiplies by 1000; the reply has to say so")
 

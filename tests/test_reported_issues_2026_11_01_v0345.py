@@ -74,7 +74,7 @@ def test_new_part_still_works_when_the_path_is_free():
     tools.conn.part_of = lambda doc: SimpleNamespace(Name="Part1")
     tools.conn.part_of = lambda doc: SimpleNamespace(Name="Part1")
     tools._save_document = lambda path=None, overwrite=False: f"Document saved as: {path}"
-    reply = tools._new_part("P05", r"C:\work\P05.CATPart")
+    reply = tools._new_part("P05", r"C:\work\P05.CATPart")["message"]
     assert "Created new Part document" in reply
     assert tools.conn.documents.Count == 1
 
@@ -115,7 +115,7 @@ def test_the_arc_from_the_report_takes_the_short_way():
     tools, factory = _arc_tools()
     c = (20 * math.cos(math.radians(-71.0402)), 20 * math.sin(math.radians(-71.0402)))
     d = (20 * math.cos(math.radians(-75.4285)), 20 * math.sin(math.radians(-75.4285)))
-    reply = tools._draw_arc(0.0, 0.0, 20.0, p1=list(c), p2=list(d), direction="ccw")
+    reply = tools._draw_arc(0.0, 0.0, 20.0, p1=list(c), p2=list(d), direction="ccw")["message"]
     _, _, _, start, end = factory.calls[0]
     assert math.degrees(end - start) == pytest.approx(4.3883, abs=1e-3)
     assert "SHORT way round" in reply
@@ -127,7 +127,7 @@ def test_major_true_still_gives_the_long_arc():
     tools, factory = _arc_tools()
     p1 = [20 * math.cos(math.radians(10)), 20 * math.sin(math.radians(10))]
     p2 = [20 * math.cos(math.radians(250)), 20 * math.sin(math.radians(250))]
-    reply = tools._draw_arc(0.0, 0.0, 20.0, p1=p1, p2=p2, direction="ccw", major=True)
+    reply = tools._draw_arc(0.0, 0.0, 20.0, p1=p1, p2=p2, direction="ccw", major=True)["message"]
     _, _, _, start, end = factory.calls[0]
     assert math.degrees(end - start) == pytest.approx(240.0, abs=1e-6)
     assert "MAJOR" in reply
@@ -147,7 +147,7 @@ def test_a_half_circle_is_drawn_as_written_and_says_so():
     tools, factory = _arc_tools()
     p1 = [20.0, 0.0]
     p2 = [-20.0, 0.0]
-    reply = tools._draw_arc(0.0, 0.0, 20.0, p1=p1, p2=p2, direction="ccw")
+    reply = tools._draw_arc(0.0, 0.0, 20.0, p1=p1, p2=p2, direction="ccw")["message"]
     _, _, _, start, end = factory.calls[0]
     assert math.degrees(end - start) == pytest.approx(180.0, abs=1e-6)
     assert "direction decides nothing here" not in reply
@@ -158,7 +158,7 @@ def test_a_half_circle_is_drawn_as_written_and_says_so():
     assert "bulging to (0.0000, 20.0000)" in reply
 
     other, other_factory = _arc_tools()
-    other_reply = other._draw_arc(0.0, 0.0, 20.0, p1=p1, p2=p2, direction="cw")
+    other_reply = other._draw_arc(0.0, 0.0, 20.0, p1=p1, p2=p2, direction="cw")["message"]
     assert "bulging to (0.0000, -20.0000)" in other_reply
 
 

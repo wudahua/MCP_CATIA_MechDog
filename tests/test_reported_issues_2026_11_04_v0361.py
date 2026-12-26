@@ -219,7 +219,7 @@ def _thick(fail_first: bool, succeed_on_retry: bool):
 
 def test_a_thick_surface_retries_once_before_it_reports_a_failure():
     tools, factory = _thick(fail_first=True, succeed_on_retry=True)
-    message = tools._thick_surface({"surface": "S", "thickness1": 0.3})
+    message = tools._thick_surface({"surface": "S", "thickness1": 0.3})["message"]
     assert factory.attempts == 2, "one retry, not none and not three"
     assert "SECOND attempt" in message
     assert "session-sensitive" in message

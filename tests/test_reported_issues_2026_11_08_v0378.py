@@ -232,7 +232,7 @@ def test_open_of_the_requested_file_is_a_success(monkeypatch, tmp_path):
     target = tmp_path / "part.CATPart"
     tools = _open_tools(str(target).replace("\\", "/"))
 
-    reply = tools._open_document(str(target))
+    reply = tools._open_document(str(target))["message"]
 
     assert reply.startswith("Opened document:")
 
@@ -276,7 +276,7 @@ def _gsd_tools(parent_raises: bool = False):
 
 def test_a_geometrical_set_can_be_created_inside_another():
     tools, created, root = _gsd_tools()
-    reply = tools._create_geoset({"name": "INNER", "parent": "OUTER"})
+    reply = tools._create_geoset({"name": "INNER", "parent": "OUTER"})["message"]
 
     assert root.HybridBodies.Count == 1
     assert created and created[0].Name == "INNER"

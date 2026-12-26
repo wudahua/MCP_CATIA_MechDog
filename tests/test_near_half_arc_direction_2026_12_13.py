@@ -117,7 +117,7 @@ def test_the_reply_opens_with_half_circle_on_a_near_half_arc() -> None:
     tools._note_ends = lambda *a, **k: None           # type: ignore[assignment]
     tools._note_element = lambda *a, **k: None        # type: ignore[assignment]
 
-    reply = tools._draw_arc(CX, CY, R, p1=list(P1), p2=list(P2), direction="ccw")
+    reply = tools._draw_arc(CX, CY, R, p1=list(P1), p2=list(P2), direction="ccw")["message"]
     assert "HALF CIRCLE" in reply
     assert "decided WHICH half" in reply
     # The apex the report wanted, so the reader can check the half themselves.
@@ -143,6 +143,6 @@ def test_a_deep_major_arc_still_states_the_short_way() -> None:
     tools._note_element = lambda *a, **k: None        # type: ignore[assignment]
 
     reply = tools._draw_arc(0.0, 0.0, 10.0, start_angle=10.0, end_angle=191.0,
-                            direction="ccw")
+                            direction="ccw")["message"]
     assert "SHORT way round" in reply
     assert "HALF CIRCLE" not in reply

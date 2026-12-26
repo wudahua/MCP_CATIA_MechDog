@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.4.1
+# MCP_CATIA_MechDog 0.4.2
 
-![version](https://img.shields.io/badge/version-0.4.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.4.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.4.1**（2026-12-26 PATCH，公开工具 165 / 14 组，离线测试 3106，B30 真机黄金套件 15/15 PASS）。在 v0.4.0 三阶段骨架之上：① 完成 **Wave 1B** 结构化成功信封迁移，将 **32 个**查询/检查/测量工具迁至 `success_result(...)`（`bare_tools` 基线 `103 → 71`，`appearance`/`blueprint`/`diagnostics`/`sheetmetal`/`measurement` 5 模块达成 **0 裸文本**），`success_result` 支持 `warnings` 且 `catia_run_plan` 自动透传与解包；② 扩充真机黄金套件至 **15 场景**（`scripts/golden_suite.py`，B30 实测 15/15 PASS），并修复 2 个真机缺陷：`catia_fillet` 单边路径透传/执行 `overcut_budget_mm3`，`catia_export` 补齐 `dxf`/`pdf` 枚举并增加全格式落盘非空校验（B30 `CATDrawing` PDF 导出静默无文件时报错 `EXPORT_FILE_MISSING`）；③ 在 `README.md` / `README.en.md` 新增 `v0.4+` 实战工作流速览。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.4.1)
+当前正式版 **0.4.2**（2026-12-26 PATCH，公开工具 165 / 14 组，离线测试 3110，B30 真机黄金套件 15/15 PASS，全仓 **0 bare tools**）：将剩余 **71 个**工具（Wave 2 + Wave 3）全部迁至统一 `success_result(...)` 操作信封，全仓 14 模块 / 165 工具达成 **0 裸文本** 并启用永久零基线 AST 门禁（`BASELINE = frozenset()`）；新增 `envelope_message(...)` 统一解包内部链式调用；新增 `tests/test_zero_bare_tools_2026_12_26.py` 并在零削弱前提下同步既有测试。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.4.2)
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
@@ -145,7 +145,7 @@ $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
 `catia_server_info` 会在 `data.catia` 中回显 `connection_attempted: false` 与当前生效的 `profile`。
 
 ### 2. `catia_run_plan` 步骤输出引用 + 统一成功信封
-Wave 1A/1B 已将高频查询、测量与诊断工具统一迁至 `success_result` 操作信封（`ok` / `code` / `message` / `data` / `effects`；遗留 `bare_tools` 基线已从 **111 → 71**）。计划步骤可直接通过 `$<step_id>.data.<path>`、 `$<step_id>.created.0`、 `$<step_id>.result` 引用上游产出，告别中英文特征名硬编码：
+全仓 **165/165** 个公开工具现已全部返回统一的 `success_result` 操作信封（`ok` / `code` / `message` / `data` / `effects`；遗留 `bare_tools` 基线从 **111 → 0**，并由永久零基线 AST 门禁锁定）。计划步骤可直接通过 `$<step_id>.data.<path>`、 `$<step_id>.created.0`、 `$<step_id>.result` 引用上游产出，告别中英文特征名硬编码：
 ```jsonc
 {
   "steps": [

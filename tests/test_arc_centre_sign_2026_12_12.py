@@ -106,7 +106,7 @@ def test_repair_centre_draws_that_arc_at_the_mirrored_centre():
     tools = _Recorder()
     repaired = dict(WIDE_ARC, repair_centre=True)
 
-    reply = tools._draw_profile([repaired])
+    reply = tools._draw_profile([repaired])["message"]
 
     arcs = [call for call in tools.calls if call[0] == "arc"]
     assert len(arcs) == 1

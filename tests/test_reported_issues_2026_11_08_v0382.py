@@ -154,7 +154,7 @@ def test_copy_replays_every_element_and_records_the_copy_again(monkeypatch):
                         staticmethod(lambda factory, element: replayed.append(element)))
     monkeypatch.setattr(tools, "_note_element", lambda **kw: noted.append(kw))
 
-    reply = tools._copy_sketch({"source": "A", "plane": "xy", "offset": [5, 5]})
+    reply = tools._copy_sketch({"source": "A", "plane": "xy", "offset": [5, 5]})["message"]
 
     assert len(replayed) == 2
     assert replayed[0] == {"kind": "line", "x1": 5, "y1": 5, "x2": 15, "y2": 5}
@@ -365,7 +365,7 @@ def test_a_first_save_is_staged_whatever_the_folder_looks_like(monkeypatch):
     # The reported shape: ASCII ancestor CONTAINING A SPACE, Chinese subfolder,
     # ASCII file name. Under the old rule this is the case that failed.
     target = "F:/WokrBuddy Catia Space/\u996e\u6599\u74f6/part.CATPart"
-    reply = tools._save_document(target)
+    reply = tools._save_document(target)["message"]
 
     assert len(saved) == 2                     # staging, then the target
     assert os.path.basename(saved[0]).isascii()
@@ -387,7 +387,7 @@ def test_the_staged_reply_still_says_whether_the_file_was_replaced(monkeypatch):
     monkeypatch.setattr(document_module.dialogs, "save_as",
                         lambda doc, path, *a, **k: str(path))
 
-    reply = tools._save_document("F:/out/part.CATPart", overwrite=True)
+    reply = tools._save_document("F:/out/part.CATPart", overwrite=True)["message"]
     assert "replaced the existing file" in reply
     assert "12.3 KB" in reply
 
@@ -405,7 +405,7 @@ def test_a_refused_staging_file_still_falls_through_to_the_direct_save(monkeypat
 
     monkeypatch.setattr(document_module.dialogs, "save_as", fake_save_as)
     target = "F:/out/part.CATPart"
-    reply = tools._save_document(target)
+    reply = tools._save_document(target)["message"]
 
     assert saved[0] != target                    # staging tried first
     assert saved[1] == target                    # then the caller's path

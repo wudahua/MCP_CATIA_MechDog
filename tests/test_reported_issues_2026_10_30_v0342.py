@@ -86,12 +86,13 @@ def test_the_last_argument_of_the_pattern_call_rotates_the_copies():
     assert call[4] == pytest.approx(45.0)
     assert call[-1] is True, "radius_aligned must default to True: it is the flag " \
                             "that makes a copy turn with the pattern"
-    assert "rotated with the pattern" in reply
+    assert "rotated with the pattern" in reply["message"]
 
 
 def test_translation_only_is_available_and_says_so():
     tools, _ = _tools()
     reply, call = _call(tools, radius_aligned=False)
+    reply = reply["message"]
     assert call[-1] is False
     assert "NOT rotated" in reply
     assert "radius_aligned=true" in reply

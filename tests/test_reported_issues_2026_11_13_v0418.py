@@ -312,7 +312,7 @@ def _fixture(tmp_path):
 def test_all_unmodified_closes_the_one_document_that_is_safe(tmp_path):
     tools, docs = _fixture(tmp_path)
 
-    reply = tools._close_document(all_unmodified=True)
+    reply = tools._close_document(all_unmodified=True)["message"]
 
     assert docs["unmodified"].closed is True
     # Every refusal is named with its reason, not silently skipped.
@@ -337,7 +337,7 @@ def test_a_never_saved_document_is_not_unmodified_just_because_catia_says_so(tmp
     docs.extend([fresh, active])
     tools = _Documents(docs, active)
 
-    reply = tools._close_document(all_unmodified=True)
+    reply = tools._close_document(all_unmodified=True)["message"]
 
     assert fresh.closed is False
     assert "there were none" in reply
@@ -372,7 +372,7 @@ def test_a_document_whose_saved_flag_cannot_be_read_is_left_alone(tmp_path):
     docs.extend([mute, active])
     tools = _Documents(docs, active)
 
-    reply = tools._close_document(all_unmodified=True)
+    reply = tools._close_document(all_unmodified=True)["message"]
 
     assert mute.closed is False
     assert "'Saved' not readable" in reply

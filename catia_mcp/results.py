@@ -408,6 +408,13 @@ def reject_validation(*, tool: str, message: str, code: str,
     return payload
 
 
+def envelope_message(result: Any) -> str:
+    """Extract the human-readable message from an operation envelope or raw text."""
+    if isinstance(result, dict) and "message" in result:
+        return str(result["message"])
+    return str(result)
+
+
 def success_result(
     tool: str,
     message: str,

@@ -249,7 +249,7 @@ def test_set_view_retries_once_on_mismatch_and_succeeds():
         ([0.0, 0.9, 0.4359], [0.0, -0.4359, 0.9]),  # ~25 deg off
         ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),         # exact on retry
     ])
-    reply = tools.execute("catia_set_view", {"view": "front"})
+    reply = tools.execute("catia_set_view", {"view": "front"})["message"]
     assert len(vp.puts) == 2
     assert viewer.reframed == 2
     assert "retried once and the camera matched" in reply

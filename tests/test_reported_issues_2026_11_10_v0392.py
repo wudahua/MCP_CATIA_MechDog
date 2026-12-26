@@ -76,7 +76,7 @@ def test_a_pathless_document_never_reaches_a_bare_save(monkeypatch):
     monkeypatch.setattr(document_module.dialogs, "save_as",
                         lambda d, path, *a, **k: staged.append(str(path)) or str(path))
 
-    reply = tools._new_part(None, TARGET)
+    reply = tools._new_part(None, TARGET)["message"]
 
     assert bare == []                                  # never a bare Save
     assert len(staged) == 2                            # temp file, then the target
@@ -99,7 +99,7 @@ def test_a_same_file_document_that_reports_a_path_still_takes_the_bare_save(
     monkeypatch.setattr(document_module.dialogs, "save",
                         lambda d, tries=3: bare.append("Save") or d.Name)
 
-    reply = tools._new_part(None, TARGET)
+    reply = tools._new_part(None, TARGET)["message"]
 
     assert bare == ["Save"]
     assert reply.startswith("Created new Part document")
@@ -159,7 +159,7 @@ def test_a_document_with_a_path_takes_the_direct_saveas(monkeypatch):
     monkeypatch.setattr(document_module.dialogs, "save_as",
                         lambda d, path, *a, **k: saved.append(str(path)) or str(path))
 
-    reply = tools._new_part(None, TARGET)
+    reply = tools._new_part(None, TARGET)["message"]
 
     assert saved == [TARGET]
     decision = [s for s in tools._save_trace if s["step"] == "route_decision"][0]

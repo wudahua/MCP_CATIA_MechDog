@@ -74,7 +74,7 @@ def test_open_still_accepts_an_ascii_name_in_a_chinese_folder():
     conn, opened = _conn()
     tools = DocumentTools(connection=None)
     tools.conn = conn
-    reply = tools._open_document(r"F:\catia_probe\中文目录\probe_ascii.CATPart")
+    reply = tools._open_document(r"F:\catia_probe\中文目录\probe_ascii.CATPart")["message"]
     assert opened and "Opened document" in reply
 
 

@@ -290,7 +290,7 @@ def test_set_sheet_reports_the_size_catia_gives_not_the_one_asked_for():
     sheet = _Sheet(paper_size=5, width=420.0, height=297.0)
     tools = _tools(sheet)
     reply = tools.execute("catia_drawing_set_sheet",
-                          {"paper": "A3", "orientation": "landscape"})
+                          {"paper": "A3", "orientation": "landscape"})["message"]
     assert "A3 420 x 297 mm landscape" in reply
     assert "read back from CATIA" in reply
 
@@ -298,7 +298,7 @@ def test_set_sheet_reports_the_size_catia_gives_not_the_one_asked_for():
 def test_a_custom_sheet_says_it_has_no_width_instead_of_crashing():
     sheet = _Sheet(paper_size=13, no_width=True)
     tools = _tools(sheet)
-    reply = tools.execute("catia_drawing_set_sheet", {})
+    reply = tools.execute("catia_drawing_set_sheet", {})["message"]
     assert "will not report a width" in reply
     assert "GetPaperWidth" in reply
 
@@ -399,7 +399,7 @@ def test_a_refused_border_says_so_instead_of_returning_nothing_drawn():
 def test_a_failed_merge_is_reported_not_swallowed():
     sheet = _Sheet(fail_merge=True)
     tools = _tools(sheet)
-    reply = tools.execute("catia_drawing_add_frame", _frame_args())
+    reply = tools.execute("catia_drawing_add_frame", _frame_args())["message"]
     assert "NOT EVERYTHING TOOK" in reply
     assert "merge" in reply
 
@@ -407,7 +407,7 @@ def test_a_failed_merge_is_reported_not_swallowed():
 def test_the_reply_states_the_drawing_area():
     sheet = _Sheet()
     tools = _tools(sheet)
-    reply = tools.execute("catia_drawing_add_frame", _frame_args())
+    reply = tools.execute("catia_drawing_add_frame", _frame_args())["message"]
     assert "x 20..410" in reply and "y 10..287" in reply, (
         "views are placed by coordinates, and one landed on the border in the "
         "A3 acceptance run - the area is the number the caller needs")

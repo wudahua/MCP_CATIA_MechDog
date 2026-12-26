@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from catia_mcp.results import ArgumentRejected
+from catia_mcp.results import ArgumentRejected, success_result
 
 
 class SketcherStrokesMixin:
@@ -127,11 +127,17 @@ class SketcherStrokesMixin:
         xs = [x for points in cleaned for x, _ in points]
         ys = [y for points in cleaned for _, y in points]
         closed = sum(1 for points in cleaned if points[0] == points[-1])
-        return (
+        msg = (
             f"{len(cleaned)} stroke(s) drawn as {segments} straight line(s)"
             + (" as construction geometry" if construction else "")
             + f", covering X {min(xs):g}..{max(xs):g} and Y {min(ys):g}..{max(ys):g} mm"
             + (f"; {closed} of them closed" if closed else "")
             + ". A stroke that repeats its first point is closed; nothing was "
             "smoothed, so corners stay corners."
+        )
+        return success_result(
+            "catia_sketch_strokes",
+            msg,
+            data={"strokes": len(cleaned), "segments": segments, "closed": closed, "construction": bool(construction)},
+            modified=True,
         )

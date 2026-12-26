@@ -315,7 +315,7 @@ def test_save_as_copy_forwards_the_part_number(tmp_path, monkeypatch) -> None:
                             "rewrite", (path, number)) and "rewritten")
     monkeypatch.setattr("catia_mcp.tools.document.dialogs.save",
                         lambda doc: None)
-    reply = tools._save_as_copy(str(tmp_path / "Copy.CATPart"), True, "P06_mir")
+    reply = tools._save_as_copy(str(tmp_path / "Copy.CATPart"), True, "P06_mir")["message"]
     assert calls["rewrite"][1] == "P06_mir"
     assert reply.startswith("Copied")
     assert (tmp_path / "Copy.CATPart").exists()

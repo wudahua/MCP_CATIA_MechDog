@@ -1,14 +1,14 @@
 # Serialized CATIA execution
 
 MCP requests enqueue work on one persistent STA thread (`ThreadPoolExecutor(max_workers=1, thread_name_prefix="catia-sta")`). Connection initialization,
-tool execution and connection cleanup use that same thread. As of **v0.4.1**, the server registers **165 tools across 14 modules** (the original 98 upstream tools plus 67 fork additions).
+tool execution and connection cleanup use that same thread. As of **v0.4.2**, the server registers **165 tools across 14 modules** (the original 98 upstream tools plus 67 fork additions).
 
 ## Envelopes and static guards
 
 Server-boundary failures return an `ok/code/operation_id/tool/message/data/effects/diagnostics/warnings/recovery` envelope as both structured content and indented JSON text, with MCP `isError=true`. Input validation failures (including `UNKNOWN_ARGUMENT` for undeclared keys) do not access COM and report `failure_stage="validate"` with `modified=false`.
 
 - Pre-execution refusals use typed exceptions (`ArgumentRejected`, `ArgumentOutOfRange`, `PreconditionRejected`, `InternalError`) enforced by a zero-baseline AST guard (`tests/test_argument_envelopes.py`).
-- Success paths are migrating to the unified `operation_result` / `success_result` envelope; a recursive AST ratchet (`tests/test_server_gate_offline_tools_2026_12_12.py`) prevents any new tool from returning bare text (103 legacy tools remain pinned in `BASELINE`).
+- All **165/165** public tools return the unified `operation_result` / `success_result` envelope, enforced by a permanent zero-baseline recursive AST guard (`tests/test_server_gate_offline_tools_2026_12_12.py`, `BASELINE = frozenset()`).
 
 Missing Automation methods retain the guidance about release availability, pywin32 cache and workbench licences in `message`. Exceptions include their message and traceback in `catia_mcp.log`.
 

@@ -316,6 +316,6 @@ def test_closing_a_referenced_part_pluralises_correctly():
             return None
 
     tools.conn = type("C", (), {"active_document": _Doc()})()
-    reply = tools._close_document()
+    reply = tools._close_document()["message"]
     assert "'A.CATProduct', 'B.CATProduct' do." in reply
     assert "does." not in reply

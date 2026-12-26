@@ -38,7 +38,7 @@ import math
 from typing import Any
 
 from catia_mcp import blueprint, fidelity, sketch_frames
-from catia_mcp.results import ArgumentRejected, PreconditionRejected, success_result
+from catia_mcp.results import ArgumentRejected, PreconditionRejected, envelope_message, success_result
 from catia_mcp.tools.sketcher import SketcherTools
 
 #: Sketch elements one import may create. A pad on a 3 000-element profile takes
@@ -727,7 +727,7 @@ class BlueprintTools:
         sketcher = self._sketcher_tools()
         plane = arguments.get("plane") or "xy"
         offset = arguments.get("offset")
-        created = sketcher._create_sketch(plane, offset)
+        created = envelope_message(sketcher._create_sketch(plane, offset))
         notes: list[str] = []
         closed = 0
         drawn = 0
@@ -1104,9 +1104,9 @@ class BlueprintTools:
             view_args = dict(arguments)
             view_args.update({key: view[key] for key in ("plane", "offset")
                               if key in view})
-            created = sketcher._create_sketch(view_args.get("plane") or "xy",
+            created = envelope_message(sketcher._create_sketch(view_args.get("plane") or "xy",
                                               view_args.get("offset"),
-                                              name=view.get("name"))
+                                              name=view.get("name")))
             profile: dict[str, Any] = {"mode": mode, "curves": 0, "splined": 0,
                                        "points": 0, "kept_primitives": 0,
                                        "sharp_corners": 0, "sharpest": None}
@@ -1336,15 +1336,15 @@ class BlueprintTools:
             stats["kept_primitives"] = int(stats.get("kept_primitives", 0)) + 1
             stats["curves"] = int(stats.get("curves", 0)) + 1
             centre, radius = pieces[0]["c"], pieces[0]["r"]
-            return sketcher._draw_circle(centre[0], centre[1], radius)
+            return envelope_message(sketcher._draw_circle(centre[0], centre[1], radius))
         if len(pieces) == 1 and pieces[0]["t"] == "ellipse":
             stats["kept_primitives"] = int(stats.get("kept_primitives", 0)) + 1
             stats["curves"] = int(stats.get("curves", 0)) + 1
             piece = pieces[0]
-            return sketcher._draw_ellipse(piece["c"][0], piece["c"][1],
+            return envelope_message(sketcher._draw_ellipse(piece["c"][0], piece["c"][1],
                                           piece["rx"], piece["ry"],
                                           piece.get("angle") or 0.0,
-                                          construction)
+                                          construction))
         if mode == "spline":
             points = blueprint.spline_points(contour)
             if len(points) >= 3:
@@ -1358,8 +1358,8 @@ class BlueprintTools:
                     stats["sharpest"] = max(float(stats.get("sharpest") or 0.0),
                                             float(corners["sharpest_turn_deg"]))
                 flat = [[float(p[0]), float(p[1])] for p in points]
-                reply = sketcher._draw_spline([list(p) for p in points],
-                                              closed=True)
+                reply = envelope_message(sketcher._draw_spline([list(p) for p in points],
+                                              closed=True))
                 # What the deviation measurement will probe: the side midpoints
                 # (where an interpolating curve bulges) and three corners (which
                 # must read 0.0000, or the reading is not calibrated). Collected
@@ -1380,7 +1380,7 @@ class BlueprintTools:
         if not segments:
             return ""
         stats["curves"] = int(stats.get("curves", 0)) + blueprint.curve_count(contour)
-        return sketcher._draw_profile(segments, tolerance)
+        return envelope_message(sketcher._draw_profile(segments, tolerance))
 
     def _import_reply(self, drawing: dict, drawn: int, closed: int,
                       elements: int, created: str, close_note: str,

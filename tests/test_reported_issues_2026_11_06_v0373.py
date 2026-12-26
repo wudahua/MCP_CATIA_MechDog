@@ -346,7 +346,7 @@ def test_a_name_that_exists_in_one_part_says_one_of_how_many():
          "P02.CATPart": _part("P02", [_sketch("草图.1")])},
         {"ASM.CATProduct": _product_tree((base_doc, None), (arm_doc, None))})
 
-    reply = tools._set_visibility("只在这里", False)
+    reply = tools._set_visibility("只在这里", False)["message"]
     assert "in 1 of 2 part(s)" in reply and "P01.CATPart" in reply
     assert base_sel.shown[id(node)] == 1
 
@@ -369,7 +369,7 @@ def test_a_single_part_keeps_the_old_wording():
     sketch = _sketch("草图.1")
     tools = _visibility_tools(part_doc, {"P01.CATPart": _part("P01", [sketch])},
                               {})
-    reply = tools._set_visibility("草图.1", False)
+    reply = tools._set_visibility("草图.1", False)["message"]
     assert reply.startswith("'草图.1' (sketch) is now hidden.")
     # 0.3.200 appends the save state: visibility is session state until saved
     assert "Unsaved" in reply and "catia_save_document" in reply

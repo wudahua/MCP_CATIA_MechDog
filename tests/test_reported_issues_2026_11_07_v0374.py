@@ -105,7 +105,7 @@ def test_already_open_without_a_window_is_activation_failed(tmp_path):
 
 def test_already_open_and_activated_says_so(tmp_path):
     tools, doc = _open_doc_tools(tmp_path, "P08_post.CATPart", "P08_post.CATPart")
-    reply = tools._open_document(doc.FullName)
+    reply = tools._open_document(doc.FullName)["message"]
     assert "already open" in reply
     assert "activated it" not in reply
     assert "now the active document" in reply
@@ -323,7 +323,7 @@ def test_set_visibility_finds_a_hybrid_shape_inside_a_body():
         product_of=lambda d: (_ for _ in ()).throw(PreconditionRejected("no")),
         refresh_display=lambda: None,
     )
-    reply = tools._set_visibility("Datum_frame.2", True)
+    reply = tools._set_visibility("Datum_frame.2", True)["message"]
     assert selection.shown[id(target)] == 0, "0 shows"
     assert "datum element" in reply
     assert "Datum_frame.2" in reply
@@ -355,7 +355,7 @@ def test_every_node_with_that_name_is_set():
         product_of=lambda d: (_ for _ in ()).throw(PreconditionRejected("no")),
         refresh_display=lambda: None)
 
-    reply = tools._set_visibility("Datum_frame", False)
+    reply = tools._set_visibility("Datum_frame", False)["message"]
     assert selection.shown[id(first)] == 1 and selection.shown[id(second)] == 1
     assert "1 other tree node" in reply
 

@@ -140,7 +140,7 @@ def test_the_arc_reply_prints_where_it_bulges():
     tools._note_element = lambda *a, **k: None        # type: ignore[assignment]
 
     reply = tools._draw_arc(CAP_CX, CAP_CY, CAP_R, p1=list(CAP_P1),
-                            p2=list(CAP_P2), direction="ccw")
+                            p2=list(CAP_P2), direction="ccw")["message"]
     assert "bulge apex (206.1402, 15.1814)" in reply
     # 0.3.193 widened this band to DIRECTION_WINS_TOL and says "HALF CIRCLE"
     # first, so the reader meets the condition before the sweep number.

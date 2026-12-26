@@ -185,7 +185,7 @@ def test_closing_a_referenced_part_is_reported_as_a_state_not_a_failure():
             return None
 
     tools.conn.active_document = _OpenDoc("P03_Piston.CATPart")
-    reply = tools._close_document()
+    reply = tools._close_document()["message"]
     assert "STILL OPEN (closed: false)" in reply
     assert "not a failure" in reply
     assert "P00_Assembly.CATProduct" in reply

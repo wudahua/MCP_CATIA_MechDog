@@ -90,7 +90,7 @@ def test_view_table_is_the_catia_one(view, sight, up):
     the fake viewpoint, and the reply is checked for the two facts it carries.
     """
     tools, viewer = _export()
-    reply = tools.execute("catia_set_view", {"view": view})
+    reply = tools.execute("catia_set_view", {"view": view})["message"]
     assert reply.startswith(f"View set to {view}:")
     assert "parallel projection" in reply
     assert viewer.Viewpoint3D.sight == sight
@@ -131,7 +131,7 @@ def test_screenshot_reports_the_size_it_wrote(tmp_path):
     viewer.CaptureToFile = capture
     viewer.Update = lambda: None
     reply = tools.execute("catia_screenshot",
-                          {"file_path": str(path), "width": 900, "height": 900})
+                          {"file_path": str(path), "width": 900, "height": 900})["message"]
     assert "300x400 px" in reply
     assert "asked for 900x900" in reply
     assert "900x900 px" not in reply, "the reply must not repeat the request as fact"
@@ -143,7 +143,7 @@ def test_screenshot_does_not_complain_when_the_size_matches(tmp_path):
     viewer.CaptureToFile = lambda fmt, target: _jpeg(target, 900, 900)
     viewer.Update = lambda: None
     reply = tools.execute("catia_screenshot",
-                          {"file_path": str(path), "width": 900, "height": 900})
+                          {"file_path": str(path), "width": 900, "height": 900})["message"]
     assert "900x900 px" in reply
     assert "asked for" not in reply
 

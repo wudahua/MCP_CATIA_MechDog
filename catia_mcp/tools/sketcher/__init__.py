@@ -27,6 +27,7 @@ from catia_mcp.results import (
     CodedError,
     PreconditionRejected,
     operation_result,
+    envelope_message,
     success_result,
 )
 from catia_mcp.sketch_frames import plane_angle_frame, point_world
@@ -1509,7 +1510,7 @@ class SketcherTools(SketcherStrokesMixin):
 
         closed = self._close_sketch()
         where = f"offset by ({dx:g}, {dy:g}) mm" if (dx or dy) else "unchanged"
-        return (
+        msg = (
             f"Sketch '{target}' created as a copy of '{source}' "
             f"({count} element(s), 2D coordinates {where}) on the new plane"
             f"{body_note}{source_note}{rename_note}. " + str(closed)
@@ -1518,6 +1519,12 @@ class SketcherTools(SketcherStrokesMixin):
             "CATIA solved to: constraints on the original are not carried over, so "
             "if the source was constrained after drawing, check the copy with "
             "catia_sketch_get_geometry before using it as a loft section."
+        )
+        return success_result(
+            "catia_sketch_copy",
+            msg,
+            data={"sketch_name": str(target), "source": str(source), "elements": count},
+            modified=True,
         )
 
     def _copy_placement_note(self, target: str) -> str:
@@ -1678,11 +1685,17 @@ class SketcherTools(SketcherStrokesMixin):
             if provisional and provisional != final:
                 where = where.replace(provisional, final)
 
-        return (f"Sketch '{sketch.Name}' created on {where}. "
-                f"{self._axis_note(plane, placement)}."
-                + self._origin_note(placement)
-                + " Ready for geometry."
-                + request_note + rename_note)
+        msg = (f"Sketch '{sketch.Name}' created on {where}. "
+               f"{self._axis_note(plane, placement)}."
+               + self._origin_note(placement)
+               + " Ready for geometry."
+               + request_note + rename_note)
+        return success_result(
+            "catia_create_sketch",
+            msg,
+            data={"sketch_name": str(sketch.Name), "plane": str(plane)},
+            modified=True,
+        )
 
     def _rename_frame_scaffold(self, sketch: Any) -> str:
         """Name a frame's datum plane and its three points after the sketch.
@@ -2865,7 +2878,13 @@ class SketcherTools(SketcherStrokesMixin):
             self._note_ends((x1, y1), (x2, y2))
             self._note_element("line", x1=x1, y1=y1, x2=x2, y2=y2)
         kind = "Construction line" if construction else "Line"
-        return f"{kind} created from ({x1}, {y1}) to ({x2}, {y2}) mm"
+        msg = f"{kind} created from ({x1}, {y1}) to ({x2}, {y2}) mm"
+        return success_result(
+            "catia_sketch_line",
+            msg,
+            data={"p1": [x1, y1], "p2": [x2, y2], "construction": bool(construction)},
+            modified=True,
+        )
 
 
     def _draw_profile(self, segments: list[dict], tolerance: float = 0.05,
@@ -3102,8 +3121,14 @@ class SketcherTools(SketcherStrokesMixin):
         else:
             head += (f" Every segment end meets another one within {widest:.4f} "
                      "mm, so the elements form a closed loop." + seam_text)
-        return (head + offset_note + adjust_text + arc_text
-                + " NEXT: catia_close_sketch, then catia_pad.")
+        msg = (head + offset_note + adjust_text + arc_text
+               + " NEXT: catia_close_sketch, then catia_pad.")
+        return success_result(
+            "catia_sketch_profile",
+            msg,
+            data={"segments": len(segments)},
+            modified=True,
+        )
 
     def _offset_profile(self, plan: list[dict[str, Any]],
                         spec: Any) -> tuple[list[dict[str, Any]], str]:
@@ -3768,9 +3793,10 @@ class SketcherTools(SketcherStrokesMixin):
         else:
             origin_x, origin_y = float(origin[0]), float(origin[1])
 
-        drawn = self._draw_strokes(result.strokes,
-                                   bool(args.get("construction", False)),
-                                   source=source_kind)
+        drawn = envelope_message(self._draw_strokes(
+            result.strokes,
+            bool(args.get("construction", False)),
+            source=source_kind))
         note = (
             f"Text {raw!r}: {result.glyphs} glyph(s) in {result.lines} line(s), "
             f"{len(result.strokes)} stroke(s), {height:g} mm cap height, "
@@ -3888,16 +3914,22 @@ class SketcherTools(SketcherStrokesMixin):
             self._note_ends(a, b)
         self._note_element("rectangle", x1=x1, y1=y1, x2=x2, y2=y2)
 
-        return (
+        msg = (
             f"Rectangle created from ({x1}, {y1}) to ({x2}, {y2}) mm "
             f"[{abs(x2-x1):.1f} x {abs(y2-y1):.1f} mm]"
+        )
+        return success_result(
+            "catia_sketch_rectangle",
+            msg,
+            data={"x1": x1, "y1": y1, "x2": x2, "y2": y2, "width": abs(x2 - x1), "height": abs(y2 - y1)},
+            modified=True,
         )
 
     def _draw_centered_rectangle(
         self, cx: float, cy: float, width: float, height: float
     ) -> str:
         hw, hh = width / 2, height / 2
-        message = self._draw_rectangle(cx - hw, cy - hh, cx + hw, cy + hh)
+        message = envelope_message(self._draw_rectangle(cx - hw, cy - hh, cx + hw, cy + hh))
         return success_result(
             "catia_sketch_centered_rectangle", message,
             data={"center": [cx, cy], "width": width, "height": height})
@@ -4172,7 +4204,13 @@ class SketcherTools(SketcherStrokesMixin):
                            sweep_rad=2 * math.pi)
         note = (self._drive_curve(curve, [(self._CST_DIM_RADIUS, "radius")])
                 if driven else "")
-        return f"Circle created at ({cx}, {cy}) with radius {radius} mm{note}"
+        msg = f"Circle created at ({cx}, {cy}) with radius {radius} mm{note}"
+        return success_result(
+            "catia_sketch_circle",
+            msg,
+            data={"center": [cx, cy], "radius": radius},
+            modified=True,
+        )
 
     def _draw_ellipse(self, cx: float, cy: float, major: float, minor: float,
                       angle: float, construction: bool,
@@ -4225,10 +4263,16 @@ class SketcherTools(SketcherStrokesMixin):
         elif driven:
             note = (" Construction geometry carries no dimension here, so this "
                     "ellipse is not driven.")
-        return (f"Ellipse created at ({cx:g}, {cy:g}){where}: semi-major {major:g} mm "
-                f"along {angle:g} deg from +X, semi-minor {minor:g} mm. One curve, "
-                "not a polyline - a hole cut from it has one smooth wall."
-                + note)
+        msg = (f"Ellipse created at ({cx:g}, {cy:g}){where}: semi-major {major:g} mm "
+               f"along {angle:g} deg from +X, semi-minor {minor:g} mm. One curve, "
+               "not a polyline - a hole cut from it has one smooth wall."
+               + note)
+        return success_result(
+            "catia_sketch_ellipse",
+            msg,
+            data={"center": [cx, cy], "major": major, "minor": minor, "angle_deg": angle},
+            modified=True,
+        )
 
     def _draw_arc(
         self, cx: float, cy: float, radius: float,
@@ -4440,12 +4484,18 @@ class SketcherTools(SketcherStrokesMixin):
         # this bulge to", and it is already computed here.
         middle = (cx + radius * math.cos(start_rad + (end_rad - start_rad) / 2),
                   cy + radius * math.sin(start_rad + (end_rad - start_rad) / 2))
-        return (
+        msg = (
             f"Arc created at ({cx}, {cy}), radius={radius} mm, "
             f"{span} ({swept}), arc length "
             f"{radius * math.radians(abs(sweep)):.4f} mm, bulge apex "
             f"{_fmt_point(middle)}"
             + "".join(notes)
+        )
+        return success_result(
+            "catia_sketch_arc",
+            msg,
+            data={"center": [cx, cy], "radius": radius, "sweep_deg": sweep},
+            modified=True,
         )
 
     def _draw_spline(self, points: list[list[float]] | None = None,
@@ -4945,7 +4995,12 @@ class SketcherTools(SketcherStrokesMixin):
         except Exception:
             pass
         kind = "Construction point" if construction else "Point"
-        return f"{kind} created at ({x}, {y}) mm"
+        return success_result(
+            "catia_sketch_point",
+            f"{kind} created at ({x}, {y}) mm",
+            data={"x": x, "y": y, "construction": bool(construction)},
+            modified=True,
+        )
 
     # CatConstraintType values from the R20 automation reference
     # (MecModInterfaces, enum CatConstraintType): Reference=0, Distance=1,
@@ -5030,7 +5085,13 @@ class SketcherTools(SketcherStrokesMixin):
             cst.Dimension.Value = value
 
             unit = "deg" if constraint_type == "angle" else "mm"
-            return f"{constraint_type.capitalize()} constraint '{cst.Name}' added: {value} {unit}"
+            msg = f"{constraint_type.capitalize()} constraint '{cst.Name}' added: {value} {unit}"
+            return success_result(
+                "catia_sketch_constraint",
+                msg,
+                data={"name": str(cst.Name), "type": constraint_type, "value": value, "unit": unit},
+                modified=True,
+            )
 
         # Geometric constraints (no value needed)
         cst_type_map = {
@@ -5062,7 +5123,12 @@ class SketcherTools(SketcherStrokesMixin):
                 _ref(idx1, "geometry_index_1"),
                 _ref(idx2, "geometry_index_2"))
 
-        return f"{constraint_type.capitalize()} constraint '{cst.Name}' added"
+        return success_result(
+            "catia_sketch_constraint",
+            f"{constraint_type.capitalize()} constraint '{cst.Name}' added",
+            data={"name": str(cst.Name), "type": constraint_type},
+            modified=True,
+        )
 
     def _locate_sketch(self, sketch_name: str | None) -> tuple[Any, str]:
         """(sketch, how-it-was-found) for the read/edit tools.
@@ -5245,8 +5311,14 @@ class SketcherTools(SketcherStrokesMixin):
                 "'non_dimensional'. Nothing was changed.",
                 code="NOT_A_DIMENSION", stage="validate") from error
         if abs(new - old) < 1e-9:
-            return (f"Constraint '{name}' on '{sketch.Name}' already reads {old:g}; "
-                    "nothing was changed.")
+            msg = (f"Constraint '{name}' on '{sketch.Name}' already reads {old:g}; "
+                   "nothing was changed.")
+            return success_result(
+                "catia_set_constraint_value",
+                msg,
+                data={"name": str(name), "sketch_name": str(sketch.Name), "old_value": old, "value": new, "changed": False},
+                modified=False,
+            )
         before = self._curve_dimensions(sketch)
         try:
             target.Dimension.Value = new
@@ -5276,14 +5348,26 @@ class SketcherTools(SketcherStrokesMixin):
                     moved.append(f"{element_name} {key[:-3]} {was:g} -> {current:g}")
         self.conn.refresh_display()
         if moved:
-            return (f"Constraint '{name}' on '{sketch.Name}': {old:g} -> {new:g} mm. "
-                    "The geometry moved with it: " + "; ".join(moved[:4]) + "."
-                    + update_note)
-        return (f"Constraint '{name}' on '{sketch.Name}': {old:g} -> {new:g} mm, but "
-                "no curve dimension in this sketch changed - this constraint drives "
-                "something other than a radius or a semi-axis (a length between two "
-                "points, an angle). Check where it acts with catia_sketch_get_geometry."
-                + update_note)
+            msg = (f"Constraint '{name}' on '{sketch.Name}': {old:g} -> {new:g} mm. "
+                   "The geometry moved with it: " + "; ".join(moved[:4]) + "."
+                   + update_note)
+            return success_result(
+                "catia_set_constraint_value",
+                msg,
+                data={"name": str(name), "sketch_name": str(sketch.Name), "old_value": old, "value": new, "changed": True, "moved": list(moved)},
+                modified=True,
+            )
+        msg = (f"Constraint '{name}' on '{sketch.Name}': {old:g} -> {new:g} mm, but "
+               "no curve dimension in this sketch changed - this constraint drives "
+               "something other than a radius or a semi-axis (a length between two "
+               "points, an angle). Check where it acts with catia_sketch_get_geometry."
+               + update_note)
+        return success_result(
+            "catia_set_constraint_value",
+            msg,
+            data={"name": str(name), "sketch_name": str(sketch.Name), "old_value": old, "value": new, "changed": True, "moved": []},
+            modified=True,
+        )
 
     def _get_geometry(self, sketch_name: str | None = None,
                       hide_construction: bool = True) -> str:
@@ -5521,10 +5605,16 @@ class SketcherTools(SketcherStrokesMixin):
             count = sketch.GeometricElements.Count
         except Exception:
             pass
-        return (
+        msg = (
             f"Sketch '{name}' reopened for editing ({how}) - it holds {count} "
             "element(s), and geometry added now is appended to it. Call "
             "catia_close_sketch when done."
+        )
+        return success_result(
+            "catia_sketch_edit",
+            msg,
+            data={"sketch_name": str(name), "elements": count},
+            modified=False,
         )
 
     def _delete_element(self, index: int, sketch_name: str | None = None,
@@ -5625,7 +5715,7 @@ class SketcherTools(SketcherStrokesMixin):
             self._active_sketch = None
             self._active_factory = None
         if rebuild_error is not None:
-            return (
+            msg = (
                 f"Deleted element {index} ('{element_name}') from sketch '{name}', "
                 f"{total_before} -> {left} element(s), but the rebuild afterwards "
                 f"failed ({rebuild_error}) - features built on this sketch may be "
@@ -5635,12 +5725,19 @@ class SketcherTools(SketcherStrokesMixin):
                    " Call catia_sketch_edit to repair it.")
                 + record_note
             )
+            return success_result(
+                "catia_sketch_delete_element",
+                msg,
+                data={"sketch_name": str(name), "deleted_index": index, "deleted_name": str(element_name), "elements_before": total_before, "elements_after": left, "rebuild_error": str(rebuild_error)},
+                modified=True,
+                warnings=[f"Rebuild failed after deleting element {index}: {rebuild_error}"],
+            )
         after = self._solid_volume(part)
         change = ""
         if before is not None and after is not None:
             change = (f" Volume {before:.4f} -> {after:.4f} mm3 "
                       f"(delta {after - before:+.4f}).")
-        return (
+        msg = (
             f"Deleted element {index} ('{element_name}') from sketch '{name}': "
             f"{total_before} -> {left} element(s). "
             + ("Features that consume this sketch were rebuilt with the new "
@@ -5657,6 +5754,20 @@ class SketcherTools(SketcherStrokesMixin):
                "index reused from before this call removes the wrong curve."
                if left else "")
             + record_note
+        )
+        return success_result(
+            "catia_sketch_delete_element",
+            msg,
+            data={
+                "sketch_name": str(name),
+                "deleted_index": index,
+                "deleted_name": str(element_name),
+                "elements_before": total_before,
+                "elements_after": left,
+                "volume_before_mm3": before,
+                "volume_after_mm3": after,
+            },
+            modified=True,
         )
 
     @staticmethod

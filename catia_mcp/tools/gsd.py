@@ -27,7 +27,8 @@ from catia_mcp.connection import CATIAConnection
 from catia_mcp.sketch_frames import ORIGIN_AXIS, plane_angle_frame, point_world
 from catia_mcp.results import (ArgumentOutOfRange, ArgumentRejected,
                                CodedError, PreconditionRejected,
-                               operation_result, success_result)
+                               envelope_message, operation_result,
+                               success_result)
 from catia_mcp.topo_search import search_topology, topology_cells
 
 # Origin plane aliases (same convention as sketcher.py)
@@ -1371,13 +1372,19 @@ class GSDTools:
         except Exception:
             pass
         where = f" inside '{parent_name}'" if parent_name else " at the root of the part"
-        return (f"Geometrical set '{hb.Name}' created{where} and set as active."
-                + rename_note
-                + (" A set inside a set is what catia_set_visibility recurses "
-                   "into; a set holding only curves will NOT show up in a mesh "
-                   "bounding box, because a curve cannot be triangulated - use a "
-                   "surface to test visibility in the envelope."
-                   if parent_name else ""))
+        msg = (f"Geometrical set '{hb.Name}' created{where} and set as active."
+               + rename_note
+               + (" A set inside a set is what catia_set_visibility recurses "
+                  "into; a set holding only curves will NOT show up in a mesh "
+                  "bounding box, because a curve cannot be triangulated - use a "
+                  "surface to test visibility in the envelope."
+                  if parent_name else ""))
+        return success_result(
+            "catia_gsd_create_geoset",
+            msg,
+            data={"name": str(hb.Name), "parent": parent_name},
+            modified=True,
+        )
 
     def _set_active_geoset(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -1393,7 +1400,12 @@ class GSDTools:
             where = (f"depth {depth}" if depth else "at the root of the part")
             if parent:
                 where += f", inside '{parent}'"
-            return f"Active geometrical set: '{name}' ({where})."
+            return success_result(
+                "catia_gsd_set_active_geoset",
+                f"Active geometrical set: '{name}' ({where}).",
+                data={"name": str(name), "parent": parent, "depth": depth},
+                modified=False,
+            )
         if len(matches) > 1:
             # Answering "Active geometrical set: 'OUTER'" while silently picking
             # the first of two was the reported half of M1: catia_set_visibility
@@ -2025,11 +2037,17 @@ class GSDTools:
                     "before rebuilding the chain from scratch",
                 ]) from error
 
-        return (
+        msg = (
             (file_note + ". " if file_note else "")
             + f"Built {len(made)} spline(s) in one call: {listing}.{checks}"
             f"{drop_note}{points_note} NEXT: catia_solid_loft(sections=[...]) takes "
             "them as the section chain.")
+        return success_result(
+            "catia_gsd_splines",
+            msg,
+            data={"count": len(made), "splines": [item.get("name") for item in made]},
+            modified=True,
+        )
 
     def _drop_closing_point(self, points: list[Any]) -> tuple[list[Any], str]:
         """Remove a trailing repeat of the first point from a CLOSED spline.
@@ -4182,9 +4200,9 @@ class GSDTools:
             self._close_surface({"surface": surface_name})
 
             before = pd._body_volume_mm3(part, target)
-            boolean_reply = pd.execute("catia_boolean", {
+            boolean_reply = envelope_message(pd.execute("catia_boolean", {
                 "operation": "remove", "tool_body": cutter_name,
-                "target_body": target_name})
+                "target_body": target_name}))
             after = pd._body_volume_mm3(part, target)
             self.conn.refresh_display()
             delta = None
@@ -5252,9 +5270,9 @@ class GSDTools:
         # BEFORE the loft, or the "increment" is measured against itself.
         before_volume = pd._body_volume_mm3(part, body)
         before_volume = 0.0 if before_volume is None else before_volume
-        loft_reply = pd.execute("catia_solid_loft",
+        loft_reply = envelope_message(pd.execute("catia_solid_loft",
                                 {"sections": section_names,
-                                 "name": args.get("name")})
+                                 "name": args.get("name")}))
 
         # THE VOLUME IS JUDGED AS AN INCREMENT, not as the body's total: a body
         # that already held material unions with the new solid, and comparing the
@@ -7739,7 +7757,7 @@ class GSDTools:
                     + self._offset_blocker(part, total, side)
                 ) from second_error
             self.conn.refresh_display()
-            return (
+            msg = (
                 f"ThickSurface solid created from '{args['surface']}' "
                 f"({thickness1}/{thickness2} mm) on the SECOND attempt. The first "
                 f"update failed with: {first_reason}. That is session-sensitive, "
@@ -7747,10 +7765,22 @@ class GSDTools:
                 f"arguments, so do not re-design on the strength of the first "
                 f"failure. Feature: '{thick.Name}'"
             )
+            return success_result(
+                "catia_gsd_thick_surface",
+                msg,
+                data={"feature_name": str(thick.Name), "surface": str(args["surface"]), "thickness1": thickness1, "thickness2": thickness2, "retried": True},
+                modified=True,
+            )
         self.conn.refresh_display()
-        return (
+        msg = (
             f"ThickSurface solid created from '{args['surface']}' "
             f"({thickness1}/{thickness2} mm). Feature: '{thick.Name}'"
+        )
+        return success_result(
+            "catia_gsd_thick_surface",
+            msg,
+            data={"feature_name": str(thick.Name), "surface": str(args["surface"]), "thickness1": thickness1, "thickness2": thickness2, "retried": False},
+            modified=True,
         )
 
     def _offset_blocker(self, part: Any, total: float, side: float | None = None) -> str:
@@ -7956,4 +7986,9 @@ class GSDTools:
         close = part.ShapeFactory.AddNewCloseSurface(surface_ref)
         self._safe_update(close)
         self.conn.refresh_display()
-        return f"CloseSurface solid created from '{args['surface']}'. Feature: '{close.Name}'"
+        return success_result(
+            "catia_gsd_close_surface",
+            f"CloseSurface solid created from '{args['surface']}'. Feature: '{close.Name}'",
+            data={"feature_name": str(close.Name), "surface": str(args["surface"])},
+            modified=True,
+        )
