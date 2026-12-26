@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from catia_mcp.tools import assembly, gsd, measurement, part_design
+from catia_mcp.tools import assembly, gsd, measurement, part_design, sketcher
 from tests.test_argument_envelopes import scan_bare_raises
 from tests.test_server_gate_offline_tools_2026_12_12 import bare_tools
 
@@ -35,7 +35,7 @@ def test_all_four_large_tools_are_subpackages() -> None:
 
 
 def test_no_split_submodule_exceeds_3500_lines() -> None:
-    for name in ("part_design", "gsd", "measurement", "assembly"):
+    for name in ("part_design", "gsd", "measurement", "assembly", "sketcher"):
         for py_file in sorted((TOOLS_DIR / name).glob("*.py")):
             line_count = len(py_file.read_text(encoding="utf-8").splitlines())
             assert line_count <= 3500, (
@@ -66,7 +66,22 @@ def test_historical_package_root_exports_intact() -> None:
         "_in_plane_distance", "_material_names", "_removed_centroid",
         "_sketch_point_world",
     ]
-    for mod, syms in ((measurement, meas_syms), (gsd, gsd_syms), (part_design, pd_syms)):
+    sketcher_syms = [
+        "DEFAULT_SAMPLING_TOLERANCE_MM", "MAX_SAMPLES_PER_SPAN", "_limited_by",
+        "_pair", "_on_circle", "_point_gap", "CENTRE_MIRROR_TOL_MM",
+        "_centre_mirrors", "_centre_mirror_hint", "_seam_report",
+        "HALF_CIRCLE_TOL", "DIRECTION_WINS_TOL", "_sweep_choice",
+        "ARC_CENTRE_DRIFT_LIMIT", "ARC_RADIUS_SPLIT_REL", "ARC_RADIUS_SPLIT_ABS",
+        "CHORD_TOL", "_circle_at_radius", "_project_to_circle", "_fmt_coord",
+        "_fmt_point", "_fmt_gap", "_fmt_gap_signed", "_mm", "_stroke_box",
+        "_stroke_data", "_vector_text", "PLANE_MAP", "SketcherTools",
+    ]
+    for mod, syms in (
+        (measurement, meas_syms),
+        (gsd, gsd_syms),
+        (part_design, pd_syms),
+        (sketcher, sketcher_syms),
+    ):
         missing = [s for s in syms if not hasattr(mod, s)]
         assert not missing, f"{mod.__name__} missing exports: {missing}"
 
@@ -77,6 +92,7 @@ def test_zero_duplicate_methods_across_mixin_mros() -> None:
         gsd.GSDTools,
         part_design.PartDesignTools,
         assembly.AssemblyTools,
+        sketcher.SketcherTools,
     ):
         seen: Counter[str] = Counter()
         for base in cls.__mro__:

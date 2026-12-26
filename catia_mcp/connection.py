@@ -126,6 +126,8 @@ class CATIAConnection:
         # it. Session-scoped: points created before this process started are not
         # in the table and are reported as such.
         self.owned_points: dict[str, list[str]] = {}
+        self.face_aliases: dict[str, str] = {}
+        self.audit_mesh_cache: dict[Any, Any] = {}
         # Explicit session-health state machine (read without touching COM).
         self.health_state: str = HEALTH_DISCONNECTED
         self.recovery_count: int = 0
@@ -148,16 +150,19 @@ class CATIAConnection:
             "sketch_outlines": len(self.sketch_outlines),
             "sketch_aliases": len(self.sketch_aliases),
             "owned_points": len(self.owned_points),
+            "face_aliases": len(getattr(self, "face_aliases", {})),
+            "audit_mesh_cache": len(getattr(self, "audit_mesh_cache", {})),
             "visibility_dirty": 0,
             "gsd_shape_notes": 0,
         }
         self.sketch_outlines.clear()
         self.sketch_aliases.clear()
         self.owned_points.clear()
-        for opt_attr in ("visibility_dirty", "gsd_shape_notes"):
+        for opt_attr in ("face_aliases", "audit_mesh_cache", "visibility_dirty", "gsd_shape_notes"):
             store = getattr(self, opt_attr, None)
             if isinstance(store, (dict, set, list)):
-                cleared[opt_attr] = len(store)
+                if opt_attr in ("visibility_dirty", "gsd_shape_notes"):
+                    cleared[opt_attr] = len(store)
                 store.clear()
         return cleared
 

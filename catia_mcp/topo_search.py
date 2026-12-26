@@ -255,6 +255,87 @@ def is_face_fingerprint(value: Any) -> bool:
     return isinstance(value, str) and value.strip().startswith("F:")
 
 
+def is_face_alias(value: Any) -> bool:
+    """True when ``value`` is a ``@<alias>`` semantic face alias reference."""
+    return isinstance(value, str) and value.strip().startswith("@") and len(value.strip()) > 1
+
+
+def resolve_face_alias(
+    conn: Any,
+    token: str,
+    *,
+    document_name: str | None = None,
+) -> tuple[str, str]:
+    """Resolve ``@<alias>`` (or bare alias name) from ``conn.face_aliases``.
+
+    Returns ``(alias_name, fingerprint)``. Lookup checks:
+    1. ``<document_name>::<alias>``
+    2. ``<active_document.Name>::<alias>``
+    3. Bare ``<alias>``
+    4. Unique ``*:: <alias>`` suffix match
+    """
+    from catia_mcp.results import ArgumentRejected
+
+    alias = str(token or "").strip()
+    if alias.startswith("@"):
+        alias = alias[1:].strip()
+    if not alias:
+        raise ArgumentRejected(
+            "Face alias cannot be empty after '@'.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+            modified=False,
+        )
+
+    store = getattr(conn, "face_aliases", None)
+    if not isinstance(store, dict) or not store:
+        raise ArgumentRejected(
+            f"Face alias '@{alias}' not found (no face aliases recorded in session).",
+            code="ALIAS_NOT_FOUND",
+            stage="validate",
+            modified=False,
+            data={"alias": alias, "available_aliases": []},
+            next_actions=["Call catia_resolve_face(selector=..., alias=...) first."],
+        )
+
+    candidates: list[str] = []
+    if document_name:
+        candidates.append(f"{document_name}::{alias}")
+    try:
+        active_doc = getattr(conn, "active_document", None)
+        active_name = str(getattr(active_doc, "Name", "") or "")
+    except Exception:  # noqa: BLE001
+        active_name = ""
+    if active_name and f"{active_name}::{alias}" not in candidates:
+        candidates.append(f"{active_name}::{alias}")
+    candidates.append(alias)
+
+    for key in candidates:
+        if key in store and store[key]:
+            return alias, str(store[key])
+
+    suffix = f"::{alias}"
+    matches = sorted(k for k, v in store.items() if isinstance(k, str) and k.endswith(suffix) and v)
+    if len(matches) == 1:
+        return alias, str(store[matches[0]])
+    if len(matches) > 1:
+        raise ArgumentRejected(
+            f"Face alias '@{alias}' is ambiguous across documents: {', '.join(matches)}.",
+            code="ALIAS_AMBIGUOUS",
+            stage="validate",
+            modified=False,
+            data={"alias": alias, "matches": matches},
+        )
+    raise ArgumentRejected(
+        f"Face alias '@{alias}' not found. Available: {', '.join(sorted(store.keys())) or 'none'}.",
+        code="ALIAS_NOT_FOUND",
+        stage="validate",
+        modified=False,
+        data={"alias": alias, "available_aliases": sorted(store.keys())},
+        next_actions=["Call catia_resolve_face(selector=..., alias=...) first."],
+    )
+
+
 def face_fingerprint(entry: dict[str, Any]) -> str:
     """Build a canonical cross-rebuild face fingerprint ``F:<kind>|...``.
 

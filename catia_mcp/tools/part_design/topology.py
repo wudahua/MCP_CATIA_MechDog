@@ -26,11 +26,13 @@ from catia_mcp.topo_search import (
     edge_fingerprint,
     face_fingerprint,
     face_keys,
+    is_face_alias,
     is_face_fingerprint,
     match_face_fingerprint,
     nls_features,
     nls_of,
     parse_face_fingerprint,
+    resolve_face_alias,
     search_topology,
     topology_cells,
     topology_reference,
@@ -269,7 +271,11 @@ class PartDesignTopologyMixin:
         need = self._selector_facts(selectors)
         has_fp = any(
             is_face_fingerprint(item)
-            or (isinstance(item, dict) and is_face_fingerprint(item.get("fingerprint")))
+            or is_face_alias(item)
+            or (
+                isinstance(item, dict)
+                and (is_face_fingerprint(item.get("fingerprint")) or bool(item.get("alias")))
+            )
             for item in selectors
         )
         if not any(need.values()) and not has_fp and all(isinstance(item, str)
@@ -279,18 +285,28 @@ class PartDesignTopologyMixin:
         names: list[str] = []
         report: list[dict] = []
         for selector in selectors:
-            if isinstance(selector, str) and not is_face_fingerprint(selector):
+            if isinstance(selector, str) and not is_face_fingerprint(selector) and not is_face_alias(selector):
                 names.append(selector)
                 report.append({"selector": selector, "resolved": [selector],
                                "matched": 1, "by": "name"})
                 continue
             fp_token: str | None = None
+            from_alias: str | None = None
             area_tol_pct = 2.0
             pos_tol_mm = 0.5
             normal_tol_deg = 2.0
             radius_tol_mm = 0.1
             match_all = False
-            if is_face_fingerprint(selector):
+            if is_face_alias(selector):
+                from_alias, fp_token = resolve_face_alias(self.conn, str(selector))
+            elif isinstance(selector, dict) and selector.get("alias") and not selector.get("fingerprint"):
+                from_alias, fp_token = resolve_face_alias(self.conn, str(selector["alias"]))
+                area_tol_pct = float(selector.get("area_tolerance_pct", 2.0))
+                pos_tol_mm = float(selector.get("position_tolerance_mm", 0.5))
+                normal_tol_deg = float(selector.get("normal_tolerance_deg", 2.0))
+                radius_tol_mm = float(selector.get("radius_tolerance_mm", 0.1))
+                match_all = selector.get("match") == "all"
+            elif is_face_fingerprint(selector):
                 fp_token = str(selector).strip()
             elif isinstance(selector, dict) and is_face_fingerprint(selector.get("fingerprint")):
                 fp_token = str(selector["fingerprint"]).strip()
@@ -342,8 +358,13 @@ class PartDesignTopologyMixin:
                             data={"selector": fp_token, "matches": matches})
                 chosen = [h[1] for h in scored_hits] if match_all else [scored_hits[0][1]]
                 names.extend(chosen)
-                report.append({"selector": selector, "resolved": chosen,
-                               "matched": len(scored_hits), "by": "fingerprint"})
+                report.append({
+                    "selector": selector,
+                    "resolved": chosen,
+                    "matched": len(scored_hits),
+                    "by": "alias" if from_alias else "fingerprint",
+                    **({"alias": from_alias} if from_alias else {}),
+                })
                 continue
             if not isinstance(selector, dict):
                 raise ArgumentRejected(
@@ -1248,6 +1269,13 @@ class PartDesignTopologyMixin:
 
         matches: list[tuple[float, dict[str, Any]]] = []
         mode = "geometry"
+        resolved_from_alias: str | None = None
+        if is_face_alias(selector) or (isinstance(selector, dict) and selector.get("alias") and not selector.get("fingerprint")):
+            alias_tok = selector["alias"] if isinstance(selector, dict) else selector
+            resolved_from_alias, selector = resolve_face_alias(
+                self.conn, str(alias_tok), document_name=document_name
+            )
+            mode = "alias"
         if isinstance(selector, str) and not is_face_fingerprint(selector):
             m = re.fullmatch(r"Face\.(\d+)", selector.strip(), re.I)
             if not m:
@@ -1343,6 +1371,7 @@ class PartDesignTopologyMixin:
                 "face": chosen,
                 "candidates": matched_entries if return_all else [chosen],
                 "alias": str(alias).strip() if alias else None,
+                "resolved_from_alias": resolved_from_alias,
             },
             modified=False,
         )

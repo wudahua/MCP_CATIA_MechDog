@@ -238,7 +238,7 @@ Tool documentation must state:
 - relevant error codes;
 - known unsupported variants.
 
-### Unified success envelope data contract (v0.6.0)
+### Unified success envelope data contract (v0.6.1)
 
 All **168/168** public tools return `success_result` / `operation_result`
 envelopes (`BASELINE = frozenset()` in

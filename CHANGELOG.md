@@ -2,6 +2,56 @@
 
 All notable changes to this project are documented here.
 
+## [0.6.1] — 2026-12-27 · Sketcher subpackage split, narrow-phase STL mesh cache, `@alias` face reuse & assembly E2E example
+
+A PATCH enhancement bundle shipping the `e96d378` `batch_positions` import fix,
+eliminating the last >3,500-line file in `catia_mcp/` (`sketcher/__init__.py`),
+caching STL meshes across repeated assembly narrow-phase audits, wiring
+`@<alias>` semantic face reuse through Part Design & Sketcher, and adding a
+multi-part assembly E2E example. Public tools: **168** (14 modules).
+`bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### `catia_mcp/tools/sketcher/` subpackage split (zero >3,500L files repo-wide)
+
+* Split `catia_mcp/tools/sketcher/__init__.py` (5,828 lines) into 6 cohesive
+  modules alongside `schemas.py` (1,447L) and `strokes.py` (143L):
+  `helpers.py` (563L), `planes.py` (1,318L), `lifecycle.py` (1,008L),
+  `profiles.py` (1,134L), `curves.py` (1,104L), `constraints.py` (845L), and
+  slim `__init__.py` (222L).
+* Re-exported all **28** historical module-level helpers/constants plus
+  `SketcherTools` from the package root; zero MRO duplicates.
+
+### `@<alias>` semantic face reuse
+
+* **`catia_mcp/topo_search.py`**: added `is_face_alias()` and
+  `resolve_face_alias()` (checks `<doc>::<alias>`, active doc, bare key, and
+  unique suffix; raises `ALIAS_NOT_FOUND` / `ALIAS_AMBIGUOUS` cleanly).
+* **`catia_mcp/connection.py`**: initialized and disconnect-cleared
+  `face_aliases` and `audit_mesh_cache`.
+* **`catia_mcp/tools/part_design/topology.py`** &
+  **`catia_mcp/tools/sketcher/planes.py`**: `@<alias>` (and `{"alias": ...}`)
+  now work directly in `catia_resolve_face`, `catia_shell`, `catia_draft`,
+  `catia_thickness`, and `catia_create_sketch` (and thus `catia_hole` via a
+  sketch placed on `@<alias>`).
+
+### Session-level STL mesh cache for `catia_assembly_audit`
+
+* **`catia_mcp/tools/assembly/audit.py`**: cached parsed local STL triangles on
+  `conn.audit_mesh_cache` keyed by `(normalized_path, mtime_ns, size_bytes,
+  max_triangles)` (capped at 64 entries) for saved, unmodified parts; dirty
+  unsaved parts always bypass cache and export fresh. Publishes
+  `clearance_summary.mesh_cache` (`hits`, `misses`, `cached_parts`).
+
+### Multi-part assembly E2E example & fixes
+
+* Added `examples/04_assembly_align_and_audit.py` (`--info`, `--report`,
+  `--keep-open`) and updated `examples/README.md` + CI `ruff` check list.
+* Includes `e96d378` (`fix(assembly): import batch_positions in placement mixin`).
+* Added `tests/test_v061_enhancements_2026_12_27.py`, expanded
+  `tests/test_subpackage_splits_2026_12_27.py` to all 5 subpackages (including
+  `sketcher`), and enhanced `scripts/golden_suite.py` `s17` (`@top_face` sketch
+  & thickness) and `s18` (`mesh_cache.hits >= 2`).
+
 ## [0.6.0] — 2026-12-27 · Cross-rebuild face fingerprints, two-stage assembly interference audit & `assembly/` subpackage
 
 A MINOR milestone completing **Direction 1**: canonical cross-rebuild face

@@ -34,7 +34,7 @@ jobs:
         run: python -m ruff check --select=E9,F63,F7,F82 catia_mcp scripts/golden_suite.py scripts/run_example.py
 
       - name: Lint (ruff modernized modules)
-        run: python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py scripts/run_example.py
+        run: python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py scripts/run_example.py examples/04_assembly_align_and_audit.py
 
       - name: Build wheel
         run: python -m pip wheel --no-deps --no-build-isolation -w dist_wheel .

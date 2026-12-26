@@ -104,17 +104,24 @@ class AssemblyAuditMixin:
         candidate_names: set[str],
         *,
         max_triangles: int = 4000,
-    ) -> None:
+    ) -> dict[str, int]:
         """Export one STL per distinct candidate part and attach world-space triangles.
 
-        On CATIA V5, calling ``doc.ExportData(..., "stl")`` on a ``.CATPart``
-        referenced in-context inside an active ``.CATProduct`` writes nothing /
-        an empty file. When the direct export is missing or empty (<128 bytes),
-        fall back to opening a temporary file copy, exporting STL from it, and
-        closing the copy (matching ``measurement/bbox.py``).
+        Caches parsed local triangles on ``self.conn.audit_mesh_cache`` keyed by
+        ``(normalized_path, mtime_ns, size_bytes, max_triangles)`` for saved,
+        unmodified documents so repeated pose-adjustment audits skip temp-copy
+        exports. Unsaved/dirty documents always export fresh.
         """
+        session_cache = getattr(self.conn, "audit_mesh_cache", None)
+        if not isinstance(session_cache, dict):
+            session_cache = {}
+            try:
+                self.conn.audit_mesh_cache = session_cache
+            except Exception:  # noqa: BLE001
+                pass
+        cache_stats = {"hits": 0, "misses": 0, "cached_parts": len(session_cache)}
         if not candidate_names:
-            return
+            return cache_stats
         from catia_mcp.tools.measurement.mesh_analysis import _stl_triangles
 
         identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
@@ -140,55 +147,81 @@ class AssemblyAuditMixin:
                     doc = ref_prod.Parent
                     full = str(getattr(doc, "FullName", "") or "")
                     doc_key = full or str(getattr(doc, "Name", ""))
+                    saved_flag = getattr(doc, "Saved", True)
+                    is_saved = True if saved_flag is None else bool(saved_flag)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Narrowphase could not resolve document for %r: %s", name, exc)
                     continue
-                if doc_key not in local_mesh_cache:
-                    stl_path = os.path.join(tmp_dir, f"part_{len(local_mesh_cache)}.stl")
-                    tris: list[tuple[Any, list[Any]]] = []
+                disk_key: tuple[str, int, int, int] | None = None
+                if is_saved and full and os.path.isfile(full):
                     try:
-                        meas._export_stl(doc, stl_path)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.debug("Direct narrowphase STL export failed for %r: %s", doc_key, exc)
-                    if not (os.path.isfile(stl_path) and os.path.getsize(stl_path) >= 128):
-                        if full and os.path.isfile(full):
-                            copy_path = os.path.join(tmp_dir, f"copy_{len(local_mesh_cache)}.CATPart")
-                            opened = None
-                            try:
-                                shutil.copyfile(full, copy_path)
-                                opened = self.conn.documents.Open(os.path.normpath(copy_path))
-                                reactivate = True
+                        st = os.stat(full)
+                        disk_key = (
+                            os.path.normcase(os.path.abspath(full)),
+                            int(st.st_mtime_ns),
+                            int(st.st_size),
+                            int(max_triangles),
+                        )
+                    except OSError:
+                        disk_key = None
+                if doc_key not in local_mesh_cache:
+                    if disk_key is not None and disk_key in session_cache:
+                        local_mesh_cache[doc_key] = session_cache[disk_key]
+                        cache_stats["hits"] += 1
+                    else:
+                        cache_stats["misses"] += 1
+                        stl_path = os.path.join(tmp_dir, f"part_{len(local_mesh_cache)}.stl")
+                        tris: list[tuple[Any, list[Any]]] = []
+                        try:
+                            meas._export_stl(doc, stl_path)
+                        except Exception as exc:  # noqa: BLE001
+                            logger.debug("Direct narrowphase STL export failed for %r: %s", doc_key, exc)
+                        if not (os.path.isfile(stl_path) and os.path.getsize(stl_path) >= 128):
+                            if full and os.path.isfile(full):
+                                copy_path = os.path.join(tmp_dir, f"copy_{len(local_mesh_cache)}.CATPart")
+                                opened = None
                                 try:
-                                    self.conn.part_of(opened).Update()
-                                except Exception:  # noqa: BLE001
-                                    pass
-                                meas._export_stl(opened, stl_path)
-                            except Exception as exc:  # noqa: BLE001
-                                logger.warning("Copy narrowphase STL export failed for %r: %s", doc_key, exc)
-                            finally:
-                                if opened is not None:
+                                    shutil.copyfile(full, copy_path)
+                                    opened = self.conn.documents.Open(os.path.normpath(copy_path))
+                                    reactivate = True
                                     try:
-                                        opened.Close()
+                                        self.conn.part_of(opened).Update()
                                     except Exception:  # noqa: BLE001
                                         pass
-                    if os.path.isfile(stl_path) and os.path.getsize(stl_path) >= 128:
-                        try:
-                            tris = _stl_triangles(stl_path, cap=max_triangles)
-                        except Exception as exc:  # noqa: BLE001
-                            logger.warning("Narrowphase STL parse failed for %r: %s", doc_key, exc)
-                    else:
-                        logger.warning("Narrowphase STL empty for %r (%s)", doc_key, stl_path)
-                    local_mesh_cache[doc_key] = tris
+                                    meas._export_stl(opened, stl_path)
+                                except Exception as exc:  # noqa: BLE001
+                                    logger.warning("Copy narrowphase STL export failed for %r: %s", doc_key, exc)
+                                finally:
+                                    if opened is not None:
+                                        try:
+                                            opened.Close()
+                                        except Exception:  # noqa: BLE001
+                                            pass
+                        if os.path.isfile(stl_path) and os.path.getsize(stl_path) >= 128:
+                            try:
+                                tris = _stl_triangles(stl_path, cap=max_triangles)
+                            except Exception as exc:  # noqa: BLE001
+                                logger.warning("Narrowphase STL parse failed for %r: %s", doc_key, exc)
+                        else:
+                            logger.warning("Narrowphase STL empty for %r (%s)", doc_key, stl_path)
+                        local_mesh_cache[doc_key] = tris
+                        if disk_key is not None and tris:
+                            if len(session_cache) >= 64:
+                                oldest = next(iter(session_cache))
+                                session_cache.pop(oldest, None)
+                            session_cache[disk_key] = tris
                 tris = local_mesh_cache.get(doc_key) or []
                 if tris:
                     rec["mesh_triangles"] = _transform_triangles(tris, rw, tw)
         finally:
+            cache_stats["cached_parts"] = len(session_cache)
             if reactivate:
                 try:
                     orig_doc.Activate()
                 except Exception:  # noqa: BLE001
                     pass
             shutil.rmtree(tmp_dir, ignore_errors=True)
+        return cache_stats
 
     @staticmethod
     def _write_audit_report(report: dict[str, Any], report_path: str) -> str:
@@ -285,7 +318,9 @@ class AssemblyAuditMixin:
                         for p in item.get("pair") or []:
                             cand_names.add(str(p))
                 if cand_names:
-                    self._attach_narrowphase_meshes(doc, product, meas, records, cand_names)
+                    mesh_cache_stats = self._attach_narrowphase_meshes(
+                        doc, product, meas, records, cand_names
+                    )
                     report = audit_assembly_records(
                         records,
                         clearance_threshold_mm=threshold,
@@ -294,6 +329,7 @@ class AssemblyAuditMixin:
                         verify_overlaps=True,
                         max_pairs=max_pairs,
                     )
+                    report["clearance_summary"]["mesh_cache"] = mesh_cache_stats
             report["source"] = "live"
             report["document"] = str(getattr(doc, "Name", "") or getattr(product, "Name", ""))
 

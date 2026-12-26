@@ -829,8 +829,12 @@ def s17_face_fingerprint_cross_rebuild_and_sketch(srv: CATIAMCPServer) -> dict[s
         assert res["ok"] is True, res
         assert res["data"]["fingerprint"].startswith("F:planar|")
 
-        # Use the fingerprint directly to thicken the top face by +2 mm.
-        r_thk = _unwrap(srv._execute_tool("catia_thickness", {"face_name": top_fp, "offset": 2.0}))
+        # Verify @alias reuse directly inside catia_create_sketch and catia_thickness.
+        r_alias_sk = _unwrap(srv._execute_tool("catia_create_sketch", {"plane": "@top_face"}))
+        assert r_alias_sk["ok"] is True, r_alias_sk
+        srv._execute_tool("catia_close_sketch", {})
+
+        r_thk = _unwrap(srv._execute_tool("catia_thickness", {"face_name": "@top_face", "offset": 2.0}))
         assert r_thk["ok"] is True, r_thk
         vol = _unwrap(srv._execute_tool("catia_get_inertia", {}))["data"]["volume_mm3"]
         # Original 40*20*10 (8000) + side boss 10*10*5 (500) + thickness 40*20*2 (1600) = 10100 mm3
@@ -922,6 +926,7 @@ def s18_assembly_audit_l_bracket_narrowphase(srv: CATIAMCPServer) -> dict[str, A
         assert ti_res["ok"] is True, ti_res
         td = ti_res["data"]
         assert td["clearance_summary"]["true_interferences"] == 1, td
+        assert td["clearance_summary"]["mesh_cache"]["hits"] >= 2, td
         assert td["verdict"] == "TRUE_INTERFERENCE", td
         assert os.path.isfile(report_md), report_md
         return {
@@ -929,6 +934,7 @@ def s18_assembly_audit_l_bracket_narrowphase(srv: CATIAMCPServer) -> dict[str, A
             "aabb_fp_eliminated": fd["clearance_summary"]["aabb_false_positives_eliminated"],
             "wall_verdict": td["verdict"],
             "true_interferences": td["clearance_summary"]["true_interferences"],
+            "mesh_cache_hits": td["clearance_summary"]["mesh_cache"]["hits"],
             "report_bytes": os.path.getsize(report_md),
         }
     finally:

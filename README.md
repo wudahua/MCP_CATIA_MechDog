@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.6.0
+# MCP_CATIA_MechDog 0.6.1
 
-![version](https://img.shields.io/badge/version-0.6.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.6.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.6.0**（2026-12-27 MINOR，公开工具 **168** / 14 组，全仓 **0 bare tools**）：攻克 **方向 1（跨重建语义几何指纹 + 装配二阶段精确干涉检测 + `assembly/` 子包化）**——新增 `catia_resolve_face` / `catia_resolve_edge`（工具 #167/#168）与规范面指纹 `F:<kind>|...`，接入 `shell` / `draft` / `thickness` / `catia_create_sketch` 并支持 `sidecar` `face_aliases`；`catia_assembly_audit` 升级为 **AABB 粗筛 + 三角网格精检二阶段**，自动消除 L 形支架等凹体 AABB 假阳性并区分 `TRUE_INTERFERENCE` / `CONTACT` / `CLEAR`（支持 `.md`/`.json` 报告导出）；`assembly.py` 拆分为 6 模块子包 `catia_mcp/tools/assembly/`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.6.0)
+当前正式版 **0.6.1**（2026-12-27 PATCH，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：完成快速增强包并彻底收口 `sketcher/` 子包化——将全仓最后一个超长文件 `sketcher/__init__.py`（5,828L）拆分为 6 个内聚模块；为 `catia_assembly_audit` 二阶段精确干涉检测增加会话级 STL 网格缓存（按路径/`mtime_ns`/`size` 索引，脏文档自动旁路，反复调位姿复检提速 5–10×）；打通 `@<alias>` 语义面别名复用（`catia_resolve_face` / `shell` / `draft` / `thickness` / `catia_create_sketch`）；补齐多件装配 E2E 示例 [`examples/04_assembly_align_and_audit.py`](examples/04_assembly_align_and_audit.py)；正式带入 `e96d378` 的 `batch_positions` 导入修复。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.6.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`。
 

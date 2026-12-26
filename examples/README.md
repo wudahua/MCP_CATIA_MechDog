@@ -36,3 +36,14 @@ python scripts/run_example.py examples/01_motor_flange.json
 # Optional: save .CATPart and capture a clean screenshot
 python scripts/run_example.py examples/01_motor_flange.json --save out/flange.CATPart --screenshot out/flange.png
 ```
+
+## Multi-part assembly E2E example
+
+| File | Scenario | Checks |
+| --- | --- | --- |
+| [`04_assembly_align_and_audit.py`](04_assembly_align_and_audit.py) | L-bracket + cylindrical pin in `.CATProduct` | Eliminates AABB false positive in notch (`CLEAR`), detects `TRUE_INTERFERENCE` in wall using cached STL meshes (`mesh_cache.hits >= 2`), writes Markdown audit report |
+
+```powershell
+python examples/04_assembly_align_and_audit.py --info
+python examples/04_assembly_align_and_audit.py --report out/assembly_audit.md
+```
