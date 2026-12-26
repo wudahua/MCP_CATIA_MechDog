@@ -237,3 +237,22 @@ Tool documentation must state:
 - topology-generation behavior;
 - relevant error codes;
 - known unsupported variants.
+
+### Unified success envelope data contract (v0.5.0)
+
+All **166/166** public tools return `success_result` / `operation_result`
+envelopes (`BASELINE = frozenset()` in
+`tests/test_server_gate_offline_tools_2026_12_12.py`). Additive structured `data`
+fields let callers and `catia_run_plan` consume outcomes without parsing prose:
+
+| Area | Standard `data` fields |
+|---|---|
+| Part Design mutations (`catia_pad`, `catia_pocket`, `catia_shaft`, `catia_groove`, `catia_hole`, `catia_boolean`, `catia_split_solid`, `catia_shell`, `catia_mirror`, `catia_move_body`) | `feature_name`, `volume_before_mm3`, `volume_after_mm3`, `delta_volume_mm3` (plus tool-specific fields such as `sketch_name`, `height`, `removed_mm3`, `added_mm3`, `kept_mm3`, `discarded_mm3`, `through_all`, `threaded`, `cog_delta_mm`, `source_hidden`, `skipped_faces`) |
+| Sketcher (`catia_create_sketch`, `catia_sketch_profile`) | `sketch_name`, `plane`; `segments`, `lines`, `arcs`, `closed`, `loose_ends`, `widest_gap_mm`, `tolerance_mm`, `pending_accounted` |
+| Export & view (`catia_export`, `catia_screenshot`, `catia_set_view`) | `file_path`, `format`, `size_bytes`, `bytes`; `width_px`, `height_px`, `requested_width`, `requested_height`, `size_matched`, `cropped`, `clean`; `matched`, `retried`, `readback_sight`, `readback_up`, `sight_angle_deg`, `up_angle_deg` |
+| Assembly (`catia_add_component`, `catia_solve_alignment`) | `inserted`, `requested`, `component`, `instances`; `rotation_rows`, `basis_rows`, `position_components`, `translation`, `apply_args` |
+
+`catia_run_plan` resolves `$<step_id>.data.<path>` directly from each prior
+step's `data` dict (e.g. `$sk.data.sketch_name` → `catia_pad`) and exposes
+that dict as `step["metrics"]` in the returned plan summary (e.g.
+`step["metrics"]["feature_name"]` / `step["metrics"]["delta_volume_mm3"]`).

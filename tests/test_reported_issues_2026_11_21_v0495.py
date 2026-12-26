@@ -269,9 +269,10 @@ def test_frame_leftovers_survive_a_part_that_cannot_be_read():
 def test_the_batch_note_names_a_by_name_route_out():
     """The sketch's own name stops resolving once it is deleted, so the reply
     has to say how to remove the scaffold without it."""
-    import inspect
+    from pathlib import Path
 
-    source = inspect.getsource(PartDesignTools)
+    pkg_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools" / "part_design"
+    source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert "_FRAME.O', '{owner}_FRAME.U'" in source.replace('"', "'").replace(
         f"{{owner}}_FRAME", "{owner}_FRAME")
     assert "deleted or cascaded sketch(es)" in source

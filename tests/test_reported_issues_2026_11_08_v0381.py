@@ -332,10 +332,8 @@ def test_a_retry_is_not_suggested_after_the_sketch_is_gone():
     """The report's exact complaint about next_actions."""
     from catia_mcp.tools.part_design import PartDesignTools
 
-    source = pathlib.Path(
-        PartDesignTools.__module__.replace(".", "/") + ".py")
-    text = (pathlib.Path(__file__).resolve().parent.parent / source).read_text(
-        encoding="utf-8")
+    pkg_dir = pathlib.Path(__file__).resolve().parent.parent / "catia_mcp" / "tools" / "part_design"
+    text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert "if not sketch_usable else" in text
     assert "Draw the sketch again before retrying" in text
 

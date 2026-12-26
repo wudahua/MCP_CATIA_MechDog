@@ -80,3 +80,46 @@ For requests such as exact four-edge fillet, exact top-face shell opening, or ex
 2. require deterministic reference resolution and stale-reference behavior;
 3. if absent, return `UNSUPPORTED_CAPABILITY`;
 4. if present, enumerate/select using fresh tokens, perform one mutation, update, and verify exact-target effect.
+
+## Recommended v0.5.0 declarative workflows
+
+### Single-plan solid build (`$<step_id>.data.*` + `expect`)
+
+Avoid hard-coding localized feature names (`Pad.1` vs `凸台.1`) by referencing
+upstream structured `data` outputs inside `catia_run_plan`:
+
+```json
+{
+  "steps": [
+    {"id": "sk", "tool": "catia_create_sketch", "args": {"plane": "xy"}},
+    {"tool": "catia_sketch_rectangle", "args": {"x1": -20, "y1": -10, "x2": 20, "y2": 10}},
+    {"tool": "catia_close_sketch", "args": {}},
+    {"id": "pad", "tool": "catia_pad", "args": {"sketch_name": "$sk.data.sketch_name", "height": 10, "direction": "normal"}}
+  ],
+  "expect": {"volume_mm3": 8000, "faces": 6, "edges": 12, "vertices": 8},
+  "auto_save": false
+}
+```
+
+Inspect `step["metrics"]["feature_name"]`, `volume_before_mm3`, `volume_after_mm3`,
+and `delta_volume_mm3` directly rather than parsing reply prose.
+
+### Rigid assembly alignment (`catia_solve_alignment`)
+
+B30/B32 COM assembly constraints (`AddMonoEltCst`/`AddBiEltCst`) are unavailable;
+use the pure-math rigid solver instead:
+
+1. Insert parts via `catia_add_component` (single insert returns `data.component` and `data.instances`).
+2. Optionally preview `catia_solve_alignment` offline (omit `target_component` and `apply_to_component`).
+3. Apply directly by passing `target_component` and `apply_to_component` with `mode` (`mate`/`align`/`coaxial`), `offset_mm`, `spin_deg`, and optional `flip`.
+4. Read back with `catia_get_component_transform` and verify `checks.det == 1.0`, `checks.orthogonal == true`, and translation.
+
+### Drawing export on B30 (`dxf` positive route, `pdf` guard)
+
+1. Use `catia_export(file_path="...dxf", format="dxf")` for reliable 2D drawing export (verify `data.bytes` / `data.size_bytes`).
+2. `catia_export(..., format="pdf")` enforces a post-export existence/non-empty check: if B30 `ExportData` writes nothing silently, it fails with `EXPORT_FILE_MISSING` (`modified=false`).
+
+### Profile trimming & optional sidecar persistence
+
+- Pass `--profile core|solid|surface|assembly|drawing|full` (or `CATIA_MCP_PROFILE`) to reduce tool schema tokens and avoid similar-tool confusion.
+- Set `CATIA_MCP_SIDECAR=1` only when cross-session metadata (`sketch_outlines`, `gsd_shape_notes`, etc.) must persist next to saved `.CATPart` files.

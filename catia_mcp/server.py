@@ -17,7 +17,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent, Tool
 
 from catia_mcp import __version__
-from catia_mcp.connection import CATIAConnection
+from catia_mcp.connection import CATIAConnection, is_com_disconnect_error
 from catia_mcp.results import (
     NO_RECOVERY,
     ArgumentRejected,
@@ -424,17 +424,26 @@ class CATIAMCPServer:
             # - one failure, two semantics, reported 2026-10-28 as a P0.
             code = failure_code(str(error), error, default="COM_ERROR")
             message = str(error)
-            # Does the raise site know what it is refusing? A CodedError /
-            # FeatureRejected / ComponentNotFound is a decision this server made
-            # ("that sketch name is not in the body", "both directions removed
-            # nothing"), and its message already says what to do. Appending the
-            # COM_ERROR paragraph to those told the caller "before reading that as
-            # a bad sketch, check in_work_object" directly below a line that had
-            # just said the sketch name does not exist - and for
-            # DOCUMENT_NOT_FOUND it sent them to inspect a body in a document they
-            # do not have open (reported 2026-10-28, §5.4). The session line stays:
-            # it is a reading, not a diagnosis.
             declared = getattr(error, "code", None)
+            extra_data = dict(getattr(error, "data", None) or {})
+            next_actions = getattr(error, "next_actions", None)
+            disconnected = is_com_disconnect_error(error)
+            if disconnected:
+                health = (
+                    self.connection.handle_com_disconnect(error, tool=name)
+                    if hasattr(self.connection, "handle_com_disconnect")
+                    else None
+                )
+                if not declared:
+                    code = "COM_DISCONNECTED"
+                if health is not None:
+                    extra_data["session_health"] = health
+                if not next_actions:
+                    next_actions = [
+                        "CATIA COM session disconnected; stale in-memory handles "
+                        "were cleared automatically. Verify CATIA is running and "
+                        "call catia_connect or retry the operation."
+                    ]
             # The raise site knows whether CATIA was ever reached. A tool that
             # refuses an argument from its own tables raises ArgumentRejected,
             # whose `stage` is "validate"; without this line that refusal was
@@ -470,7 +479,13 @@ class CATIAMCPServer:
             # `declared` is the raise site's own code. When it is set, the site
             # knows what it refused and its message already says what to do, so
             # the envelope only adds the session state below.
-            if code == "UNSUPPORTED_CAPABILITY" and not declared:
+            if disconnected:
+                message = (
+                    f"{error}\n\n"
+                    "Session state: disconnected (stale in-memory handles were "
+                    "cleared automatically; reconnect before retrying)."
+                )
+            elif code == "UNSUPPORTED_CAPABILITY" and not declared:
                 message = (
                     f"UNSUPPORTED_CAPABILITY in {name}: the required CATIA automation "
                     f"method did not resolve ({error}). This is what CATIA reports when "
@@ -516,8 +531,8 @@ class CATIAMCPServer:
             return failure(code, message, stage, modified, name,
                            rolled_back=getattr(error, "rolled_back", None),
                            recovery=NO_RECOVERY if (read_only or silent) else None,
-                           next_actions=getattr(error, "next_actions", None),
-                           data_extra=getattr(error, "data", None))
+                           next_actions=next_actions,
+                           data_extra=extra_data or None)
 
     async def close(self) -> None:
         try:

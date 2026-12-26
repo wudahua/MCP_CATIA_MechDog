@@ -264,6 +264,11 @@ def test_the_three_naming_parameters_accept_aliases():
 
 # ------------------------------------------------------------------ A6: the exact route
 def test_the_mesh_box_reply_names_the_exact_route():
-    source = open("catia_mcp/tools/measurement.py", encoding="utf-8").read()
+    from pathlib import Path
+
+    meas_dir = Path(__file__).resolve().parents[1] / "catia_mcp" / "tools" / "measurement"
+    source = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(meas_dir.rglob("*.py"))
+    )
     assert '"exact_route"' in source
     assert "catia_get_extreme_point" in source

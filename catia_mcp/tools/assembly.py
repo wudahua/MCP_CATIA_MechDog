@@ -175,7 +175,11 @@ class AssemblyTools:
     #: the literal path answered COM_ERROR/failure_stage=connect on a machine
     #: with no CATIA, while all 12 offline tests passed because they called the
     #: tool method directly and never crossed `_execute_tool`'s gate).
-    NO_SESSION = frozenset({"catia_relative_placement", "catia_solve_alignment"})
+    NO_SESSION = frozenset({
+        "catia_relative_placement",
+        "catia_solve_alignment",
+        "catia_assembly_audit",
+    })
 
     def __init__(self, connection: CATIAConnection) -> None:
         self.conn = connection
@@ -1132,6 +1136,60 @@ class AssemblyTools:
                     "required": ["file_path"],
                 },
             },
+            {
+                "name": "catia_assembly_audit",
+                "description": (
+                    "Read-only assembly quality audit: grouped BOM, total volume/area/mass, "
+                    "weighted centre of gravity, and pairwise AABB envelope clearance/overlap "
+                    "checks. Runs offline when literal `components` records are supplied "
+                    "(no CATIA session required), or reads the active .CATProduct live."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "components": {
+                            "type": "array",
+                            "description": (
+                                "Optional literal component records for offline pure-math audit "
+                                "(each with name, part_number, volume_mm3, area_mm2, mass_kg, "
+                                "center_of_gravity_mm, bbox={min, max}). Omit to audit the "
+                                "active CATProduct live."
+                            ),
+                            "items": {"type": "object"},
+                        },
+                        "clearance_threshold_mm": {
+                            "type": "number",
+                            "default": 1.0,
+                            "minimum": 0,
+                            "description": "Minimum gap in mm below which a pair is flagged 'near'.",
+                        },
+                        "touch_tol_mm": {
+                            "type": "number",
+                            "default": 0.05,
+                            "minimum": 0,
+                            "description": "Tolerance in mm separating touching from overlap/gap.",
+                        },
+                        "include_clearance": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Compute pairwise AABB clearance/overlap checks.",
+                        },
+                        "bbox_method": {
+                            "type": "string",
+                            "enum": ["auto", "vertices", "mesh"],
+                            "default": "auto",
+                            "description": "Bounding-box method used when auditing live CATIA.",
+                        },
+                        "max_pairs": {
+                            "type": "integer",
+                            "default": 500,
+                            "minimum": 1,
+                            "description": "Upper bound on checked component pairs.",
+                        },
+                    },
+                    "required": [],
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
@@ -1179,6 +1237,8 @@ class AssemblyTools:
                 return self._set_component_transform(arguments)
             case "catia_freeze_assembly":
                 return self._freeze_assembly(arguments)
+            case "catia_assembly_audit":
+                return self._assembly_audit(arguments)
             case _:
                 raise ArgumentRejected(f"Unknown assembly tool: {tool_name}")
 
@@ -1330,8 +1390,22 @@ class AssemblyTools:
             raise ArgumentRejected(f"count must be at least 1; got {count}.")
         if count == 1:
             message = self._add_component(file_path)
-            return success_result("catia_add_component", message,
-                                  data={"inserted": 1, "requested": 1})
+            inst_name: str | None = None
+            try:
+                product = self._require_active_product()
+                inst_name = str(product.Products.Item(product.Products.Count).Name)
+            except Exception:  # noqa: BLE001 - name readback is best-effort
+                inst_name = None
+            return success_result(
+                "catia_add_component",
+                message,
+                data={
+                    "inserted": 1,
+                    "requested": 1,
+                    "component": inst_name,
+                    "instances": [inst_name] if inst_name else [],
+                },
+            )
         import os
 
         done = 0
@@ -3076,6 +3150,93 @@ class AssemblyTools:
         fact = self._replace_one(product, target, path, keep_name)
         return success_result("catia_replace_component",
                               self._replace_sentence(fact, path), data=fact)
+
+    def _assembly_audit(self, args: dict[str, Any]) -> dict[str, Any]:
+        """BOM, total volume/area/mass/COG, and pairwise AABB clearance audit."""
+        from catia_mcp.assembly_audit import audit_assembly_records
+
+        threshold = float(args.get("clearance_threshold_mm", 1.0))
+        touch_tol = float(args.get("touch_tol_mm", 0.05))
+        include_clearance = bool(args.get("include_clearance", True))
+        bbox_method = str(args.get("bbox_method", "auto") or "auto").strip().lower()
+        max_pairs = int(args.get("max_pairs", 500))
+        if bbox_method not in ("auto", "vertices", "mesh"):
+            raise ArgumentRejected(
+                f"Invalid bbox_method {bbox_method!r}; choose auto, vertices, or mesh."
+            )
+
+        literal_components = args.get("components")
+        if literal_components is not None:
+            report = audit_assembly_records(
+                literal_components,
+                clearance_threshold_mm=threshold,
+                touch_tol_mm=touch_tol,
+                include_clearance=include_clearance,
+                max_pairs=max_pairs,
+            )
+            report["source"] = "literal"
+        else:
+            self.conn.ensure_connected()
+            product = self._require_active_product()
+            doc = self.conn.active_document
+            from catia_mcp.tools.measurement import MeasurementTools
+
+            meas = MeasurementTools(self.conn)
+            inertia_raw = json.loads(meas._assembly_inertia(doc=doc))
+            inertia_leaves = inertia_raw.get("components") or []
+
+            boxes_by_key: dict[str, dict[str, Any]] = {}
+            if include_clearance:
+                box_raw = json.loads(meas._assembly_box(doc, method=bbox_method))
+                for entry in box_raw.get("components") or []:
+                    key = str(entry.get("path") or entry.get("name") or "")
+                    if key and isinstance(entry.get("min"), dict) and isinstance(entry.get("max"), dict):
+                        boxes_by_key[key] = {"min": entry["min"], "max": entry["max"]}
+                    nm = str(entry.get("name") or "")
+                    if nm and nm not in boxes_by_key and isinstance(entry.get("min"), dict) and isinstance(entry.get("max"), dict):
+                        boxes_by_key[nm] = {"min": entry["min"], "max": entry["max"]}
+
+            records: list[dict[str, Any]] = []
+            for leaf in inertia_leaves:
+                key = str(leaf.get("path") or leaf.get("name") or "")
+                nm = str(leaf.get("name") or key)
+                bbox = boxes_by_key.get(key) or boxes_by_key.get(nm)
+                records.append({
+                    "name": nm,
+                    "path": key,
+                    "part_number": str(leaf.get("component") or nm),
+                    "volume_mm3": leaf.get("volume_mm3"),
+                    "area_mm2": leaf.get("area_mm2"),
+                    "center_of_gravity_mm": leaf.get("center_of_gravity_mm"),
+                    "bbox": bbox,
+                })
+            report = audit_assembly_records(
+                records,
+                clearance_threshold_mm=threshold,
+                touch_tol_mm=touch_tol,
+                include_clearance=include_clearance,
+                max_pairs=max_pairs,
+            )
+            report["source"] = "live"
+            report["document"] = str(getattr(doc, "Name", "") or getattr(product, "Name", ""))
+
+        totals = report["totals"]
+        cs = report["clearance_summary"]
+        msg = (
+            f"Assembly audit: {report['verdict']} · {totals['instance_count']} instance(s) "
+            f"({totals['unique_parts']} unique part(s))"
+            + (
+                f" · total volume {totals['total_volume_mm3']} mm3"
+                if totals["total_volume_mm3"] is not None else ""
+            )
+            + (
+                f" · {cs['overlaps']} overlap(s), {cs['near']} near, "
+                f"{cs['touching']} touching, {cs['clear']} clear"
+                if include_clearance else ""
+            )
+            + "."
+        )
+        return success_result("catia_assembly_audit", msg, data=report, modified=False)
 
     @staticmethod
     def _replace_reply_sentence(payload: dict[str, Any]) -> str:

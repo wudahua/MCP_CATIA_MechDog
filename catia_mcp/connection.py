@@ -7,10 +7,52 @@ Supports connecting to a running instance or launching a new one.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 from catia_mcp.results import CodedError, PreconditionRejected
 
 logger = logging.getLogger("catia_mcp")
+
+# Explicit session-health states (never touch COM to read).
+HEALTH_DISCONNECTED = "disconnected"
+HEALTH_HEALTHY = "healthy"
+HEALTH_DEGRADED = "degraded"
+HEALTH_RECONNECTING = "reconnecting"
+
+# Signed 32-bit HRESULTs indicating the CATIA COM server disconnected or died:
+# 0x800706BA (RPC_S_SERVER_UNAVAILABLE), 0x80010108 (RPC_E_DISCONNECTED),
+# 0x80010105 (RPC_E_SERVERFAULT), 0x800706BE (RPC_S_CALL_FAILED).
+COM_DISCONNECT_CODES = frozenset({
+    -2147023174,
+    -2147417848,
+    -2147417851,
+    -2147023170,
+})
+
+_COM_DISCONNECT_PHRASES = (
+    "rpc_e_disconnected",
+    "0x800706ba",
+    "0x80010108",
+    "0x80010105",
+    "0x800706be",
+    "rpc server is unavailable",
+    "rpc 服务器不可用",
+    "object invoked has disconnected",
+    "被调用的对象已与其客户端断开连接",
+    "remote procedure call failed",
+)
+
+
+def is_com_disconnect_error(error: BaseException) -> bool:
+    """Return True when ``error`` indicates a lost/dead CATIA COM connection."""
+    hr = getattr(error, "hresult", None)
+    if isinstance(hr, int) and hr in COM_DISCONNECT_CODES:
+        return True
+    for arg in getattr(error, "args", ()):
+        if isinstance(arg, int) and arg in COM_DISCONNECT_CODES:
+            return True
+    lower = str(error).lower()
+    return any(phrase in lower for phrase in _COM_DISCONNECT_PHRASES)
 
 # COM imports are deferred to runtime (Windows only)
 try:
@@ -84,6 +126,92 @@ class CATIAConnection:
         # it. Session-scoped: points created before this process started are not
         # in the table and are reported as such.
         self.owned_points: dict[str, list[str]] = {}
+        # Explicit session-health state machine (read without touching COM).
+        self.health_state: str = HEALTH_DISCONNECTED
+        self.recovery_count: int = 0
+        self.last_health_event: dict[str, Any] | None = None
+        self._health_events: list[dict[str, Any]] = []
+
+    def clear_session_handles(self) -> dict[str, int]:
+        """Clear stale in-memory COM handles and session caches after disconnect."""
+        handle_count = sum(
+            1
+            for attr in ("last_sketch", "open_sketch", "active_body", "last_part_name")
+            if getattr(self, attr, None) is not None
+        )
+        self.last_sketch = None
+        self.open_sketch = None
+        self.active_body = None
+        self.last_part_name = None
+        cleared: dict[str, int] = {
+            "handles": handle_count,
+            "sketch_outlines": len(self.sketch_outlines),
+            "sketch_aliases": len(self.sketch_aliases),
+            "owned_points": len(self.owned_points),
+            "visibility_dirty": 0,
+            "gsd_shape_notes": 0,
+        }
+        self.sketch_outlines.clear()
+        self.sketch_aliases.clear()
+        self.owned_points.clear()
+        for opt_attr in ("visibility_dirty", "gsd_shape_notes"):
+            store = getattr(self, opt_attr, None)
+            if isinstance(store, (dict, set, list)):
+                cleared[opt_attr] = len(store)
+                store.clear()
+        return cleared
+
+    def mark_health(
+        self,
+        state: str,
+        *,
+        reason: str = "",
+        tool: str | None = None,
+        cleared_handles: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        """Record a session-health transition in the bounded event ring."""
+        event: dict[str, Any] = {
+            "timestamp": round(time.time(), 3),
+            "from_state": self.health_state,
+            "to_state": state,
+            "reason": reason,
+            "tool": tool,
+            "cleared_handles": cleared_handles,
+        }
+        self.health_state = state
+        self.last_health_event = event
+        self._health_events.append(event)
+        if len(self._health_events) > 20:
+            self._health_events = self._health_events[-20:]
+        return event
+
+    def handle_com_disconnect(
+        self,
+        error: BaseException,
+        *,
+        tool: str | None = None,
+    ) -> dict[str, Any]:
+        """Reset dead COM state and return the updated health report."""
+        self.app = None
+        cleared = self.clear_session_handles()
+        self.recovery_count += 1
+        self.mark_health(
+            HEALTH_DEGRADED,
+            reason=str(error)[:200],
+            tool=tool,
+            cleared_handles=cleared,
+        )
+        return self.health_report()
+
+    def health_report(self) -> dict[str, Any]:
+        """Read-only snapshot of session health (never touches COM)."""
+        return {
+            "state": self.health_state,
+            "attached": self.app is not None,
+            "recovery_count": self.recovery_count,
+            "last_event": self.last_health_event,
+            "recent_events": list(self._health_events[-5:]),
+        }
 
     @property
     def is_connected(self) -> bool:
@@ -96,6 +224,13 @@ class CATIAConnection:
             return True
         except Exception:
             self.app = None
+            cleared = self.clear_session_handles()
+            self.recovery_count += 1
+            self.mark_health(
+                HEALTH_DEGRADED,
+                reason="caption_probe_failed",
+                cleared_handles=cleared,
+            )
             return False
 
     def connect(self) -> str:
@@ -121,6 +256,9 @@ class CATIAConnection:
             return f"Already connected to CATIA V5 ({version})"
 
         # Initialize COM for this thread
+        if self.health_state == HEALTH_DEGRADED:
+            self.mark_health(HEALTH_RECONNECTING, reason="reconnect_attempt")
+        prev_state = self.health_state
         if not self._initialized_com:
             pythoncom.CoInitialize()
             self._initialized_com = True
@@ -129,6 +267,7 @@ class CATIAConnection:
         try:
             self.app = win32com.client.GetActiveObject(self.CATIA_PROGID)
             version = self._get_version()
+            self.mark_health(HEALTH_HEALTHY, reason="attached_running")
             logger.info("Connected to running CATIA V5 instance (%s)", version)
             return f"Connected to running CATIA V5 instance ({version})"
         except Exception:
@@ -139,10 +278,15 @@ class CATIAConnection:
             self.app = win32com.client.Dispatch(self.CATIA_PROGID)
             self.app.Visible = True
             version = self._get_version()
+            self.mark_health(HEALTH_HEALTHY, reason="launched_new")
             logger.info("Launched new CATIA V5 instance (%s)", version)
             return f"Launched new CATIA V5 instance ({version})"
         except Exception as e:
             self.app = None
+            self.mark_health(
+                HEALTH_DEGRADED if prev_state in (HEALTH_DEGRADED, HEALTH_RECONNECTING) else HEALTH_DISCONNECTED,
+                reason=str(e)[:200],
+            )
             raise RuntimeError(
                 f"Failed to connect to CATIA V5: {e}\n"
                 "Make sure CATIA V5 is installed and licensed on this machine."
@@ -152,6 +296,8 @@ class CATIAConnection:
         """Disconnect from CATIA V5 (does not close CATIA)."""
         if self.app is not None:
             self.app = None
+        cleared = self.clear_session_handles()
+        self.mark_health(HEALTH_DISCONNECTED, reason="explicit_disconnect", cleared_handles=cleared)
         if self._initialized_com:
             try:
                 pythoncom.CoUninitialize()

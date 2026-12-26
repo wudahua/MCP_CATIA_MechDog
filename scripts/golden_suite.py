@@ -74,14 +74,19 @@ def s01_server_info_and_diagnose(srv: CATIAMCPServer) -> dict[str, Any]:
     info = _unwrap(srv._execute_tool("catia_server_info", {}))
     diag = _unwrap(srv._execute_tool("catia_diagnose", {"brief": True}))
     assert info["ok"] is True and diag["ok"] is True
-    assert info["data"]["tool_count"] == 165
+    assert info["data"]["tool_count"] == 166
     assert "connection_attempted" in info["data"]["catia"]
+    assert info["data"].get("session_health", {}).get("state") in {
+        "healthy", "disconnected", "degraded", "reconnecting",
+    }
+    assert _data(diag).get("session_health", {}).get("state") == "healthy"
     caps = _data(diag).get("capabilities") or {}
     diffs = caps.get("known_release_differences") or []
     assert len(diffs) == 2
     return {
         "version": info["data"]["version"],
         "tool_count": info["data"]["tool_count"],
+        "health": _data(diag)["session_health"]["state"],
         "release_diffs": len(diffs),
     }
 
@@ -113,17 +118,27 @@ def s03_planner_step_refs_and_assertions(srv: CATIAMCPServer) -> dict[str, Any]:
                 {"tool": "catia_sketch_rectangle",
                  "args": {"x1": -20, "y1": -10, "x2": 20, "y2": 10}},
                 {"tool": "catia_close_sketch", "args": {}},
-                {"tool": "catia_pad",
-                 "args": {"sketch_name": "$sk.created.0", "height": 10,
+                {"id": "pad", "tool": "catia_pad",
+                 "args": {"sketch_name": "$sk.data.sketch_name", "height": 10,
                           "direction": "normal"}},
             ],
             "expect": {"volume_mm3": 8000, "faces": 6, "edges": 12, "vertices": 8},
             "auto_save": False,
         }))
         assert res["ok"] is True and res["code"] == "PLAN_OK", res
-        resolved = res["data"]["steps"][3].get("resolved_args", {}).get("sketch_name")
+        pad_step = res["data"]["steps"][3]
+        resolved = pad_step.get("resolved_args", {}).get("sketch_name")
         assert resolved and not str(resolved).startswith("$")
-        return {"resolved_sketch": resolved, "code": res["code"]}
+        pad_data = pad_step.get("metrics") or {}
+        assert pad_data.get("feature_name"), pad_step
+        assert pad_data.get("volume_after_mm3") is not None and abs(pad_data["volume_after_mm3"] - 8000.0) < 0.5, pad_data
+        assert pad_data.get("delta_volume_mm3") is not None and abs(pad_data["delta_volume_mm3"] - 8000.0) < 0.5, pad_data
+        return {
+            "resolved_sketch": resolved,
+            "pad_feature": pad_data["feature_name"],
+            "delta_volume_mm3": round(pad_data["delta_volume_mm3"], 3),
+            "code": res["code"],
+        }
     finally:
         _close_quiet(doc)
 
@@ -311,8 +326,10 @@ def s08_assembly_alignment_solver_live(srv: CATIAMCPServer) -> dict[str, Any]:
 
         d_asm = srv.connection.documents.Add("Product")
         d_asm.Activate()
-        srv._execute_tool("catia_add_component", {"file_path": base_path})
-        srv._execute_tool("catia_add_component", {"file_path": pin_path})
+        add_base = _unwrap(srv._execute_tool("catia_add_component", {"file_path": base_path}))
+        add_pin = _unwrap(srv._execute_tool("catia_add_component", {"file_path": pin_path}))
+        assert (add_base.get("data") or {}).get("instances"), add_base
+        assert (add_pin.get("data") or {}).get("instances"), add_pin
 
         comps = _data(_unwrap(srv._execute_tool("catia_list_components", {})))
         names = [c["name"] for c in comps["components"]]
@@ -358,8 +375,16 @@ def s09_set_view_parallel_and_readback(srv: CATIAMCPServer) -> dict[str, Any]:
         srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"})
         res = _unwrap(srv._execute_tool("catia_set_view", {"view": "isometric"}))
         msg = res.get("message", "")
+        vd = res.get("data") or {}
         assert "parallel projection" in msg, msg
-        return {"ok": True, "took": "the camera took them" in msg}
+        assert vd.get("matched") is True, vd
+        assert vd.get("sight_angle_deg") is not None and vd["sight_angle_deg"] <= 0.5, vd
+        return {
+            "ok": True,
+            "matched": vd["matched"],
+            "sight_angle_deg": vd["sight_angle_deg"],
+            "retried": vd.get("retried"),
+        }
     finally:
         _close_quiet(doc)
 
@@ -458,6 +483,9 @@ def s12_drawing_projection_dxf_and_pdf_guard(srv: CATIAMCPServer) -> dict[str, A
         }))
         assert exp_dxf["ok"] is True, exp_dxf
         assert os.path.isfile(dxf_path) and os.path.getsize(dxf_path) > 10000
+        dxf_data = exp_dxf.get("data") or {}
+        assert dxf_data.get("size_bytes", 0) > 10000, dxf_data
+        assert dxf_data.get("bytes") == dxf_data.get("size_bytes"), dxf_data
 
         # PDF export must either produce a real PDF or refuse with EXPORT_FILE_MISSING
         # (B30 silently writes nothing on ExportData(..., 'pdf')).
@@ -604,8 +632,8 @@ def s15_end_to_end_plan_align_sidecar_wave1b(srv: CATIAMCPServer) -> dict[str, A
                 {"tool": "catia_sketch_rectangle",
                  "args": {"x1": -20, "y1": -10, "x2": 20, "y2": 10}},
                 {"tool": "catia_close_sketch", "args": {}},
-                {"tool": "catia_pad",
-                 "args": {"sketch_name": "$sk.created.0", "height": 10, "direction": "normal"}},
+                {"id": "pad", "tool": "catia_pad",
+                 "args": {"sketch_name": "$sk.data.sketch_name", "height": 10, "direction": "normal"}},
                 {"id": "in", "tool": "catia_get_inertia", "args": {}},
                 {"id": "ed", "tool": "catia_list_edges", "args": {}},
             ],
@@ -635,8 +663,10 @@ def s15_end_to_end_plan_align_sidecar_wave1b(srv: CATIAMCPServer) -> dict[str, A
 
         d_asm = srv.connection.documents.Add("Product")
         d_asm.Activate()
-        srv._execute_tool("catia_add_component", {"file_path": base_path})
-        srv._execute_tool("catia_add_component", {"file_path": pin_path})
+        add_base = _unwrap(srv._execute_tool("catia_add_component", {"file_path": base_path}))
+        add_pin = _unwrap(srv._execute_tool("catia_add_component", {"file_path": pin_path}))
+        assert (add_base.get("data") or {}).get("instances"), add_base
+        assert (add_pin.get("data") or {}).get("instances"), add_pin
         comps = _data(_unwrap(srv._execute_tool("catia_list_components", {})))["components"]
         base_name, pin_name = comps[0]["name"], comps[1]["name"]
 
@@ -681,6 +711,90 @@ def s15_end_to_end_plan_align_sidecar_wave1b(srv: CATIAMCPServer) -> dict[str, A
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def s16_assembly_audit_bom_and_clearance(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = tempfile.mkdtemp(prefix="catia_golden_audit_")
+    base_path = os.path.join(tmp_dir, "GoldenAuditBase.CATPart")
+    pin_path = os.path.join(tmp_dir, "GoldenAuditPin.CATPart")
+    d_base = d_pin = d_asm = None
+    try:
+        d_base = _new_part(srv)
+        srv._execute_tool("catia_set_part_number", {"part_number": "GoldenAuditBase"})
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_rectangle", {"x1": -20, "y1": -10, "x2": 20, "y2": 10})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"})
+        srv._execute_tool("catia_save_document", {"file_path": base_path, "overwrite": True})
+        _close_quiet(d_base)
+        d_base = None
+
+        d_pin = _new_part(srv)
+        srv._execute_tool("catia_set_part_number", {"part_number": "GoldenAuditPin"})
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_circle", {"cx": 0, "cy": 0, "radius": 3})
+        srv._execute_tool("catia_close_sketch", {})
+        srv._execute_tool("catia_pad", {"height": 15, "direction": "normal"})
+        srv._execute_tool("catia_save_document", {"file_path": pin_path, "overwrite": True})
+        _close_quiet(d_pin)
+        d_pin = None
+
+        d_asm = srv.connection.documents.Add("Product")
+        d_asm.Activate()
+        srv._execute_tool("catia_add_component", {"file_path": base_path})
+        srv._execute_tool("catia_add_component", {"file_path": pin_path})
+        comps = _data(_unwrap(srv._execute_tool("catia_list_components", {})))["components"]
+        base_name, pin_name = comps[0]["name"], comps[1]["name"]
+
+        # Place Pin cleanly above Base (z=15..30, gap 5 mm).
+        srv._execute_tool("catia_solve_alignment", {
+            "source_origin": [0, 0, 0],
+            "source_axis": [0, 0, 1],
+            "target_origin": [0, 0, 10],
+            "target_axis": [0, 0, 1],
+            "mode": "align",
+            "offset_mm": 5.0,
+            "target_component": base_name,
+            "apply_to_component": pin_name,
+        })
+        clear_res = _unwrap(srv._execute_tool("catia_assembly_audit", {}))
+        assert clear_res["ok"] is True, clear_res
+        cd = clear_res["data"]
+        assert cd["totals"]["instance_count"] == 2, cd
+        assert cd["totals"]["unique_parts"] == 2, cd
+        assert cd["totals"]["total_volume_mm3"] > 8000, cd
+        assert cd["clearance_summary"]["overlaps"] == 0, cd
+        assert cd["verdict"] == "CLEAR", cd
+
+        # Move Pin into Base to verify interference detection.
+        srv._execute_tool("catia_set_component_transform", {
+            "component_name": pin_name,
+            "rotation_rows": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "translation": [5, 0, 2],
+        })
+        ov_res = _unwrap(srv._execute_tool("catia_assembly_audit", {}))
+        assert ov_res["ok"] is True, ov_res
+        od = ov_res["data"]
+        assert od["clearance_summary"]["overlaps"] >= 1, od
+        assert od["verdict"] == "INTERFERENCE_SUSPECTED", od
+
+        return {
+            "instances": cd["totals"]["instance_count"],
+            "clear_verdict": cd["verdict"],
+            "overlap_verdict": od["verdict"],
+            "overlaps": od["clearance_summary"]["overlaps"],
+            "total_volume_mm3": cd["totals"]["total_volume_mm3"],
+        }
+    finally:
+        _close_quiet(d_asm)
+        _close_quiet(d_pin)
+        _close_quiet(d_base)
+        for idx in range(int(srv.connection.documents.Count), 0, -1):
+            doc_i = srv.connection.documents.Item(idx)
+            nm = str(getattr(doc_i, "Name", ""))
+            if nm.startswith("GoldenAudit"):
+                _close_quiet(doc_i)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("01_server_info_and_diagnose", s01_server_info_and_diagnose),
     ("02_save_chinese_folder_ascii_name", s02_save_chinese_folder_ascii_name),
@@ -697,6 +811,7 @@ SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("13_assembly_replace_component_file_path_map", s13_assembly_replace_component_file_path_map),
     ("14_gsd_helix_and_sweep_cut", s14_gsd_helix_and_sweep_cut),
     ("15_end_to_end_plan_align_sidecar_wave1b", s15_end_to_end_plan_align_sidecar_wave1b),
+    ("16_assembly_audit_bom_and_clearance", s16_assembly_audit_bom_and_clearance),
 ]
 
 

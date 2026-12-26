@@ -67,9 +67,10 @@ def test_a_non_positive_second_distance_is_refused_before_catia() -> None:
 
 def test_length2_selects_catLengthLength_and_angle_stays_mode_one() -> None:
     """The mode is the whole point: mode 0 reads the 6th argument as a LENGTH."""
-    import inspect
+    from pathlib import Path
 
-    source = inspect.getsource(PartDesignTools)
+    pkg_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools" / "part_design"
+    source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert "(0, length2) if length2 else (1, angle)" in source
     # Three call sites: one edge, the batch, and the anchor path.
     assert source.count("(0, length2) if length2 else (1, angle)") == 3

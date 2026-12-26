@@ -1,14 +1,14 @@
-# MCP_CATIA_MechDog 0.4.2
+# MCP_CATIA_MechDog 0.5.0
 
-![version](https://img.shields.io/badge/version-0.4.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.5.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.4.2**（2026-12-26 PATCH，公开工具 165 / 14 组，离线测试 3110，B30 真机黄金套件 15/15 PASS，全仓 **0 bare tools**）：将剩余 **71 个**工具（Wave 2 + Wave 3）全部迁至统一 `success_result(...)` 操作信封，全仓 14 模块 / 165 工具达成 **0 裸文本** 并启用永久零基线 AST 门禁（`BASELINE = frozenset()`）；新增 `envelope_message(...)` 统一解包内部链式调用；新增 `tests/test_zero_bare_tools_2026_12_26.py` 并在零削弱前提下同步既有测试。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.4.2)
+当前正式版 **0.5.0**（2026-12-27 MINOR，公开工具 166 / 14 组，离线测试 3130，B30 真机黄金套件 16/16 PASS，全仓 **0 bare tools**）：完成方向 A–D 全量收口——**方向 A** 丰富结构化 `data` 契约并同步 `.claude/skills/`；**方向 B** 将三大巨型模块拆分为同名子包（`measurement/`、`gsd/`、`part_design/`）；**方向 C** 引入显式 Session Health 状态机与 COM 断连自恢复（`COM_DISCONNECTED`）；**方向 D** 增强 `catia-mcp doctor` CLI（`--json`/`--check-catia`/`--profile`/`--client`）并新增第 166 个工具 `catia_assembly_audit`（BOM/质量/加权重心/两两 AABB 间隙与干涉审计）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.5.0)
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
-**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **165 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
+**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **166 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
 
-本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 165 个工具 = 上游 98 + 本 fork 增补 67（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解等）。
+本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 166 个工具 = 上游 98 + 本 fork 增补 68（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解、装配体检等）。
 
 - **适合**：重复性参数化建模、按图纸/规格批量出零件、AI 驱动的「草图 → 实体/曲面 → 孔/圆角 → 装配 → 工程图」工作流、接管已有模型继续改、需要数值验收的自动化建模。
 - **不适合**：高度依赖手工交互的复杂自由曲面造型、需要 CATIA 专业模块完整封装的工作、没有真实 CATIA V5 与许可的「纯云端建模」。
@@ -35,7 +35,7 @@
 | Sketcher | 19 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；`catia_sketch_edit` 重开草图、`catia_sketch_delete_element` 删单元素、`catia_sketch_copy` 轮廓复述、`catia_sketch_strokes` 整字绘制 |
 | Part Design | 30 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；漏边返回 `PARTIAL_EDGES_FAILED` |
 | Generative Shape Design | 43 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向与角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`、`catia_measure_deviation`、`catia_surface_probe`、**`catia_helix`**（螺旋线）、**`catia_sweep_cut`**（闭合轮廓沿导引线扫掠并布尔切除） |
-| Assembly | 17 | 新建、加件、列举、组件位姿读写（两种矩阵约定互报偏差与正交性）、`catia_relative_placement` 跨实例坐标换算、`catia_solve_alignment` 声明式几何对齐位姿求解、`catia_freeze_assembly` 位姿快照/回填、重命名/复制/替换；`catia_replace_component(file_path_map=...)` 一键修复断链 |
+| Assembly | 18 | 新建、加件、列举、组件位姿读写（两种矩阵约定互报偏差与正交性）、`catia_relative_placement` 跨实例坐标换算、`catia_solve_alignment` 声明式几何对齐位姿求解、`catia_assembly_audit` BOM/总质量/重心/AABB 间隙体检、`catia_freeze_assembly` 位姿快照/回填、重命名/复制/替换；`catia_replace_component(file_path_map=...)` 一键修复断链 |
 | Appearance | 3 | 装配按实例/按零件上色、零件按节点上色；写颜色会 flush 零件（不 `Update()` 不上屏） |
 | Measurement | 9 | 惯性、距离、包围盒、`catia_get_extreme_point` 精确极值、参数、曲面检查、形状审计 |
 | Export | 4 | STEP / STL / IGES 交付 |
@@ -135,9 +135,9 @@ python -m venv .venv
 ## v0.4+ 实战工作流速览
 
 ### 1. 按需裁剪工具集（`--profile` / `CATIA_MCP_PROFILE`）
-大模型一次注入全部 165 个工具会消耗较多 schema token；按任务切换 profile 可显著降低上下文开销与选错概率（默认 `full`）：
+大模型一次注入全部 166 个工具会消耗较多 schema token；按任务切换 profile 可显著降低上下文开销与选错概率（默认 `full`）：
 ```powershell
-# 可选: full（默认，165 工具）/ core / solid / surface / assembly / drawing
+# 可选: full（默认，166 工具）/ core / solid / surface / assembly / drawing
 python -m catia_mcp --profile solid
 # 或使用环境变量
 $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
@@ -145,7 +145,7 @@ $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
 `catia_server_info` 会在 `data.catia` 中回显 `connection_attempted: false` 与当前生效的 `profile`。
 
 ### 2. `catia_run_plan` 步骤输出引用 + 统一成功信封
-全仓 **165/165** 个公开工具现已全部返回统一的 `success_result` 操作信封（`ok` / `code` / `message` / `data` / `effects`；遗留 `bare_tools` 基线从 **111 → 0**，并由永久零基线 AST 门禁锁定）。计划步骤可直接通过 `$<step_id>.data.<path>`、 `$<step_id>.created.0`、 `$<step_id>.result` 引用上游产出，告别中英文特征名硬编码：
+全仓 **166/166** 个公开工具现已全部返回统一的 `success_result` 操作信封（`ok` / `code` / `message` / `data` / `effects`；遗留 `bare_tools` 基线从 **111 → 0**，并由永久零基线 AST 门禁锁定）。计划步骤可直接通过 `$<step_id>.data.<path>`、 `$<step_id>.created.0`、 `$<step_id>.result` 引用上游产出，告别中英文特征名硬编码：
 ```jsonc
 {
   "steps": [

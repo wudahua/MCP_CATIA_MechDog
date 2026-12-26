@@ -309,16 +309,17 @@ def _routes_in_the_code() -> set[str]:
     is not in KNOWN_ROUTES, so a name assembled from a format string fails on
     the call that assembles it rather than on the next acceptance round.
     """
-    source = Path(__file__).resolve().parents[1] / "catia_mcp" / "tools" / "measurement.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"))
+    meas_dir = Path(__file__).resolve().parents[1] / "catia_mcp" / "tools" / "measurement"
     found: set[str] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        for keyword in node.keywords:
-            if keyword.arg == "route" and isinstance(keyword.value, ast.Constant):
-                if isinstance(keyword.value.value, str):
-                    found.add(keyword.value.value)
+    for py_file in sorted(meas_dir.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "route" and isinstance(keyword.value, ast.Constant):
+                    if isinstance(keyword.value.value, str):
+                        found.add(keyword.value.value)
     return found
 
 

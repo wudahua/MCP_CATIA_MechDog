@@ -3126,7 +3126,16 @@ class SketcherTools(SketcherStrokesMixin):
         return success_result(
             "catia_sketch_profile",
             msg,
-            data={"segments": len(segments)},
+            data={
+                "segments": len(segments),
+                "lines": lines,
+                "arcs": arcs,
+                "closed": (not loose) and (not accounted),
+                "loose_ends": loose,
+                "widest_gap_mm": widest,
+                "tolerance_mm": tolerance,
+                "pending_accounted": bool(accounted),
+            },
             modified=True,
         )
 

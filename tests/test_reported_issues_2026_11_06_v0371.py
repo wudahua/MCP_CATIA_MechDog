@@ -152,7 +152,8 @@ def test_seam_hint_is_not_added_back_on_a_surface_patch():
     """The pop was undone two lines later: `skin_note` and `seam_hint` coexisted."""
     from catia_mcp.tools import measurement
 
-    source = pathlib.Path(measurement.__file__).read_text(encoding="utf-8")
+    pkg_dir = pathlib.Path(measurement.__file__).parent
+    source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert "if seam_hint and not boundary:" in source
     assert not re.search(r"^\s+if seam_hint:\n", source, re.MULTILINE)
 
@@ -161,7 +162,8 @@ def test_the_curvature_report_publishes_the_chord_radius_it_asks_you_to_read():
     """"they disagree by the ratio shown" pointed at a number that was not there."""
     from catia_mcp.tools import measurement
 
-    source = pathlib.Path(measurement.__file__).read_text(encoding="utf-8")
+    pkg_dir = pathlib.Path(measurement.__file__).parent
+    source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert '"radius_chord_mm"' in source
     assert "L/(2 sin(f/2))" in source
 
@@ -169,14 +171,16 @@ def test_the_curvature_report_publishes_the_chord_radius_it_asks_you_to_read():
 def test_showing_an_element_inside_a_hidden_set_says_so():
     from catia_mcp.tools import part_design
 
-    source = pathlib.Path(part_design.__file__).read_text(encoding="utf-8")
+    pkg_dir = pathlib.Path(part_design.__file__).parent
+    source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert "hides its contents" in source
 
 
 def test_the_document_route_does_not_attempt_a_tensor_it_cannot_return():
     from catia_mcp.tools import measurement
 
-    source = pathlib.Path(measurement.__file__).read_text(encoding="utf-8")
+    pkg_dir = pathlib.Path(measurement.__file__).parent
+    source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     part_inertia = source.split("def _part_inertia", 1)[1].split("\n    def ", 1)[0]
     assert "_tensor_for" not in part_inertia
     assert "not_on_this_route" in part_inertia

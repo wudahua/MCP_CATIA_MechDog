@@ -26,10 +26,13 @@ prints the redirector's own error when it cannot start).
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import platform
 import sys
 import traceback
+from typing import Any
 
 #: Same file `catia_mcp.server` configures logging to write, so one start leaves
 #: one trail. Resolved from this file, not from the working directory: an MCP
@@ -131,31 +134,190 @@ def announce(version: str) -> None:
         pass
 
 
-def doctor(version: str) -> int:
-    """Print the environment, try every import, and say whether a start can work."""
-    lines = environment_lines(version)
+def probe_catia_com() -> dict[str, Any]:
+    """Read-only probe for an already-running CATIA V5 COM instance.
+
+    Never calls ``Dispatch`` and never launches CATIA.
+    """
+    result: dict[str, Any] = {
+        "checked": True,
+        "running": False,
+        "caption": None,
+        "documents_count": None,
+        "error": None,
+    }
+    try:
+        import pythoncom
+        import win32com.client
+    except Exception as exc:  # noqa: BLE001 - diagnostic report
+        result["error"] = f"pywin32 unavailable: {exc}"
+        return result
+    initialized = False
+    try:
+        pythoncom.CoInitialize()
+        initialized = True
+        app = win32com.client.GetActiveObject("CATIA.Application")
+        result["running"] = True
+        try:
+            result["caption"] = str(getattr(app, "Caption", "") or "")
+        except Exception:  # noqa: BLE001
+            result["caption"] = None
+        try:
+            result["documents_count"] = int(app.Documents.Count)
+        except Exception:  # noqa: BLE001
+            result["documents_count"] = None
+    except Exception as exc:  # noqa: BLE001 - CATIA may simply not be running
+        result["error"] = str(exc)
+    finally:
+        if initialized:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:  # noqa: BLE001
+                pass
+    return result
+
+
+def build_client_config(client: str, *, profile: str = "full") -> dict[str, Any]:
+    """Build a ready-to-paste MCP client JSON config snippet."""
+    args = ["-m", "catia_mcp.cli"]
+    norm_profile = (profile or "full").strip().lower()
+    if norm_profile != "full":
+        args.extend(["--profile", norm_profile])
+    entry: dict[str, Any] = {
+        "command": sys.executable,
+        "args": args,
+    }
+    return {
+        "client": (client or "generic").strip().lower(),
+        "mcpServers": {
+            "catia-v5": entry,
+        },
+    }
+
+
+def doctor_report(
+    version: str,
+    *,
+    check_catia: bool = False,
+    profile: str = "full",
+    client: str | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Run environment diagnostics and return ``(exit_code, structured_report)``."""
     problems: list[str] = []
-    print("\n".join(lines))
     state = _venv_state()
     if "MISMATCH" in state or "no 'home' key" in state:
-        problems.append("the virtual environment points at a base interpreter that "
-                        "is not the one running")
+        problems.append(
+            "the virtual environment points at a base interpreter that is not the one running"
+        )
+    imports: dict[str, dict[str, Any]] = {}
     for module in ("mcp", "jsonschema", "win32com.client"):
         try:
             __import__(module)
-            print(f"import {module:16s} ok")
-        except Exception as exc:          # noqa: BLE001 - that is the point
-            print(f"import {module:16s} FAILED: {exc}".rstrip())
+            imports[module] = {"ok": True}
+        except Exception as exc:  # noqa: BLE001 - that is the point
+            imports[module] = {"ok": False, "error": str(exc)}
             problems.append(f"{module} cannot be imported")
+    pkg_file: str | None = None
     try:
         import catia_mcp
-        print(f"import catia_mcp         ok ({catia_mcp.__file__})")
-    except Exception as exc:              # noqa: BLE001
-        print(f"import catia_mcp         FAILED: {exc}")
+
+        pkg_file = str(catia_mcp.__file__)
+        imports["catia_mcp"] = {"ok": True, "file": pkg_file}
+    except Exception as exc:  # noqa: BLE001
+        imports["catia_mcp"] = {"ok": False, "error": str(exc)}
         problems.append("the package itself cannot be imported")
-    if problems:
+
+    norm_profile = (profile or "full").strip().lower()
+    profile_tool_count: int | None = None
+    available_profiles: list[str] = []
+    if imports.get("catia_mcp", {}).get("ok"):
+        try:
+            from catia_mcp.server import CATIAMCPServer, TOOL_PROFILES
+
+            available_profiles = sorted(TOOL_PROFILES)
+            if norm_profile not in TOOL_PROFILES:
+                problems.append(
+                    f"unknown profile {norm_profile!r} (choose from {', '.join(available_profiles)})"
+                )
+            else:
+                profile_tool_count = len(CATIAMCPServer(profile=norm_profile)._tool_router)
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"server profile check failed: {exc}")
+
+    catia_probe = probe_catia_com() if check_catia else None
+    client_config = (
+        build_client_config(client, profile=norm_profile) if client else None
+    )
+    report: dict[str, Any] = {
+        "ok": not problems,
+        "version": version,
+        "python": platform.python_version(),
+        "python_implementation": platform.python_implementation(),
+        "executable": sys.executable,
+        "prefix": sys.prefix,
+        "base_prefix": sys.base_prefix,
+        "venv": state,
+        "log": LOG_PATH,
+        "imports": imports,
+        "profile": norm_profile,
+        "profile_tool_count": profile_tool_count,
+        "available_profiles": available_profiles,
+        "problems": problems,
+    }
+    if catia_probe is not None:
+        report["catia"] = catia_probe
+    if client_config is not None:
+        report["client_config"] = client_config
+    return (0 if not problems else 1), report
+
+
+def doctor(
+    version: str,
+    *,
+    as_json: bool = False,
+    check_catia: bool = False,
+    profile: str = "full",
+    client: str | None = None,
+) -> int:
+    """Print the environment, try every import, and say whether a start can work."""
+    code, report = doctor_report(
+        version,
+        check_catia=check_catia,
+        profile=profile,
+        client=client,
+    )
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return code
+    print("\n".join(environment_lines(version)))
+    for module in ("mcp", "jsonschema", "win32com.client"):
+        entry = report["imports"][module]
+        if entry["ok"]:
+            print(f"import {module:16s} ok")
+        else:
+            print(f"import {module:16s} FAILED: {entry.get('error', '')}".rstrip())
+    pkg_entry = report["imports"]["catia_mcp"]
+    if pkg_entry["ok"]:
+        print(f"import catia_mcp         ok ({pkg_entry.get('file')})")
+    else:
+        print(f"import catia_mcp         FAILED: {pkg_entry.get('error', '')}")
+    if report["profile_tool_count"] is not None:
+        print(
+            f"profile                  {report['profile']} "
+            f"({report['profile_tool_count']} tool(s))"
+        )
+    if "catia" in report:
+        c = report["catia"]
+        if c["running"]:
+            print(f"catia COM                running ({c.get('caption')}, docs={c.get('documents_count')})")
+        else:
+            print(f"catia COM                not running ({c.get('error')})")
+    if "client_config" in report:
+        print("\nSuggested MCP client config:")
+        print(json.dumps(report["client_config"], ensure_ascii=False, indent=2))
+    if report["problems"]:
         cfg = _pyvenv_cfg() or "<venv>\\pyvenv.cfg"
-        print("\nNOT ABLE TO START: " + "; ".join(problems) + ". "
+        print("\nNOT ABLE TO START: " + "; ".join(report["problems"]) + ". "
               + _REBUILD_HINT.format(cfg=cfg))
         return 1
     print("\nOK: this interpreter can start the server. If an MCP client still "
@@ -164,10 +326,34 @@ def doctor(version: str) -> int:
     return 0
 
 
+def _parse_doctor_args(args: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="catia-mcp doctor")
+    parser.add_argument("--json", action="store_true", dest="as_json")
+    parser.add_argument("--check-catia", action="store_true", dest="check_catia")
+    parser.add_argument("--profile", default="full")
+    parser.add_argument(
+        "--client",
+        choices=["claude", "cursor", "workbuddy", "generic"],
+        default=None,
+    )
+    return parser.parse_args(args)
+
+
 def main(argv: list[str] | None = None) -> None:
     from catia_mcp import __version__
 
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "doctor":
+        opts = _parse_doctor_args(args[1:])
+        raise SystemExit(
+            doctor(
+                __version__,
+                as_json=opts.as_json,
+                check_catia=opts.check_catia,
+                profile=opts.profile,
+                client=opts.client,
+            )
+        )
     if "--doctor" in args or "--version" in args:
         # --version is the same command by another name: it is what an MCP client
         # configuration uses to prove the binary runs at all.

@@ -231,10 +231,10 @@ def test_join_does_not_care_which_curve_object_the_section_is():
     the join still succeeds. So a rebuilt section does not by itself break a
     join, which is what the report's "new internal id" theory requires.
     """
+    from pathlib import Path
     from catia_mcp.tools import gsd as gsd_module
 
-    source = gsd_module.__file__
-    with open(source, encoding="utf-8") as handle:
-        text = handle.read()
+    pkg_dir = Path(gsd_module.__file__).parent
+    text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     # The join failure text has to stay a diagnosis of the EDGE, not of an id.
     assert "A join needs a SHARED EDGE" in text

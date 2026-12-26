@@ -100,7 +100,8 @@ def test_open_tolerance_defaults_to_none() -> None:
 
 
 def test_all_three_call_sites_pass_the_tolerance() -> None:
-    import inspect
+    from pathlib import Path
 
-    body = inspect.getsource(PartDesignTools)
+    pkg_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools" / "part_design"
+    body = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert body.count("self._open_tolerance(args))") == 3

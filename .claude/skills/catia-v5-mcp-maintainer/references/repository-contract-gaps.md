@@ -1,21 +1,23 @@
 # Repository Contract Gaps
 
-> **Status update (2026-12-26, v0.4.0)**: This document originally recorded upstream baseline gaps before the fork hardening series. Entries below are annotated as **Closed** (implemented and tested) or **Remaining** (still open).
+> **Status update (2026-12-27, v0.5.0)**: This document originally recorded upstream baseline gaps before the fork hardening series. Current baseline: **166 public tools across 14 modules**, **0 bare tools** (`BASELINE = frozenset()`), **4 split tool subpackages** (`part_design/`, `gsd/`, `measurement/`, `sketcher/`), explicit **session-health state machine**, enhanced `catia-mcp doctor`, and `catia_assembly_audit`. Entries below are annotated as **Closed** (implemented and tested) or **Remaining** (still open).
 
 This file records baseline schema/implementation gaps that materially affect the production contract. Revalidate the relevant entry against source and tests before changing the associated tool. These entries describe this MCP implementation baseline, not CATIA V5 as a product.
 
 ## Session execution
 
-### Shared synchronous COM path — **Closed** (STA worker + Dialog Guard)
+### Shared synchronous COM path — **Closed** (STA worker + Dialog Guard + Session Health)
 
 - Dedicated single STA worker thread (`ThreadPoolExecutor(max_workers=1, thread_name_prefix="catia-sta")`) owns COM initialization, tool execution, and cleanup.
 - PID-scoped `#32770` dialog watchdog (`catia_mcp/dialogs.py`) and subprocess isolation for high-risk file-prompt calls (`catia_mcp/guard.py`).
-- **Remaining**: no global session-health state machine or native COM-call cancellation for in-process `CATDlgDialog` panels.
+- Explicit session-health state machine (`disconnected` / `healthy` / `degraded` / `reconnecting`) in `catia_mcp/connection.py` with automatic COM disconnect detection (`COM_DISCONNECTED`), stale handle clearing, recovery counters, and read-only exposure in `catia_server_info` / `catia_diagnose`.
+- **Remaining**: native in-process COM-call cancellation for non-allowlisted `CATDlgDialog` panels.
 
-### Text-oriented result surface — **Partially Closed**
+### Text-oriented result surface — **Closed**
 
-- **Closed**: All server-boundary and pre-execution failures return a structured `ok/code/operation_id/tool/message/data/effects/diagnostics/warnings/recovery` envelope, enforced by a zero-baseline AST guard (`tests/test_argument_envelopes.py`).
-- **Remaining**: 103 legacy tools still return bare text on success (`BASELINE` in `tests/test_server_gate_offline_tools_2026_12_12.py`); new tools must return the unified operation envelope.
+- **Closed**: All **165/165** public tools return the unified `operation_result` / `success_result` envelope (`ok/code/operation_id/tool/message/data/effects/diagnostics/warnings/recovery`), enforced by two permanent zero-baseline AST guards (`tests/test_argument_envelopes.py` and `tests/test_server_gate_offline_tools_2026_12_12.py` with `BASELINE = frozenset()`).
+- Internal chained callers unwrap via `catia_mcp.results.envelope_message(...)`. High-frequency mutating and export tools populate additive structured `data` fields (`feature_name`, `sketch_name`, `volume_before_mm3`, `volume_after_mm3`, `delta_volume_mm3`, `size_bytes`/`bytes`, `width_px`/`height_px`, camera readback angles, `instances`/`component`).
+- Hidden bare-string branches on `catia_chamfer` (anchor path) and `catia_set_visibility` (component path) are wrapped in `success_result`.
 
 ## Part Design schema/implementation gaps
 
@@ -54,5 +56,5 @@ On B30 and B32, `AddMonoEltCst` and `AddBiEltCst` fail with `E_FAIL` and `Produc
 
 ## Reliability primitives status
 
-- **Closed**: structured failure envelopes and typed errors; dedicated serialized STA worker; modal-dialog watchdog + high-risk subprocess guard; per-mutation volume/area verification & fillet overcut rollback; localized topology search; recursive `bare_tools` AST ratchet.
-- **Remaining**: migrating the 103 legacy `bare_tools` success replies to the operation envelope; explicit session-health state machine; optional native CAA/BRep bridge. (Optional session sidecar persistence is implemented behind `CATIA_MCP_SIDECAR=1`.)
+- **Closed**: structured success and failure envelopes (165/165 tools, `bare_tools = 0`, permanent zero-baseline AST guards) and typed errors; dedicated serialized STA worker; modal-dialog watchdog + high-risk subprocess guard; per-mutation volume/area verification & fillet overcut rollback; localized topology search; `catia_run_plan` `$<step_id>.data.*` step output references; `catia_solve_alignment` pure-math rigid alignment solver (offline & live); `--profile` toolset trimming; 15-scenario live B30 `scripts/golden_suite.py`.
+- **Remaining**: explicit session-health state machine; cross-session persistent BRep handles; optional native CAA/BRep bridge. (Optional session sidecar persistence is implemented behind `CATIA_MCP_SIDECAR=1`.)

@@ -1515,6 +1515,11 @@ class DiagnosticsTools:
                 "modeling tool to attach."
             )
         info["catia"] = catia
+        if hasattr(self.conn, "health_report"):
+            try:
+                info["session_health"] = self.conn.health_report()
+            except Exception:  # noqa: BLE001 - health readback must never fail
+                pass
         release = catia.get("release") if catia["connected"] else "not connected"
         return {
             "ok": True,
@@ -1885,6 +1890,11 @@ class DiagnosticsTools:
         # pointed here for something this tool did not answer (reported
         # 2026-10-27). Same reader, so the two can never disagree.
         report["session"] = self._session_info()
+        if hasattr(self.conn, "health_report"):
+            try:
+                report["session_health"] = self.conn.health_report()
+            except Exception:  # noqa: BLE001 - health readback must never fail
+                pass
         report["workbenches"] = self._workbench_probe()
         # Sheet metal is the one capability the server does not have at all, and
         # the 2026-11-03 report had to find that out by modelling a bracket the

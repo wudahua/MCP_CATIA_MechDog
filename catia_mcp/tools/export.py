@@ -539,7 +539,12 @@ class ExportTools:
         return success_result(
             "catia_export",
             msg,
-            data={"file_path": str(file_path), "format": fmt_key, "size_bytes": size_bytes},
+            data={
+                "file_path": str(file_path),
+                "format": fmt_key,
+                "size_bytes": size_bytes,
+                "bytes": size_bytes,
+            },
             modified=False,
         )
 
@@ -784,10 +789,33 @@ class ExportTools:
                f"{resize_note}{crop_note}{zoom_note}{hidden_note}"
                + (self._AXIS_TRIAD_NOTE if clean else ""))
         size_bytes = os.path.getsize(file_path) if os.path.isfile(file_path) else 0
+        width_px: int | None = None
+        height_px: int | None = None
+        if actual and "x" in actual:
+            try:
+                w_str, h_str = actual.split("x", 1)
+                width_px, height_px = int(w_str), int(h_str)
+            except ValueError:
+                width_px = height_px = None
         return success_result(
             "catia_screenshot",
             msg,
-            data={"file_path": str(file_path), "size": actual, "size_bytes": size_bytes},
+            data={
+                "file_path": str(file_path),
+                "size": actual,
+                "size_bytes": size_bytes,
+                "bytes": size_bytes,
+                "width_px": width_px,
+                "height_px": height_px,
+                "requested_width": asked[0] or None,
+                "requested_height": asked[1] or None,
+                "size_matched": (
+                    (captured == f"{asked[0]}x{asked[1]}")
+                    if (captured and asked != (0, 0)) else None
+                ),
+                "cropped": box is not None,
+                "clean": bool(clean),
+            },
             modified=False,
         )
 
@@ -1125,6 +1153,12 @@ class ExportTools:
 
         actual = self._view_directions(viewpoint)
         retry_note = ""
+        got_sight = None
+        got_up = None
+        sight_angle = None
+        up_angle = None
+        taken = None
+        retried_once = False
         if actual is not None:
             got_sight, got_up = actual
             sight_angle = self._angle_between(sight, got_sight)
@@ -1135,6 +1169,7 @@ class ExportTools:
             # C5 (2026-12-23 report): custom directions occasionally read back
             # 4-7 deg off on the first Put. Retry once before reporting mismatch.
             if not taken:
+                retried_once = True
                 viewpoint.PutSightDirection(list(sight))
                 viewpoint.PutUpDirection(list(up_vec))
                 viewer.Reframe()
@@ -1205,6 +1240,12 @@ class ExportTools:
                 "projection": mode_text,
                 "sight": list(sight),
                 "up": list(up_vec),
+                "matched": taken,
+                "retried": retried_once,
+                "readback_sight": list(got_sight) if got_sight is not None else None,
+                "readback_up": list(got_up) if got_up is not None else None,
+                "sight_angle_deg": round(sight_angle, 4) if sight_angle is not None else None,
+                "up_angle_deg": round(up_angle, 4) if up_angle is not None else None,
             },
             modified=False,
         )

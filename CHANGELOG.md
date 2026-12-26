@@ -2,6 +2,86 @@
 
 All notable changes to this project are documented here.
 
+## [0.5.0] — 2026-12-27 · Enriched data contracts, 3 monolith subpackage splits, session-health recovery, enhanced doctor CLI & `catia_assembly_audit`
+
+A MINOR milestone completing **Directions A, B, C, and D**: additive
+structured `data` contracts with synced skills, decomposition of the three
+largest monolith modules into same-name subpackages, an explicit session-health
+state machine with COM disconnect recovery, an enhanced `catia-mcp doctor` CLI
+with client config generation, and the new `catia_assembly_audit` BOM / mass /
+COG / pairwise AABB clearance tool. Public tools: **165 → 166** (14 modules;
+Assembly **17 → 18**). `bare_tools`: **0**. `scan_bare_raises`: **0**. Offline
+tests: **3110 → 3130** (+20). Golden live B30 suite: **16/16 PASS** (`314.99s`,
+docs `0 → 0`).
+
+### Direction A — Enriched structured `data` contracts & `.claude/skills/` sync
+
+* Additive `data` enrichment across `catia_mcp/tools/part_design/`,
+  `catia_mcp/tools/export.py`, `catia_mcp/tools/sketcher/__init__.py`, and
+  `catia_mcp/tools/assembly.py` while keeping existing human-readable `message`
+  strings intact.
+* Closed 2 hidden bare-string branches (`_chamfer` anchor path and
+  `_set_visibility` component path).
+* Synced `.claude/skills/` maintainer & operator references to the unified
+  envelope and `$<step_id>.data.<path>` / `step["metrics"]` planner contract.
+* Upgraded `scripts/golden_suite.py` (`$sk.data.sketch_name`,
+  `pad_step["metrics"]`, `data.instances`, `set_view` `matched`/`sight_angle_deg`,
+  export `bytes == size_bytes`).
+* Added `tests/test_structured_data_contracts_2026_12_26.py` (6 tests).
+
+### Direction B — Monolith decomposition into same-name subpackages
+
+* `catia_mcp/tools/measurement.py` (7,812 lines) →
+  `catia_mcp/tools/measurement/` (7 files, max `bbox.py` 2,785 lines).
+* `catia_mcp/tools/gsd.py` (7,994 lines) → `catia_mcp/tools/gsd/` (5 files,
+  max `sweeps_and_engrave.py` 2,771 lines).
+* `catia_mcp/tools/part_design.py` (15,373 lines) →
+  `catia_mcp/tools/part_design/` (8 files, max `sketch_features.py` 3,170 lines;
+  removed dead shadowed duplicate `_sketch_axes`).
+* Removed the old monolith `.py` files while re-exporting all **48** historical
+  symbols at package roots (`measurement`: 34, `gsd`: 7, `part_design`: 7) with
+  zero MRO duplicates and monkeypatch-safe lazy root helpers
+  (`read_measurable_points`, `topology_cells`, `failing_elements`).
+* Upgraded 11 single-file / whole-class source-reading tests to scan all
+  subpackage `*.py` files without weakening assertions.
+* Added `tests/test_subpackage_splits_2026_12_27.py` (5 tests).
+
+### Direction C — Explicit Session Health state machine & COM disconnect recovery
+
+* **`catia_mcp/connection.py`**: added `HEALTH_DISCONNECTED`, `HEALTH_HEALTHY`,
+  `HEALTH_DEGRADED`, `HEALTH_RECONNECTING`, `COM_DISCONNECT_CODES`
+  (`0x800706BA` / `0x80010108` / `0x80010105` / `0x800706BE`),
+  `is_com_disconnect_error()`, `clear_session_handles()`, `mark_health()`,
+  `handle_com_disconnect()`, and `health_report()`.
+* **`catia_mcp/server.py`**: catches COM disconnect errors at the tool execution
+  boundary, clears stale handles, returns `code="COM_DISCONNECTED"` with
+  `data.session_health` and `next_actions`, and skips `self._session_state()`
+  when `disconnected=True` to prevent silent auto-reconnect from masking
+  `degraded` back to `healthy`.
+* **`catia_mcp/tools/diagnostics.py`**: exposes read-only `session_health` in
+  both `catia_server_info` (never touches COM) and `catia_diagnose`.
+
+### Direction D — Enhanced `catia-mcp doctor` CLI & `catia_assembly_audit` (tool #166)
+
+* **`catia_mcp/cli.py`**: preserved 1-arg `doctor(version)` backward
+  compatibility; added `--json`, `--check-catia` (read-only `GetActiveObject`,
+  never launches CATIA), `--profile <name>`, and
+  `--client claude|cursor|workbuddy|generic` MCP config generation.
+* **`catia_mcp/assembly_audit.py`** (new zero-COM pure-math module):
+  `aabb_pair_clearance()` (accepts both `[x,y,z]` and `{"x","y","z"}` bbox
+  dicts) and `audit_assembly_records()` (BOM grouped by `part_number`,
+  volume/area/mass totals, mass- or volume-weighted COG, pairwise AABB
+  clearance/interference verdicts `CLEAR` / `NEAR_CLEARANCE` / `INCOMPLETE` /
+  `INTERFERENCE_SUSPECTED`).
+* **`catia_mcp/tools/assembly.py` & `catia_mcp/results.py`**: registered
+  `catia_assembly_audit` (added to `NO_SESSION` and `READ_ONLY_EXTRAS`),
+  supporting both offline literal `components` and live `.CATProduct` audits.
+* Synced `README.md`, `README.en.md` (keeping `### Added (42 tools over upstream)`
+  aligned with its 42 rows), `.claude/skills/`, and tool-count assertions
+  (`165 → 166`, Assembly `17 → 18`).
+* Added `tests/test_session_health_and_dir_d_2026_12_27.py` (9 tests) and live
+  golden scenario `16_assembly_audit_bom_and_clearance`.
+
 ## [0.4.2] — 2026-12-26 · Zero bare tools (all 165/165 tools on unified success envelopes) & permanent zero-baseline AST gate
 
 A PATCH milestone eliminating all **71 remaining `bare_tools`** (Wave 2 + Wave 3)

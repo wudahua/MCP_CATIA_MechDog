@@ -64,8 +64,10 @@ def test_the_three_terms_close_for_any_way_the_clock_rounds():
 
 def test_the_remainder_is_never_clamped_in_the_source():
     """A guard against the clamp coming back with a tidier-looking number."""
-    source = (Path(__file__).resolve().parents[1]
-              / "catia_mcp" / "tools" / "measurement.py").read_text(encoding="utf-8")
+    meas_dir = Path(__file__).resolve().parents[1] / "catia_mcp" / "tools" / "measurement"
+    source = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(meas_dir.rglob("*.py"))
+    )
     assert "max(parts_ms - measure_ms - tensor_ms" not in source
 
 

@@ -86,9 +86,10 @@ def test_the_cost_of_the_batch_attempt_is_stated(monkeypatch):
 
 
 def test_the_old_estimate_of_0_59_s_is_gone_from_the_fillet_paths():
-    import inspect
+    from pathlib import Path
 
-    source = inspect.getsource(PartDesignTools)
+    pkg_dir = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools" / "part_design"
+    source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     # 458 s / 381 edges is 1.2 s per edge once refusals are counted; quoting the
     # cost of a successful edge alone understates a part like this by 2x.
     assert "about 0.59 s per edge - 246 edges take 145 s" not in source

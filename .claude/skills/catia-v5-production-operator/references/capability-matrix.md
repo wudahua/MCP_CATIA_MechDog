@@ -1,5 +1,35 @@
 # Baseline Capability Matrix
 
+> **MCP_CATIA_MechDog status update (2026-12-27, v0.5.0 · 166 tools / 14 modules)**:
+> The table below preserves the original upstream baseline classifications. The
+> current `MCP_CATIA_MechDog` fork has superseded many of those limitations:
+>
+> - **Runtime & envelopes**: dedicated serialized STA worker; explicit
+>   session-health state machine (`disconnected`/`healthy`/`degraded`/`reconnecting`)
+>   with COM disconnect handle clearing (`COM_DISCONNECTED`); **166/166** public
+>   tools return unified `success_result` / `operation_result` envelopes (**0**
+>   bare tools, permanent zero-baseline AST guards); PID-scoped `#32770` dialog
+>   watchdog (`dialogs.py`) + subprocess isolation (`guard.py` for
+>   `add_components`/`ping`); `--profile` trimming (`full`, `core`, `solid`,
+>   `surface`, `assembly`, `drawing`); `catia-mcp doctor` CLI (`--json`,
+>   `--check-catia`, `--profile`, `--client`); optional `CATIA_MCP_SIDECAR=1`.
+> - **Sketcher & planning**: datum/offset/frame planes, `catia_sketch_profile`
+>   (with structured `closed`/`loose_ends`/`widest_gap_mm`), and `catia_run_plan`
+>   with `$<step_id>.data.<path>` references & post-plan geometry assertions.
+> - **Part Design & topology**: per-mutation volume verification, edge geometry
+>   fingerprints, fillet overcut rollback (`FILLET_OVERCUT`), `catia_list_faces`,
+>   `catia_measure_topology`, `catia_get_extreme_point` (tip-feature + STL mesh
+>   cross-check), and `catia_hole` threading mode verified on B30.
+> - **Assembly**: COM constraints (`AddMonoEltCst`/`AddBiEltCst`) are verified
+>   unavailable on B30/B32 and refused upfront; use `catia_solve_alignment`
+>   (pure-math rigid alignment, offline preview or live apply),
+>   `catia_set_component_transform`, `catia_relative_placement`,
+>   `catia_freeze_assembly`, and `catia_replace_component(file_path_map=...)`.
+> - **Export & view**: `catia_set_view` enforces parallel projection with angle
+>   readback & one auto-retry; `catia_export` supports `dxf` and enforces
+>   post-export disk non-empty checks (`EXPORT_FILE_MISSING` on silent B30 PDF
+>   no-op); `catia_screenshot` reports actual `width_px`/`height_px`/`size_bytes`.
+
 This file defines the baseline operating classification for the repository implementation represented by this skill. It is a server-contract classification, not a statement about CATIA V5 product capability.
 
 If the active server provides a newer explicit capability contract, reclassify only with implementation and validation evidence. Do not promote a capability from schema presence alone.
@@ -94,18 +124,21 @@ If the active server provides a newer explicit capability contract, reclassify o
 | `catia_set_view` | `CONDITIONAL` | Useful for standard review views; verify only what the tool actually controls. |
 | `catia_fit_all` | `SUPPORTED_WITH_VERIFICATION` | Use before final visual evidence. |
 
-## Baseline missing primitives
+## Baseline missing primitives (updated for MCP_CATIA_MechDog v0.5.0)
 
-Do not emulate these in prompt logic when the active server lacks them:
+**Implemented in `MCP_CATIA_MechDog` (v0.5.0)**:
 
-- dedicated serialized STA worker and explicit session-health state;
-- structured success/error result envelope;
-- stable session object handles;
-- topology generation plus stale-token rejection;
-- reliable face enumeration and exact BRep face references;
-- exact edge references consumed by edge-specific features;
-- journal-based recovery for feature/parameter mutations;
-- modal-dialog guard;
-- native update diagnostics and locale-independent feature typing;
-- sketch-on-reference and offset-plane support;
-- per-operation `volume_delta_mm3` and `FEATURE_NO_EFFECT` classification.
+- dedicated serialized STA worker (`ThreadPoolExecutor(max_workers=1)`);
+- unified structured success/error result envelopes (**166/166**, 0 bare tools);
+- modal-dialog watchdog (`dialogs.py`) and subprocess isolation (`guard.py`);
+- sketch-on-reference / datum / offset / frame planes;
+- per-operation `volume_before_mm3`/`volume_after_mm3`/`delta_volume_mm3` and `FEATURE_NO_EFFECT` / `FILLET_OVERCUT` classification;
+- localized topology search, face census, and edge geometry fingerprints;
+- pure-math rigid alignment solver (`catia_solve_alignment`) and declarative `catia_run_plan` (`$<step_id>.data.*`);
+- optional session sidecar persistence (`CATIA_MCP_SIDECAR=1`) and `--profile` trimming.
+
+**Still remaining (do not emulate in prompt logic)**:
+
+- explicit session-health state machine and native in-process COM cancellation;
+- cross-session durable BRep object/topology handles (`Face.N`/`Edge.N` regenerate across rebuilds);
+- native CAA/BRep bridge.

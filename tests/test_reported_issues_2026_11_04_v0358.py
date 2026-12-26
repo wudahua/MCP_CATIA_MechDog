@@ -289,8 +289,10 @@ def test_the_loft_names_the_featureless_section_case():
     """
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parents[1] / "catia_mcp/tools/gsd.py").read_text(
-        encoding="utf-8")
+    gsd_dir = Path(__file__).resolve().parents[1] / "catia_mcp" / "tools" / "gsd"
+    source = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(gsd_dir.rglob("*.py"))
+    )
     # The message is assembled from wrapped literals, so match what is contiguous.
     assert "NO feature beside one that carries a DEEP" in source
     assert "8.6 mm valley" in source, "the measured case has to be recognisable"
