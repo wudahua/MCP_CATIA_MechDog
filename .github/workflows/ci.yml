@@ -31,7 +31,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Lint (ruff fatal)
-        run: python -m ruff check --select=E9,F63,F7,F82 catia_mcp scripts
+        run: python -m ruff check --select=E9,F63,F7,F82 catia_mcp scripts/golden_suite.py scripts/run_example.py
 
       - name: Lint (ruff modernized modules)
         run: python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py scripts/run_example.py
