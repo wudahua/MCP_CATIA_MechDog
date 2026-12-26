@@ -18,7 +18,7 @@ from catia_mcp.results import (
     operation_result,
     success_result,
 )
-from catia_mcp.tools.assembly.helpers import POSITION_SCRIPT, position_components
+from catia_mcp.tools.assembly.helpers import POSITION_SCRIPT, batch_positions, position_components
 
 
 class AssemblyPlacementMixin:
