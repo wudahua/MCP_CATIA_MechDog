@@ -354,6 +354,8 @@ READ_ONLY_EXTRAS = frozenset({
     "catia_set_view",              # camera
     "catia_activate_document",     # changes which window is active
     "catia_assembly_audit",        # read-only BOM / mass / AABB clearance audit
+    "catia_resolve_face",          # read-only cross-rebuild face resolver
+    "catia_resolve_edge",          # read-only cross-rebuild edge resolver
 })
 
 

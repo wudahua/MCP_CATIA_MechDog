@@ -21,8 +21,8 @@ import pytest
 from catia_mcp.tools.assembly import AssemblyTools
 
 
-SOURCE = (Path(__file__).resolve().parent.parent
-          / "catia_mcp" / "tools" / "assembly.py").read_text(encoding="utf-8")
+_ASM_DIR = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools" / "assembly"
+SOURCE = "\n".join(p.read_text(encoding="utf-8") for p in sorted(_ASM_DIR.glob("*.py")))
 
 
 def test_write_reply_states_parameterised_false() -> None:

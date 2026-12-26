@@ -1,16 +1,16 @@
-# MCP_CATIA_MechDog 0.5.1
+# MCP_CATIA_MechDog 0.6.0
 
-![version](https://img.shields.io/badge/version-0.5.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.6.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.5.1**（2026-12-27 PATCH，公开工具 166 / 14 组，全仓 **0 bare tools**）：聚焦 **3 分钟开箱推广体验**——新增 `catia-mcp init` / `doctor --write-config` 一键写入并备份客户端 MCP 配置（支持 WorkBuddy / Cursor / Claude Desktop / Generic）；新增 [`examples/`](examples/) 三个工业级无语种依赖 `catia_run_plan` 样例（NEMA-17 电机法兰、L 型安装支架、阶梯轴承座）与 `scripts/run_example.py`（B30 真机全过）；升级 `ci.yml`（`ruff` + wheel 构建 + CLI doctor）并新增 tag 触发的自动发布流水线 `release.yml`；清理维护者文档过期描述。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.5.1)
+当前正式版 **0.6.0**（2026-12-27 MINOR，公开工具 **168** / 14 组，全仓 **0 bare tools**）：攻克 **方向 1（跨重建语义几何指纹 + 装配二阶段精确干涉检测 + `assembly/` 子包化）**——新增 `catia_resolve_face` / `catia_resolve_edge`（工具 #167/#168）与规范面指纹 `F:<kind>|...`，接入 `shell` / `draft` / `thickness` / `catia_create_sketch` 并支持 `sidecar` `face_aliases`；`catia_assembly_audit` 升级为 **AABB 粗筛 + 三角网格精检二阶段**，自动消除 L 形支架等凹体 AABB 假阳性并区分 `TRUE_INTERFERENCE` / `CONTACT` / `CLEAR`（支持 `.md`/`.json` 报告导出）；`assembly.py` 拆分为 6 模块子包 `catia_mcp/tools/assembly/`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.6.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`。
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
-**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **166 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
+**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **168 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
 
-本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 166 个工具 = 上游 98 + 本 fork 增补 68（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解、装配体检等）。
+本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 168 个工具 = 上游 98 + 本 fork 增补 70（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解、跨重建面/边指纹解析、二阶段装配干涉体检等）。
 
 - **适合**：重复性参数化建模、按图纸/规格批量出零件、AI 驱动的「草图 → 实体/曲面 → 孔/圆角 → 装配 → 工程图」工作流、接管已有模型继续改、需要数值验收的自动化建模。
 - **不适合**：高度依赖手工交互的复杂自由曲面造型、需要 CATIA 专业模块完整封装的工作、没有真实 CATIA V5 与许可的「纯云端建模」。
@@ -35,7 +35,7 @@
 | --- | ---: | --- |
 | Document | 12 | 新建 / 打开 / 保存 / 关闭 / 激活 / 列举、`catia_save_as_copy`；保存遇模态框自动重试 |
 | Sketcher | 19 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；`catia_sketch_edit` 重开草图、`catia_sketch_delete_element` 删单元素、`catia_sketch_copy` 轮廓复述、`catia_sketch_strokes` 整字绘制 |
-| Part Design | 30 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；漏边返回 `PARTIAL_EDGES_FAILED` |
+| Part Design | 32 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；`catia_resolve_face` / `catia_resolve_edge` 跨重建指纹解析；漏边返回 `PARTIAL_EDGES_FAILED` |
 | Generative Shape Design | 43 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向与角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`、`catia_measure_deviation`、`catia_surface_probe`、**`catia_helix`**（螺旋线）、**`catia_sweep_cut`**（闭合轮廓沿导引线扫掠并布尔切除） |
 | Assembly | 18 | 新建、加件、列举、组件位姿读写（两种矩阵约定互报偏差与正交性）、`catia_relative_placement` 跨实例坐标换算、`catia_solve_alignment` 声明式几何对齐位姿求解、`catia_assembly_audit` BOM/总质量/重心/AABB 间隙体检、`catia_freeze_assembly` 位姿快照/回填、重命名/复制/替换；`catia_replace_component(file_path_map=...)` 一键修复断链 |
 | Appearance | 3 | 装配按实例/按零件上色、零件按节点上色；写颜色会 flush 零件（不 `Update()` 不上屏） |

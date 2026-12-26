@@ -238,9 +238,9 @@ Tool documentation must state:
 - relevant error codes;
 - known unsupported variants.
 
-### Unified success envelope data contract (v0.5.1)
+### Unified success envelope data contract (v0.6.0)
 
-All **166/166** public tools return `success_result` / `operation_result`
+All **168/168** public tools return `success_result` / `operation_result`
 envelopes (`BASELINE = frozenset()` in
 `tests/test_server_gate_offline_tools_2026_12_12.py`). Additive structured `data`
 fields let callers and `catia_run_plan` consume outcomes without parsing prose:

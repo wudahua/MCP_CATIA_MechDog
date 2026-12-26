@@ -1,11 +1,11 @@
 # MCP_CATIA_MechDog — 薄壳 fork 使用说明
 
-> **文档状态（2026-12-27）**：本文保留早期薄壳 fork 的设计背景与实测记录，部分数字（如“127 工具”、旧的“已知限制”）已随迭代过期。当前 **v0.5.1（166 个工具 / 14 个模块）** 的完整现状请以 [README.md](README.md)、[README.en.md](README.en.md) 与 [CHANGELOG.md](CHANGELOG.md) 为准。
+> **文档状态（2026-12-27）**：本文保留早期薄壳 fork 的设计背景与实测记录，部分数字（如“127 工具”、旧的“已知限制”）已随迭代过期。当前 **v0.6.0（168 个工具 / 14 个模块）** 的完整现状请以 [README.md](README.md)、[README.en.md](README.en.md) 与 [CHANGELOG.md](CHANGELOG.md) 为准。
 
 上游：[daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，作者 Adam M'HAMDI）
 本 fork 保留上游全部 COM 现场知识，补上"建模—验收"闭环最缺的能力与防呆校验。
 
-**工具数：上游 98 → 早期 127 → 当前 166**（以 README 顶部与运行时 `catia_server_info` 为准；工具名逐条见 README.en.md）
+**工具数：上游 98 → 早期 127 → 当前 168**（以 README 顶部与运行时 `catia_server_info` 为准；工具名逐条见 README.en.md）
 
 历史上先砍掉上游的绘图 11 个与知识工程 5 个、再补 14 个建模缺口；0.3.63–0.3.65 又把砍掉的两块
 取回并逐项实测修正——知识工程 6 个（多出的一个是上游没有的"切换设计表配置"）、绘图 13 个

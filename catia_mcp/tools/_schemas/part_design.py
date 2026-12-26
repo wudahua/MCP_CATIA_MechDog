@@ -2682,4 +2682,69 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                 },
             },
         },
+        {
+            "name": "catia_resolve_face",
+            "description": (
+                "Resolve a canonical face fingerprint ('F:planar|...' from "
+                "catia_list_faces), a face name ('Face.N'), or a geometric "
+                "selector dict to the current Face.N index after a rebuild. "
+                "Read-only; fails loudly with SELECTOR_NO_MATCH or "
+                "SELECTOR_AMBIGUOUS instead of picking the wrong face."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["selector"],
+                "properties": {
+                    "selector": {
+                        "description": "Face fingerprint ('F:...'), 'Face.N', or selector object.",
+                    },
+                    "body_name": {
+                        "type": "string",
+                        "description": "Optional body name (default: active body).",
+                    },
+                    "document": {
+                        "type": "string",
+                        "description": "Optional open document name to read without activating it.",
+                    },
+                    "area_tolerance_pct": {"type": "number", "default": 2.0},
+                    "position_tolerance_mm": {"type": "number", "default": 0.5},
+                    "normal_tolerance_deg": {"type": "number", "default": 2.0},
+                    "radius_tolerance_mm": {"type": "number", "default": 0.1},
+                    "return_all": {"type": "boolean", "default": False},
+                    "alias": {
+                        "type": "string",
+                        "description": "Optional name stored in session face_aliases (persisted when CATIA_MCP_SIDECAR=1).",
+                    },
+                },
+            },
+        },
+        {
+            "name": "catia_resolve_edge",
+            "description": (
+                "Resolve an edge fingerprint ('L...' from catia_list_edges), "
+                "'Edge.N', or {'length_mm': ..., 'faces': [...]} to the current "
+                "Edge.N index after a rebuild. Read-only; reports SELECTOR_NO_MATCH "
+                "or SELECTOR_AMBIGUOUS when unresolved."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["selector"],
+                "properties": {
+                    "selector": {
+                        "description": "Edge fingerprint ('L...'), 'Edge.N', or {'length_mm', 'faces'} object.",
+                    },
+                    "body_name": {
+                        "type": "string",
+                        "description": "Optional body name (default: active body).",
+                    },
+                    "document": {
+                        "type": "string",
+                        "description": "Optional open document name to read without activating it.",
+                    },
+                    "return_all": {"type": "boolean", "default": False},
+                },
+            },
+        },
     ]

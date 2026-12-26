@@ -1073,6 +1073,10 @@ class SketcherTools(SketcherStrokesMixin):
         main plane can only be reached through the solid's own topology.
         """
         if isinstance(plane, str):
+            from catia_mcp.topo_search import is_face_fingerprint
+
+            if is_face_fingerprint(plane):
+                return self._resolve_face_support(part, body, plane.strip())
             key = plane.lower()
             if key in PLANE_MAP:
                 return (
@@ -1122,6 +1126,9 @@ class SketcherTools(SketcherStrokesMixin):
             return reference, self._describe_frame(plane) + datum_note
 
         if kind == "face":
+            fp_sel = plane.get("fingerprint") or plane.get("selector")
+            if fp_sel is not None:
+                return self._resolve_face_support(part, body, fp_sel)
             index = plane.get("index")
             if isinstance(index, bool) or not isinstance(index, int):
                 raise ArgumentRejected(
@@ -1695,6 +1702,34 @@ class SketcherTools(SketcherStrokesMixin):
             msg,
             data={"sketch_name": str(sketch.Name), "plane": str(plane)},
             modified=True,
+        )
+
+    def _resolve_face_support(self, part: Any, body: Any, selector: Any) -> tuple[Any, str]:
+        """Resolve a face fingerprint/selector to a planar Face reference."""
+        from catia_mcp.tools.part_design import PartDesignTools
+
+        pd = PartDesignTools(self.conn)
+        res = pd._resolve_face({"selector": selector, "body_name": getattr(body, "Name", None)})
+        if not isinstance(res, dict) or not res.get("ok"):
+            msg = res.get("message", f"Could not resolve face {selector!r}.") if isinstance(res, dict) else str(res)
+            code = res.get("code", "SELECTOR_NO_MATCH") if isinstance(res, dict) else "SELECTOR_NO_MATCH"
+            raise ArgumentRejected(msg, code=code, stage="validate", modified=False)
+        data = res["data"]
+        face_info = data.get("face") or {}
+        if face_info.get("kind") != "planar" and not face_info.get("normal"):
+            raise ArgumentRejected(
+                f"Resolved face {data.get('resolved')} is {face_info.get('kind', 'non-planar')}, "
+                "not planar, so a sketch cannot be supported by it.",
+                code="SUPPORT_NOT_PLANAR", stage="validate", modified=False,
+            )
+        idx = int(data["index"])
+        found = topology_reference(
+            self.conn, body, "Face", idx,
+            hint="Call catia_list_faces to refresh current face fingerprints.",
+        )
+        return found.reference, (
+            f"Face.{idx} ({data.get('fingerprint')}) of the solid "
+            "(resolved by fingerprint; sketch coordinates are in that face's own frame)"
         )
 
     def _rename_frame_scaffold(self, sketch: Any) -> str:

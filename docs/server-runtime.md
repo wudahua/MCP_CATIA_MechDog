@@ -1,14 +1,14 @@
 # Serialized CATIA execution
 
 MCP requests enqueue work on one persistent STA thread (`ThreadPoolExecutor(max_workers=1, thread_name_prefix="catia-sta")`). Connection initialization,
-tool execution and connection cleanup use that same thread. As of **v0.5.1**, the server registers **166 tools across 14 modules** (the original 98 upstream tools plus 68 fork additions).
+tool execution and connection cleanup use that same thread. As of **v0.6.0**, the server registers **168 tools across 14 modules** (the original 98 upstream tools plus 70 fork additions).
 
 ## Envelopes and static guards
 
 Server-boundary failures return an `ok/code/operation_id/tool/message/data/effects/diagnostics/warnings/recovery` envelope as both structured content and indented JSON text, with MCP `isError=true`. Input validation failures (including `UNKNOWN_ARGUMENT` for undeclared keys) do not access COM and report `failure_stage="validate"` with `modified=false`.
 
 - Pre-execution refusals use typed exceptions (`ArgumentRejected`, `ArgumentOutOfRange`, `PreconditionRejected`, `InternalError`) enforced by a zero-baseline AST guard (`tests/test_argument_envelopes.py`).
-- All **166/166** public tools return the unified `operation_result` / `success_result` envelope, enforced by a permanent zero-baseline recursive AST guard (`tests/test_server_gate_offline_tools_2026_12_12.py`, `BASELINE = frozenset()`).
+- All **168/168** public tools return the unified `operation_result` / `success_result` envelope, enforced by a permanent zero-baseline recursive AST guard (`tests/test_server_gate_offline_tools_2026_12_12.py`, `BASELINE = frozenset()`).
 - `catia_mcp/connection.py` tracks an explicit session-health state machine (`disconnected` / `healthy` / `degraded` / `reconnecting`). On COM disconnect HRESULTs (`0x800706BA`, `0x80010108`, `0x80010105`, `0x800706BE`), `server.py` clears stale handles, returns `COM_DISCONNECTED` with `data.session_health` and `next_actions`, and skips `_session_state()` so it does not silently reconnect and mask `degraded`.
 
 Missing Automation methods retain the guidance about release availability, pywin32 cache and workbench licences in `message`. Exceptions include their message and traceback in `catia_mcp.log`.

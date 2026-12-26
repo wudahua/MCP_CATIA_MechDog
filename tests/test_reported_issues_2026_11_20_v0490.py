@@ -41,7 +41,12 @@ WITHDRAWN = (
 
 
 def _source(*parts: str) -> str:
-    return ROOT.joinpath(*parts).read_text(encoding="utf-8")
+    path = ROOT.joinpath(*parts)
+    if not path.exists() and path.suffix == ".py":
+        pkg = path.with_suffix("")
+        if pkg.is_dir():
+            return "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg.glob("*.py")))
+    return path.read_text(encoding="utf-8")
 
 
 def test_the_withdrawn_claim_is_gone_from_every_file_that_made_it() -> None:

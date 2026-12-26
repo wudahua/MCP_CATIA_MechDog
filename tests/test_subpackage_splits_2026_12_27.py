@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from catia_mcp.tools import gsd, measurement, part_design
+from catia_mcp.tools import assembly, gsd, measurement, part_design
 from tests.test_argument_envelopes import scan_bare_raises
 from tests.test_server_gate_offline_tools_2026_12_12 import bare_tools
 
@@ -25,7 +25,7 @@ TOOLS_DIR = Path(__file__).resolve().parent.parent / "catia_mcp" / "tools"
 
 
 def test_all_four_large_tools_are_subpackages() -> None:
-    for name in ("part_design", "gsd", "measurement", "sketcher"):
+    for name in ("part_design", "gsd", "measurement", "sketcher", "assembly"):
         pkg_dir = TOOLS_DIR / name
         assert pkg_dir.is_dir(), f"{name}/ directory missing"
         assert (pkg_dir / "__init__.py").is_file(), f"{name}/__init__.py missing"
@@ -35,7 +35,7 @@ def test_all_four_large_tools_are_subpackages() -> None:
 
 
 def test_no_split_submodule_exceeds_3500_lines() -> None:
-    for name in ("part_design", "gsd", "measurement"):
+    for name in ("part_design", "gsd", "measurement", "assembly"):
         for py_file in sorted((TOOLS_DIR / name).glob("*.py")):
             line_count = len(py_file.read_text(encoding="utf-8").splitlines())
             assert line_count <= 3500, (
@@ -72,7 +72,12 @@ def test_historical_package_root_exports_intact() -> None:
 
 
 def test_zero_duplicate_methods_across_mixin_mros() -> None:
-    for cls in (measurement.MeasurementTools, gsd.GSDTools, part_design.PartDesignTools):
+    for cls in (
+        measurement.MeasurementTools,
+        gsd.GSDTools,
+        part_design.PartDesignTools,
+        assembly.AssemblyTools,
+    ):
         seen: Counter[str] = Counter()
         for base in cls.__mro__:
             if base is object:

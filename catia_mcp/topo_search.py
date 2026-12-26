@@ -207,6 +207,244 @@ def edge_fingerprint(faces: list[str], length: float | None) -> str:
     return "L" + stamp + "|" + "|".join(faces)
 
 
+def canonical_normal(normal: list[float] | tuple[float, ...]) -> list[float]:
+    """Normalize a 3D normal vector and canonicalize its sign (line, not arrow).
+
+    CATIA V5's ``GetPlane`` returns a plane whose cross-product normal sense is
+    not guaranteed outward (measured on a plain block: 5/6 outward, bottom face
+    inward). Flipping so the first component with ``|c| > 1e-4`` is positive
+    yields a stable canonical axis for fingerprinting and matching.
+    """
+    import math
+
+    if len(normal) < 3:
+        return [0.0, 0.0, 0.0]
+    nx, ny, nz = float(normal[0]), float(normal[1]), float(normal[2])
+    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if length < 1e-12:
+        return [0.0, 0.0, 0.0]
+    vec = [nx / length, ny / length, nz / length]
+    for comp in vec:
+        if abs(comp) > 1e-4:
+            if comp < 0:
+                vec = [-c for c in vec]
+            break
+    return [0.0 if abs(round(c, 4)) == 0.0 else round(c, 4) for c in vec]
+
+
+def _infer_face_kind(entry: dict[str, Any]) -> str:
+    explicit = str(entry.get("kind") or "").strip().lower()
+    if explicit in ("planar", "cylindrical", "conical", "spherical", "toroidal"):
+        return explicit
+    raw_type = str(entry.get("type") or "").strip().lower()
+    if "planar" in raw_type or raw_type == "plane":
+        return "planar"
+    if "cylind" in raw_type:
+        return "cylindrical"
+    if entry.get("normal"):
+        return "planar"
+    if entry.get("angle_deg") is not None:
+        return "conical"
+    if entry.get("radius_mm") is not None:
+        return "cylindrical"
+    return "other"
+
+
+def is_face_fingerprint(value: Any) -> bool:
+    """True when ``value`` is a ``F:...`` canonical face fingerprint token."""
+    return isinstance(value, str) and value.strip().startswith("F:")
+
+
+def face_fingerprint(entry: dict[str, Any]) -> str:
+    """Build a canonical cross-rebuild face fingerprint ``F:<kind>|...``.
+
+    Examples:
+    - ``F:planar|A800.000|N0.0000,0.0000,1.0000|C20.000,10.000,10.000|Pad.1``
+    - ``F:cylindrical|R5.0000|A314.159|C0.000,0.000,5.000|Hole.1``
+    """
+    kind = _infer_face_kind(entry)
+    parts: list[str] = [f"F:{kind}"]
+
+    radius = entry.get("radius_mm")
+    if radius is not None and kind in ("cylindrical", "spherical", "toroidal", "other"):
+        parts.append(f"R{float(radius):.4f}")
+    angle = entry.get("angle_deg")
+    if angle is not None and kind == "conical":
+        parts.append(f"D{float(angle):.2f}")
+
+    area = entry.get("area_mm2")
+    parts.append(f"A{float(area):.3f}" if area is not None else "A?")
+
+    if kind == "planar":
+        normal = entry.get("normal")
+        if isinstance(normal, (list, tuple)) and len(normal) >= 3:
+            cn = canonical_normal(normal)
+            parts.append(f"N{cn[0]:.4f},{cn[1]:.4f},{cn[2]:.4f}")
+        else:
+            parts.append("N?")
+
+    centroid = entry.get("centroid")
+    if isinstance(centroid, (list, tuple)) and len(centroid) >= 3:
+        parts.append(f"C{float(centroid[0]):.3f},{float(centroid[1]):.3f},{float(centroid[2]):.3f}")
+    else:
+        parts.append("C?")
+
+    created = entry.get("created_by")
+    if isinstance(created, (list, tuple)) and created:
+        parts.append(str(created[0]))
+    elif isinstance(entry.get("parent"), str) and entry["parent"]:
+        parts.append(str(entry["parent"]))
+    return "|".join(parts)
+
+
+def parse_face_fingerprint(token: str) -> dict[str, Any] | None:
+    """Parse a ``F:...`` fingerprint into structured numeric fields."""
+    if not is_face_fingerprint(token):
+        return None
+    segments = [seg.strip() for seg in token.strip().split("|") if seg.strip()]
+    if not segments or not segments[0].startswith("F:"):
+        return None
+    kind = segments[0][2:].strip().lower() or "other"
+    spec: dict[str, Any] = {
+        "kind": kind,
+        "area_mm2": None,
+        "normal": None,
+        "centroid": None,
+        "radius_mm": None,
+        "angle_deg": None,
+        "parent": None,
+    }
+    for seg in segments[1:]:
+        if seg.startswith("A"):
+            val = seg[1:]
+            if val != "?":
+                try:
+                    spec["area_mm2"] = float(val)
+                except ValueError:
+                    return None
+        elif seg.startswith("R"):
+            val = seg[1:]
+            if val != "?":
+                try:
+                    spec["radius_mm"] = float(val)
+                except ValueError:
+                    return None
+        elif seg.startswith("D"):
+            val = seg[1:]
+            if val != "?":
+                try:
+                    spec["angle_deg"] = float(val)
+                except ValueError:
+                    return None
+        elif seg.startswith("N"):
+            val = seg[1:]
+            if val != "?":
+                try:
+                    coords = [float(x) for x in val.split(",")]
+                except ValueError:
+                    return None
+                if len(coords) != 3:
+                    return None
+                spec["normal"] = canonical_normal(coords)
+        elif seg.startswith("C"):
+            val = seg[1:]
+            if val != "?":
+                try:
+                    coords = [float(x) for x in val.split(",")]
+                except ValueError:
+                    return None
+                if len(coords) != 3:
+                    return None
+                spec["centroid"] = coords
+        else:
+            spec["parent"] = seg
+    return spec
+
+
+def match_face_fingerprint(
+    spec: dict[str, Any],
+    candidate: dict[str, Any],
+    *,
+    area_tol_pct: float = 2.0,
+    pos_tol_mm: float = 0.5,
+    normal_tol_deg: float = 2.0,
+    radius_tol_mm: float = 0.1,
+) -> tuple[bool, float]:
+    """Return ``(matched, score)`` comparing a parsed fingerprint against a face dict.
+
+    Smaller ``score`` is a tighter geometric match. Planar normals are compared
+    as undirected lines (``|dot(n1, n2)|``).
+    """
+    import math
+
+    spec_kind = str(spec.get("kind") or "other").lower()
+    cand_kind = _infer_face_kind(candidate)
+    if spec_kind != "other" and cand_kind != spec_kind:
+        return False, float("inf")
+
+    score = 0.0
+    spec_area = spec.get("area_mm2")
+    cand_area = candidate.get("area_mm2")
+    if spec_area is not None:
+        if cand_area is None:
+            return False, float("inf")
+        area_tol = max(0.05, abs(float(spec_area)) * (float(area_tol_pct) / 100.0))
+        area_err = abs(float(cand_area) - float(spec_area))
+        if area_err > area_tol:
+            return False, float("inf")
+        score += area_err / max(area_tol, 1e-6)
+
+    spec_r = spec.get("radius_mm")
+    cand_r = candidate.get("radius_mm")
+    if spec_r is not None:
+        if cand_r is None:
+            return False, float("inf")
+        r_err = abs(float(cand_r) - float(spec_r))
+        if r_err > float(radius_tol_mm):
+            return False, float("inf")
+        score += r_err / max(float(radius_tol_mm), 1e-6)
+
+    spec_d = spec.get("angle_deg")
+    cand_d = candidate.get("angle_deg")
+    if spec_d is not None:
+        if cand_d is None:
+            return False, float("inf")
+        d_err = abs(float(cand_d) - float(spec_d))
+        if d_err > float(normal_tol_deg):
+            return False, float("inf")
+        score += d_err / max(float(normal_tol_deg), 1e-6)
+
+    spec_n = spec.get("normal")
+    cand_n = candidate.get("normal")
+    if spec_n is not None:
+        if not isinstance(cand_n, (list, tuple)) or len(cand_n) < 3:
+            return False, float("inf")
+        cn1 = canonical_normal(spec_n)
+        cn2 = canonical_normal(cand_n)
+        dot = abs(cn1[0] * cn2[0] + cn1[1] * cn2[1] + cn1[2] * cn2[2])
+        angle_deg = math.degrees(math.acos(max(0.0, min(1.0, dot))))
+        if angle_deg > float(normal_tol_deg):
+            return False, float("inf")
+        score += angle_deg / max(float(normal_tol_deg), 1e-6)
+
+    spec_c = spec.get("centroid")
+    cand_c = candidate.get("centroid")
+    if spec_c is not None:
+        if not isinstance(cand_c, (list, tuple)) or len(cand_c) < 3:
+            return False, float("inf")
+        dist = math.sqrt(sum((float(a) - float(b)) ** 2 for a, b in zip(spec_c, cand_c)))
+        if dist > float(pos_tol_mm):
+            return False, float("inf")
+        score += dist / max(float(pos_tol_mm), 1e-6)
+
+    parent = spec.get("parent")
+    if parent:
+        created = candidate.get("created_by") or []
+        if isinstance(created, (list, tuple)) and str(parent) in [str(x) for x in created]:
+            score -= 0.05
+    return True, round(score, 6)
+
+
 def vertex_references(conn: Any, body: Any
                       ) -> tuple[list[Any], dict[str, list[Any]]]:
     """The solid's vertex references, and the construction ones by reason.

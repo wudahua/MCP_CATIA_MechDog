@@ -57,9 +57,8 @@ def test_no_message_in_the_package_contains_a_literal_escape():
 def test_the_two_reported_messages_are_fixed():
     from catia_mcp.tools.assembly import AssemblyTools
 
-    source = pathlib.Path(AssemblyTools.__module__.replace(".", "/") + ".py")
-    text = (pathlib.Path(__file__).resolve().parent.parent / source).read_text(
-        encoding="utf-8")
+    pkg_dir = pathlib.Path(__file__).resolve().parent.parent / "catia_mcp" / "tools" / "assembly"
+    text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(pkg_dir.glob("*.py")))
     assert "at all://n" not in text
     assert "to know://n" not in text
 

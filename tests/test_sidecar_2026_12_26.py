@@ -43,6 +43,7 @@ def test_sidecar_roundtrip_restores_all_four_tables(tmp_path):
         "sketch_aliases": 1,
         "owned_points": 1,
         "gsd_shape_notes": 1,
+        "face_aliases": 0,
     }
 
     fresh = CATIAConnection()

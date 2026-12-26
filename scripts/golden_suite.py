@@ -74,7 +74,7 @@ def s01_server_info_and_diagnose(srv: CATIAMCPServer) -> dict[str, Any]:
     info = _unwrap(srv._execute_tool("catia_server_info", {}))
     diag = _unwrap(srv._execute_tool("catia_diagnose", {"brief": True}))
     assert info["ok"] is True and diag["ok"] is True
-    assert info["data"]["tool_count"] == 166
+    assert info["data"]["tool_count"] == 168
     assert "connection_attempted" in info["data"]["catia"]
     assert info["data"].get("session_health", {}).get("state") in {
         "healthy", "disconnected", "degraded", "reconnecting",
@@ -770,7 +770,7 @@ def s16_assembly_audit_bom_and_clearance(srv: CATIAMCPServer) -> dict[str, Any]:
             "rotation_rows": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
             "translation": [5, 0, 2],
         })
-        ov_res = _unwrap(srv._execute_tool("catia_assembly_audit", {}))
+        ov_res = _unwrap(srv._execute_tool("catia_assembly_audit", {"verify_overlaps": False}))
         assert ov_res["ok"] is True, ov_res
         od = ov_res["data"]
         assert od["clearance_summary"]["overlaps"] >= 1, od
@@ -795,6 +795,154 @@ def s16_assembly_audit_bom_and_clearance(srv: CATIAMCPServer) -> dict[str, Any]:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def s17_face_fingerprint_cross_rebuild_and_sketch(srv: CATIAMCPServer) -> dict[str, Any]:
+    doc = _new_part(srv)
+    try:
+        r_sk = _unwrap(srv._execute_tool("catia_create_sketch", {"plane": "xy"}))
+        assert r_sk["ok"] is True, r_sk
+        assert _unwrap(srv._execute_tool("catia_sketch_rectangle", {"x1": 0, "y1": 0, "x2": 40, "y2": 20}))["ok"]
+        srv._execute_tool("catia_close_sketch", {})
+        r_pad = _unwrap(srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"}))
+        assert r_pad["ok"] is True, r_pad
+
+        lf = _unwrap(srv._execute_tool("catia_list_faces", {}))
+        assert lf["ok"] is True, lf
+        top = next(
+            f for f in lf["data"]["faces"]
+            if f.get("kind") == "planar"
+            and isinstance(f.get("centroid"), list)
+            and abs(f["centroid"][2] - 10.0) < 0.05
+        )
+        top_fp = top["fingerprint"]
+        assert top_fp.startswith("F:planar|"), top
+
+        # Rebuild: add a side boss on yz at x=0 (changes face numbering, leaves top face geometry intact or shifted).
+        # Use a small corner chamfer/hole? Better: add a separate pocket on bottom-center or thick? Wait: a through hole shrinks top face area slightly.
+        # Add an offset sketch boss on zx plane at y=0, z=0..5 -> adds faces WITHOUT altering top face z=10 area/centroid!
+        assert _unwrap(srv._execute_tool("catia_create_sketch", {"plane": "xy", "offset": 0}))["ok"]
+        assert _unwrap(srv._execute_tool("catia_sketch_rectangle", {"x1": -10, "y1": 0, "x2": 0, "y2": 10}))["ok"]
+        srv._execute_tool("catia_close_sketch", {})
+        r_boss = _unwrap(srv._execute_tool("catia_pad", {"height": 5, "direction": "normal"}))
+        assert r_boss["ok"] is True, r_boss
+
+        res = _unwrap(srv._execute_tool("catia_resolve_face", {"selector": top_fp, "alias": "top_face"}))
+        assert res["ok"] is True, res
+        assert res["data"]["fingerprint"].startswith("F:planar|")
+
+        # Use the fingerprint directly to thicken the top face by +2 mm.
+        r_thk = _unwrap(srv._execute_tool("catia_thickness", {"face_name": top_fp, "offset": 2.0}))
+        assert r_thk["ok"] is True, r_thk
+        vol = _unwrap(srv._execute_tool("catia_get_inertia", {}))["data"]["volume_mm3"]
+        # Original 40*20*10 (8000) + side boss 10*10*5 (500) + thickness 40*20*2 (1600) = 10100 mm3
+        assert abs(float(vol) - 10100.0) < 5.0, vol
+
+        # Verify edge resolver works too.
+        le = _unwrap(srv._execute_tool("catia_list_edges", {"limit": 1}))
+        edge_fp = le["data"]["edges"][0]["fingerprint"]
+        re_res = _unwrap(srv._execute_tool("catia_resolve_edge", {"selector": edge_fp}))
+        assert re_res["ok"] is True, re_res
+        return {
+            "top_fp": top_fp,
+            "resolved_face": res["data"]["resolved"],
+            "volume_after_thickness_mm3": vol,
+            "resolved_edge": re_res["data"]["resolved"],
+        }
+    finally:
+        _close_quiet(doc)
+
+
+def s18_assembly_audit_l_bracket_narrowphase(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = tempfile.mkdtemp(prefix="catia_golden_np_")
+    d_l = d_pin = d_asm = None
+    try:
+        l_path = os.path.join(tmp_dir, "GoldenLBracket.CATPart")
+        pin_path = os.path.join(tmp_dir, "GoldenNPPin.CATPart")
+        report_md = os.path.join(tmp_dir, "audit_report.md")
+
+        # Build L-bracket: (0,0)->(60,0)->(60,20)->(20,20)->(20,60)->(0,60), h=10
+        d_l = _new_part(srv)
+        srv._execute_tool("catia_set_part_number", {"part_number": "GoldenLBracket"})
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_profile", {"segments": [
+            {"type": "line", "p1": [0, 0], "p2": [60, 0]},
+            {"type": "line", "p1": [60, 0], "p2": [60, 20]},
+            {"type": "line", "p1": [60, 20], "p2": [20, 20]},
+            {"type": "line", "p1": [20, 20], "p2": [20, 60]},
+            {"type": "line", "p1": [20, 60], "p2": [0, 60]},
+            {"type": "line", "p1": [0, 60], "p2": [0, 0]},
+        ]})
+        srv._execute_tool("catia_close_sketch", {})
+        assert _unwrap(srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"}))["ok"]
+        assert _unwrap(srv._execute_tool("catia_save_document", {"file_path": l_path, "overwrite": True}))["ok"]
+        _close_quiet(d_l)
+        d_l = None
+
+        # Build pin: r=5, h=10
+        d_pin = _new_part(srv)
+        srv._execute_tool("catia_set_part_number", {"part_number": "GoldenNPPin"})
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_circle", {"cx": 0, "cy": 0, "radius": 5})
+        srv._execute_tool("catia_close_sketch", {})
+        assert _unwrap(srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"}))["ok"]
+        assert _unwrap(srv._execute_tool("catia_save_document", {"file_path": pin_path, "overwrite": True}))["ok"]
+        _close_quiet(d_pin)
+        d_pin = None
+
+        # Assemble in CATProduct
+        d_asm = _unwrap(srv._execute_tool("catia_new_product", {}))
+        assert d_asm["ok"] is True, d_asm
+        d_asm = srv.connection.active_document
+        assert _unwrap(srv._execute_tool("catia_add_component", {"file_path": l_path}))["ok"]
+        assert _unwrap(srv._execute_tool("catia_add_component", {"file_path": pin_path}))["ok"]
+        comps = _unwrap(srv._execute_tool("catia_list_components", {}))["data"]["components"]
+        pin_name = next(c["name"] for c in comps if "GoldenNPPin" in c["name"])
+
+        # Case 1: pin inside L-bracket's EMPTY notch (45, 45, 0) -> AABB overlaps, narrow-phase eliminates FP!
+        srv._execute_tool("catia_set_component_transform", {
+            "component_name": pin_name,
+            "rotation_rows": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "translation": [45, 45, 0],
+        })
+        fp_res = _unwrap(srv._execute_tool("catia_assembly_audit", {"verify_overlaps": True}))
+        assert fp_res["ok"] is True, fp_res
+        fd = fp_res["data"]
+        assert fd["clearance_summary"]["aabb_false_positives_eliminated"] == 1, fd
+        assert fd["verdict"] == "CLEAR", fd
+
+        # Case 2: pin moved inside solid wall (10, 10, 0) -> TRUE_INTERFERENCE + write Markdown report
+        srv._execute_tool("catia_set_component_transform", {
+            "component_name": pin_name,
+            "rotation_rows": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "translation": [10, 10, 0],
+        })
+        ti_res = _unwrap(srv._execute_tool("catia_assembly_audit", {
+            "verify_overlaps": True,
+            "report_path": report_md,
+        }))
+        assert ti_res["ok"] is True, ti_res
+        td = ti_res["data"]
+        assert td["clearance_summary"]["true_interferences"] == 1, td
+        assert td["verdict"] == "TRUE_INTERFERENCE", td
+        assert os.path.isfile(report_md), report_md
+        return {
+            "notch_verdict": fd["verdict"],
+            "aabb_fp_eliminated": fd["clearance_summary"]["aabb_false_positives_eliminated"],
+            "wall_verdict": td["verdict"],
+            "true_interferences": td["clearance_summary"]["true_interferences"],
+            "report_bytes": os.path.getsize(report_md),
+        }
+    finally:
+        _close_quiet(d_asm)
+        _close_quiet(d_pin)
+        _close_quiet(d_l)
+        for idx in range(int(srv.connection.documents.Count), 0, -1):
+            doc_i = srv.connection.documents.Item(idx)
+            nm = str(getattr(doc_i, "Name", ""))
+            if nm.startswith(("GoldenLBracket", "GoldenNPPin")):
+                _close_quiet(doc_i)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("01_server_info_and_diagnose", s01_server_info_and_diagnose),
     ("02_save_chinese_folder_ascii_name", s02_save_chinese_folder_ascii_name),
@@ -812,6 +960,8 @@ SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("14_gsd_helix_and_sweep_cut", s14_gsd_helix_and_sweep_cut),
     ("15_end_to_end_plan_align_sidecar_wave1b", s15_end_to_end_plan_align_sidecar_wave1b),
     ("16_assembly_audit_bom_and_clearance", s16_assembly_audit_bom_and_clearance),
+    ("17_face_fingerprint_cross_rebuild_and_sketch", s17_face_fingerprint_cross_rebuild_and_sketch),
+    ("18_assembly_audit_l_bracket_narrowphase", s18_assembly_audit_l_bracket_narrowphase),
 ]
 
 

@@ -24,9 +24,13 @@ from catia_mcp.results import (
 from catia_mcp.sketch_frames import BASES, frame_of, point_world
 from catia_mcp.topo_search import (
     edge_fingerprint,
+    face_fingerprint,
     face_keys,
+    is_face_fingerprint,
+    match_face_fingerprint,
     nls_features,
     nls_of,
+    parse_face_fingerprint,
     search_topology,
     topology_cells,
     topology_reference,
@@ -263,17 +267,83 @@ class PartDesignTopologyMixin:
         point: zero matches and (unless match='all') more than one are refusals.
         """
         need = self._selector_facts(selectors)
-        if not any(need.values()) and all(isinstance(item, str)
+        has_fp = any(
+            is_face_fingerprint(item)
+            or (isinstance(item, dict) and is_face_fingerprint(item.get("fingerprint")))
+            for item in selectors
+        )
+        if not any(need.values()) and not has_fp and all(isinstance(item, str)
                                           for item in selectors):
             return [str(item) for item in selectors], []
 
         names: list[str] = []
         report: list[dict] = []
         for selector in selectors:
-            if isinstance(selector, str):
+            if isinstance(selector, str) and not is_face_fingerprint(selector):
                 names.append(selector)
                 report.append({"selector": selector, "resolved": [selector],
                                "matched": 1, "by": "name"})
+                continue
+            fp_token: str | None = None
+            area_tol_pct = 2.0
+            pos_tol_mm = 0.5
+            normal_tol_deg = 2.0
+            radius_tol_mm = 0.1
+            match_all = False
+            if is_face_fingerprint(selector):
+                fp_token = str(selector).strip()
+            elif isinstance(selector, dict) and is_face_fingerprint(selector.get("fingerprint")):
+                fp_token = str(selector["fingerprint"]).strip()
+                area_tol_pct = float(selector.get("area_tolerance_pct", 2.0))
+                pos_tol_mm = float(selector.get("position_tolerance_mm", 0.5))
+                normal_tol_deg = float(selector.get("normal_tolerance_deg", 2.0))
+                radius_tol_mm = float(selector.get("radius_tolerance_mm", 0.1))
+                match_all = selector.get("match") == "all"
+            if fp_token is not None:
+                spec = parse_face_fingerprint(fp_token)
+                if spec is None:
+                    raise ArgumentRejected(
+                        f"Malformed face fingerprint {fp_token!r}. Expected 'F:<kind>|...'.",
+                        code="BAD_ARGUMENT", stage="validate", modified=False)
+                scored_hits: list[tuple[float, str, dict[str, Any]]] = []
+                for index, cell in enumerate(cells, start=1):
+                    facts = self._read_face_facts(spa, cell)
+                    if facts is None:
+                        continue
+                    ok, score = match_face_fingerprint(
+                        spec,
+                        facts,
+                        area_tol_pct=area_tol_pct,
+                        pos_tol_mm=pos_tol_mm,
+                        normal_tol_deg=normal_tol_deg,
+                        radius_tol_mm=radius_tol_mm,
+                    )
+                    if ok:
+                        scored_hits.append((score, f"Face.{index}", facts))
+                if not scored_hits:
+                    raise ArgumentRejected(
+                        f"No face matches fingerprint {fp_token!r}. The body has {len(cells)} face(s).",
+                        code="SELECTOR_NO_MATCH", stage="validate", modified=False,
+                        data={"selector": fp_token, "faces": len(cells)},
+                        next_actions=["Call catia_list_faces to inspect current face fingerprints."])
+                scored_hits.sort(key=lambda item: item[0])
+                if len(scored_hits) > 1 and not match_all:
+                    # Only tie-break when the parent feature uniquely distinguishes the winner.
+                    parent_bonus = (
+                        spec.get("parent")
+                        and scored_hits[0][0] + 0.04 < scored_hits[1][0]
+                    )
+                    if not parent_bonus:
+                        matches = [h[1] for h in scored_hits]
+                        raise ArgumentRejected(
+                            f"Fingerprint {fp_token!r} matches {len(matches)} faces "
+                            f"({', '.join(matches[:8])}). Tighten tolerance or use a selector.",
+                            code="SELECTOR_AMBIGUOUS", stage="validate", modified=False,
+                            data={"selector": fp_token, "matches": matches})
+                chosen = [h[1] for h in scored_hits] if match_all else [scored_hits[0][1]]
+                names.extend(chosen)
+                report.append({"selector": selector, "resolved": chosen,
+                               "matched": len(scored_hits), "by": "fingerprint"})
                 continue
             if not isinstance(selector, dict):
                 raise ArgumentRejected(
@@ -932,6 +1002,8 @@ class PartDesignTopologyMixin:
                     entry["area_mm2"] = round(area, 3)
                 if with_geometry:
                     entry.update(self._face_geometry(spa, cell))
+                entry["kind"] = self._face_kind(entry)[0]
+                entry["fingerprint"] = face_fingerprint(entry)
                 faces.append(entry)
         except Exception as e:
             return operation_result(
@@ -1111,6 +1183,277 @@ class PartDesignTopologyMixin:
             return out
         out["normal"] = [round(c / length, 4) for c in normal]
         return out
+
+    def _read_face_facts(self, spa: Any, cell: Any) -> dict[str, Any] | None:
+        """Read full geometric + NLS facts for one face cell (for fingerprinting)."""
+        try:
+            facts: dict[str, Any] = {"type": str(cell.Type)}
+        except Exception:  # noqa: BLE001
+            return None
+        nls = nls_of(cell)
+        if nls:
+            facts["nls"] = nls
+            facts["created_by"] = nls_features(nls)
+            facts["bounded_by"] = face_keys(nls)
+        area = self._cell_measure(spa, cell, "Area")
+        if area is not None:
+            facts["area_mm2"] = round(area, 3)
+        facts.update(self._face_geometry(spa, cell))
+        facts["kind"] = self._face_kind(facts)[0]
+        facts["fingerprint"] = face_fingerprint(facts)
+        return facts
+
+    def _resolve_face(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Resolve a face fingerprint, name, or geometric selector to current Face.N."""
+        selector = args.get("selector")
+        if selector is None or selector == "":
+            raise ArgumentRejected(
+                "catia_resolve_face requires 'selector' ('F:...' fingerprint, "
+                "'Face.N', or geometric selector object).",
+                code="BAD_ARGUMENT", stage="validate", modified=False)
+        body_name = args.get("body_name")
+        document = args.get("document")
+        return_all = bool(args.get("return_all", False))
+        alias = args.get("alias")
+        area_tol_pct = float(args.get("area_tolerance_pct", 2.0))
+        pos_tol_mm = float(args.get("position_tolerance_mm", 0.5))
+        normal_tol_deg = float(args.get("normal_tolerance_deg", 2.0))
+        radius_tol_mm = float(args.get("radius_tolerance_mm", 0.1))
+
+        self.conn.ensure_connected()
+        part, document_name = self._target_part(document, activate=False)
+        body = self._prepare_body(part)
+        if body_name:
+            try:
+                body = part.Bodies.Item(body_name)
+            except Exception:
+                names = ", ".join(str(part.Bodies.Item(i).Name)
+                                  for i in range(1, part.Bodies.Count + 1))
+                raise ArgumentRejected(
+                    f"No body named '{body_name}'. Top-level bodies: {names or 'none'}."
+                )
+        spa = self._topo_measure(part)
+        candidates: list[dict[str, Any]] = []
+        try:
+            cells, _count = self._topology_cells("Face", body)
+            for idx, cell in enumerate(cells, start=1):
+                facts = self._read_face_facts(spa, cell)
+                if facts is None:
+                    continue
+                facts["index"] = idx
+                facts["name"] = f"Face.{idx}"
+                candidates.append(facts)
+        finally:
+            self._clear_selection()
+
+        matches: list[tuple[float, dict[str, Any]]] = []
+        mode = "geometry"
+        if isinstance(selector, str) and not is_face_fingerprint(selector):
+            m = re.fullmatch(r"Face\.(\d+)", selector.strip(), re.I)
+            if not m:
+                raise ArgumentRejected(
+                    f"Unrecognized face selector {selector!r}. Pass 'F:...' fingerprint, "
+                    "'Face.N', or a geometric selector object.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            want_idx = int(m.group(1))
+            mode = "name"
+            for entry in candidates:
+                if entry["index"] == want_idx:
+                    matches.append((0.0, entry))
+                    break
+        elif is_face_fingerprint(selector) or (
+            isinstance(selector, dict) and is_face_fingerprint(selector.get("fingerprint"))
+        ):
+            fp_token = str(selector["fingerprint"] if isinstance(selector, dict) else selector).strip()
+            spec = parse_face_fingerprint(fp_token)
+            if spec is None:
+                raise ArgumentRejected(
+                    f"Malformed face fingerprint {fp_token!r}. Expected 'F:<kind>|...'.",
+                    code="BAD_ARGUMENT", stage="validate", modified=False)
+            mode = "fingerprint"
+            for entry in candidates:
+                ok, score = match_face_fingerprint(
+                    spec,
+                    entry,
+                    area_tol_pct=area_tol_pct,
+                    pos_tol_mm=pos_tol_mm,
+                    normal_tol_deg=normal_tol_deg,
+                    radius_tol_mm=radius_tol_mm,
+                )
+                if ok:
+                    matches.append((score, entry))
+        elif isinstance(selector, dict):
+            for entry in candidates:
+                if self._selector_hits(selector, entry):
+                    matches.append((0.0, entry))
+        else:
+            raise ArgumentRejected(
+                "selector must be a 'F:...' fingerprint, 'Face.N', or selector object.",
+                code="BAD_ARGUMENT", stage="validate", modified=False)
+
+        matches.sort(key=lambda item: item[0])
+        matched_entries = [m[1] for m in matches]
+        if not matches:
+            return operation_result(
+                tool="catia_resolve_face",
+                ok=False,
+                code="SELECTOR_NO_MATCH",
+                message=f"No face matched {selector!r} across {len(candidates)} face(s).",
+                data={"selector": selector, "matched": 0, "candidates": [], "faces_checked": len(candidates)},
+                modified=False,
+                next_actions=["Call catia_list_faces to refresh current face fingerprints."],
+            )
+        if len(matches) > 1 and not return_all:
+            unique_by_parent = (
+                mode == "fingerprint" and matches[0][0] + 0.04 < matches[1][0]
+            )
+            if not unique_by_parent:
+                return operation_result(
+                    tool="catia_resolve_face",
+                    ok=False,
+                    code="SELECTOR_AMBIGUOUS",
+                    message=(
+                        f"Selector {selector!r} matched {len(matches)} faces: "
+                        + ", ".join(e["name"] for e in matched_entries[:8])
+                    ),
+                    data={
+                        "selector": selector,
+                        "matched": len(matches),
+                        "candidates": matched_entries,
+                    },
+                    modified=False,
+                    next_actions=["Tighten tolerances or pass return_all=true to inspect candidates."],
+                )
+        chosen = matched_entries[0]
+        if alias:
+            store = getattr(self.conn, "face_aliases", None)
+            if not isinstance(store, dict):
+                store = {}
+                self.conn.face_aliases = store
+            store[f"{document_name}::{str(alias).strip()}"] = chosen["fingerprint"]
+        return success_result(
+            "catia_resolve_face",
+            f"Resolved {selector!r} -> {chosen['name']} ({chosen['fingerprint']}).",
+            data={
+                "resolved": chosen["name"],
+                "index": chosen["index"],
+                "fingerprint": chosen["fingerprint"],
+                "mode": mode,
+                "matched": len(matched_entries),
+                "face": chosen,
+                "candidates": matched_entries if return_all else [chosen],
+                "alias": str(alias).strip() if alias else None,
+            },
+            modified=False,
+        )
+
+    def _resolve_edge(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Resolve an edge fingerprint ('L...'), 'Edge.N', or dict to current Edge.N."""
+        selector = args.get("selector")
+        if selector is None or selector == "":
+            raise ArgumentRejected(
+                "catia_resolve_edge requires 'selector' ('L...' fingerprint, "
+                "'Edge.N', or {'length_mm': ..., 'faces': [...]}).",
+                code="BAD_ARGUMENT", stage="validate", modified=False)
+        body_name = args.get("body_name")
+        document = args.get("document")
+        return_all = bool(args.get("return_all", False))
+
+        self.conn.ensure_connected()
+        part, _document_name = self._target_part(document, activate=False)
+        body = self._prepare_body(part)
+        if body_name:
+            try:
+                body = part.Bodies.Item(body_name)
+            except Exception:
+                names = ", ".join(str(part.Bodies.Item(i).Name)
+                                  for i in range(1, part.Bodies.Count + 1))
+                raise ArgumentRejected(
+                    f"No body named '{body_name}'. Top-level bodies: {names or 'none'}."
+                )
+        try:
+            table = self._edge_table(body, lengths=True)
+        finally:
+            self._clear_selection()
+
+        if not table:
+            return operation_result(
+                tool="catia_resolve_edge",
+                ok=False,
+                code="SELECTOR_NO_MATCH",
+                message="The target body exposes no edges.",
+                data={"selector": selector, "matched": 0, "candidates": []},
+                modified=False,
+            )
+
+        index, faces, length = self._parse_edge_spec(selector)
+        matched_rows: list[dict[str, Any]] = []
+        if index is not None:
+            if 1 <= index <= len(table):
+                matched_rows = [table[index - 1]]
+        else:
+            want_faces = set(faces or [])
+            for row in table:
+                row_faces = set(row.get("bounded_by") or [])
+                if want_faces and not want_faces.issubset(row_faces):
+                    continue
+                if length is not None:
+                    row_len = row.get("length")
+                    if row_len is None or abs(float(row_len) - float(length)) > 0.05:
+                        continue
+                matched_rows.append(row)
+            if len(matched_rows) > 1 and length is not None:
+                matched_rows.sort(key=lambda r: abs(float(r.get("length") or 0.0) - float(length)))
+
+        def _row_view(row: dict[str, Any]) -> dict[str, Any]:
+            row_len = row.get("length")
+            return {
+                "index": row["index"],
+                "name": f"Edge.{row['index']}",
+                "fingerprint": row.get("fingerprint"),
+                "length_mm": round(float(row_len), 4) if row_len is not None else None,
+                "bounded_by": list(row.get("bounded_by") or []),
+            }
+
+        views = [_row_view(r) for r in matched_rows]
+        if not views:
+            return operation_result(
+                tool="catia_resolve_edge",
+                ok=False,
+                code="SELECTOR_NO_MATCH",
+                message=f"No edge matched {selector!r} across {len(table)} edge(s).",
+                data={"selector": selector, "matched": 0, "candidates": [], "edges_checked": len(table)},
+                modified=False,
+                next_actions=["Call catia_list_edges to refresh current edge fingerprints."],
+            )
+        if len(views) > 1 and not return_all:
+            return operation_result(
+                tool="catia_resolve_edge",
+                ok=False,
+                code="SELECTOR_AMBIGUOUS",
+                message=(
+                    f"Edge selector {selector!r} matched {len(views)} edges: "
+                    + ", ".join(v["name"] for v in views[:8])
+                ),
+                data={"selector": selector, "matched": len(views), "candidates": views},
+                modified=False,
+                next_actions=["Include length_mm or pass return_all=true to inspect candidates."],
+            )
+        chosen = views[0]
+        return success_result(
+            "catia_resolve_edge",
+            f"Resolved {selector!r} -> {chosen['name']} ({chosen['fingerprint']}).",
+            data={
+                "resolved": chosen["name"],
+                "index": chosen["index"],
+                "fingerprint": chosen["fingerprint"],
+                "length_mm": chosen["length_mm"],
+                "bounded_by": chosen["bounded_by"],
+                "matched": len(views),
+                "candidates": views if return_all else [chosen],
+            },
+            modified=False,
+        )
 
     def _raw_topology_count(self, body: Any, kind: str) -> int | None:
         """Cells CATIA's search returns, construction geometry included."""

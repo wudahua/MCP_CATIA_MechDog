@@ -1,6 +1,6 @@
 # Baseline Capability Matrix
 
-> **MCP_CATIA_MechDog status update (2026-12-27, v0.5.1 · 166 tools / 14 modules)**:
+> **MCP_CATIA_MechDog status update (2026-12-27, v0.6.0 · 168 tools / 14 modules)**:
 > The table below preserves the original upstream baseline classifications. The
 > current `MCP_CATIA_MechDog` fork has superseded many of those limitations:
 >
@@ -124,12 +124,12 @@ If the active server provides a newer explicit capability contract, reclassify o
 | `catia_set_view` | `CONDITIONAL` | Useful for standard review views; verify only what the tool actually controls. |
 | `catia_fit_all` | `SUPPORTED_WITH_VERIFICATION` | Use before final visual evidence. |
 
-## Baseline missing primitives (updated for MCP_CATIA_MechDog v0.5.1)
+## Baseline missing primitives (updated for MCP_CATIA_MechDog v0.6.0)
 
-**Implemented in `MCP_CATIA_MechDog` (v0.5.1)**:
+**Implemented in `MCP_CATIA_MechDog` (v0.6.0)**:
 
 - dedicated serialized STA worker (`ThreadPoolExecutor(max_workers=1)`);
-- unified structured success/error result envelopes (**166/166**, 0 bare tools);
+- unified structured success/error result envelopes (**168/168**, 0 bare tools);
 - modal-dialog watchdog (`dialogs.py`) and subprocess isolation (`guard.py`);
 - sketch-on-reference / datum / offset / frame planes;
 - per-operation `volume_before_mm3`/`volume_after_mm3`/`delta_volume_mm3` and `FEATURE_NO_EFFECT` / `FILLET_OVERCUT` classification;

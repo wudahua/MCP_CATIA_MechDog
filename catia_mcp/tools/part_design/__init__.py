@@ -204,6 +204,10 @@ class PartDesignTools(
                     # ArgumentRejected that names 'samples', and int() here would
                     # raise a bare ValueError before the tool could say so.
                     arguments.get("samples", 0))
+            case "catia_resolve_face":
+                return self._resolve_face(arguments)
+            case "catia_resolve_edge":
+                return self._resolve_edge(arguments)
             case _:
                 raise ArgumentRejected(f"Unknown part design tool: {tool_name}")
 

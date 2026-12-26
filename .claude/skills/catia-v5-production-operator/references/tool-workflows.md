@@ -81,7 +81,7 @@ For requests such as exact four-edge fillet, exact top-face shell opening, or ex
 3. if absent, return `UNSUPPORTED_CAPABILITY`;
 4. if present, enumerate/select using fresh tokens, perform one mutation, update, and verify exact-target effect.
 
-## Recommended v0.5.1 declarative workflows
+## Recommended v0.6.0 declarative workflows
 
 ### Single-plan solid build (`$<step_id>.data.*` + `expect`)
 

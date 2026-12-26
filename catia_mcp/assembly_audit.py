@@ -1,8 +1,9 @@
-"""Pure-math assembly BOM, mass/COG, and pairwise AABB clearance audit.
+"""Pure-math assembly BOM, mass/COG, and two-stage clearance/interference audit.
 
-Zero COM dependency: callers may pass literal component records for offline
-evaluation, or ``AssemblyTools._assembly_audit`` populates records from the
-active CATProduct via ``MeasurementTools``.
+Zero COM dependency: callers may pass literal component records (with optional
+``mesh_triangles`` for Stage 2 exact narrow-phase verification) for offline
+evaluation, or ``AssemblyAuditMixin._assembly_audit`` populates records and
+world-space meshes from the active CATProduct.
 """
 from __future__ import annotations
 
@@ -10,6 +11,12 @@ import math
 from typing import Any
 
 from catia_mcp.results import ArgumentOutOfRange, ArgumentRejected
+
+Vec3 = tuple[float, float, float]
+Tri = tuple[Vec3, Vec3, Vec3]
+Box3 = tuple[float, float, float, float, float, float]
+
+_RAY_DIR: Vec3 = (1.0, 0.3713906763541037, 0.2194712119231854)
 
 
 def _to_vec3(value: Any, label: str) -> list[float]:
@@ -62,10 +69,7 @@ def aabb_pair_clearance(
     a_min, a_max = _normalize_box(box_a, "box_a")
     b_min, b_max = _normalize_box(box_b, "box_b")
 
-    gaps = [
-        max(a_min[i] - b_max[i], b_min[i] - a_max[i])
-        for i in range(3)
-    ]
+    gaps = [max(a_min[i] - b_max[i], b_min[i] - a_max[i]) for i in range(3)]
     axis_gaps = {axis: round(gaps[i], 4) for i, axis in enumerate(("x", "y", "z"))}
 
     if gaps[0] < -touch_tol_mm and gaps[1] < -touch_tol_mm and gaps[2] < -touch_tol_mm:
@@ -97,6 +101,417 @@ def aabb_pair_clearance(
     }
 
 
+def _sub(a: Vec3, b: Vec3) -> Vec3:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _add(a: Vec3, b: Vec3) -> Vec3:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def _scale(a: Vec3, s: float) -> Vec3:
+    return (a[0] * s, a[1] * s, a[2] * s)
+
+
+def _dot(a: Vec3, b: Vec3) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a: Vec3, b: Vec3) -> Vec3:
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def _normalize_triangles(raw_tris: Any) -> list[Tri]:
+    out: list[Tri] = []
+    if not isinstance(raw_tris, (list, tuple)):
+        return out
+    for tri in raw_tris:
+        if not isinstance(tri, (list, tuple)) or len(tri) != 3:
+            continue
+        pts: list[Vec3] = []
+        valid = True
+        for p in tri:
+            if not isinstance(p, (list, tuple)) or len(p) != 3:
+                valid = False
+                break
+            x, y, z = float(p[0]), float(p[1]), float(p[2])
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                valid = False
+                break
+            pts.append((x, y, z))
+        if valid:
+            out.append((pts[0], pts[1], pts[2]))
+    return out
+
+
+def _tri_box(t: Tri) -> Box3:
+    a, b, c = t
+    return (
+        min(a[0], b[0], c[0]),
+        min(a[1], b[1], c[1]),
+        min(a[2], b[2], c[2]),
+        max(a[0], b[0], c[0]),
+        max(a[1], b[1], c[1]),
+        max(a[2], b[2], c[2]),
+    )
+
+
+def _boxes_dist_sq(a: Box3, b: Box3) -> float:
+    dx = max(0.0, a[0] - b[3], b[0] - a[3])
+    dy = max(0.0, a[1] - b[4], b[1] - a[4])
+    dz = max(0.0, a[2] - b[5], b[2] - a[5])
+    return dx * dx + dy * dy + dz * dz
+
+
+def _boxes_overlap(a: Box3, b: Box3, eps: float = 1e-6) -> bool:
+    return (
+        a[0] <= b[3] + eps
+        and b[0] <= a[3] + eps
+        and a[1] <= b[4] + eps
+        and b[1] <= a[4] + eps
+        and a[2] <= b[5] + eps
+        and b[2] <= a[5] + eps
+    )
+
+
+def _point_triangle_dist_sq(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> float:
+    """Exact squared distance from point ``p`` to triangle ``(a, b, c)`` (Ericson §5.1.5)."""
+    ab = _sub(b, a)
+    ac = _sub(c, a)
+    ap = _sub(p, a)
+    d1 = _dot(ab, ap)
+    d2 = _dot(ac, ap)
+    if d1 <= 0.0 and d2 <= 0.0:
+        return _dot(ap, ap)
+
+    bp = _sub(p, b)
+    d3 = _dot(ab, bp)
+    d4 = _dot(ac, bp)
+    if d3 >= 0.0 and d4 <= d3:
+        return _dot(bp, bp)
+
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        v = d1 / (d1 - d3)
+        diff = _sub(p, _add(a, _scale(ab, v)))
+        return _dot(diff, diff)
+
+    cp = _sub(p, c)
+    d5 = _dot(ab, cp)
+    d6 = _dot(ac, cp)
+    if d6 >= 0.0 and d5 <= d6:
+        return _dot(cp, cp)
+
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+        w = d2 / (d2 - d6)
+        diff = _sub(p, _add(a, _scale(ac, w)))
+        return _dot(diff, diff)
+
+    va = d3 * d6 - d5 * d4
+    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        diff = _sub(p, _add(b, _scale(_sub(c, b), w)))
+        return _dot(diff, diff)
+
+    denom = va + vb + vc
+    if abs(denom) < 1e-18:
+        return _dot(ap, ap)
+    v = vb / denom
+    w = vc / denom
+    closest = _add(_add(a, _scale(ab, v)), _scale(ac, w))
+    diff = _sub(p, closest)
+    return _dot(diff, diff)
+
+
+def _clamp01(v: float) -> float:
+    return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
+
+
+def _segment_segment_dist_sq(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> float:
+    """Exact squared distance between 3D segments ``p1-q1`` and ``p2-q2``."""
+    d1 = _sub(q1, p1)
+    d2 = _sub(q2, p2)
+    r = _sub(p1, p2)
+    a = _dot(d1, d1)
+    e = _dot(d2, d2)
+    f = _dot(d2, r)
+    eps = 1e-12
+    if a <= eps and e <= eps:
+        return _dot(r, r)
+    if a <= eps:
+        s = 0.0
+        t = _clamp01(f / e)
+    else:
+        c = _dot(d1, r)
+        if e <= eps:
+            t = 0.0
+            s = _clamp01(-c / a)
+        else:
+            b = _dot(d1, d2)
+            denom = a * e - b * b
+            s = _clamp01((b * f - c * e) / denom) if denom > eps else 0.0
+            t = (b * s + f) / e
+            if t < 0.0:
+                t = 0.0
+                s = _clamp01(-c / a)
+            elif t > 1.0:
+                t = 1.0
+                s = _clamp01((b - c) / a)
+    c1 = _add(p1, _scale(d1, s))
+    c2 = _add(p2, _scale(d2, t))
+    diff = _sub(c1, c2)
+    return _dot(diff, diff)
+
+
+def _segment_intersects_triangle(p0: Vec3, p1: Vec3, tri: Tri, eps: float = 1e-6) -> bool:
+    """True when segment ``p0-p1`` strictly pierces triangle ``tri``."""
+    a, b, c = tri
+    seg = _sub(p1, p0)
+    e1 = _sub(b, a)
+    e2 = _sub(c, a)
+    h = _cross(seg, e2)
+    det = _dot(e1, h)
+    if abs(det) < 1e-12:
+        return False
+    inv_det = 1.0 / det
+    s = _sub(p0, a)
+    u = inv_det * _dot(s, h)
+    if u < eps or u > 1.0 - eps:
+        return False
+    q = _cross(s, e1)
+    v = inv_det * _dot(seg, q)
+    if v < eps or u + v > 1.0 - eps:
+        return False
+    t = inv_det * _dot(e2, q)
+    return eps < t < 1.0 - eps
+
+
+def _triangles_intersect(t1: Tri, t2: Tri, eps: float = 1e-6) -> bool:
+    """True when two 3D triangles strictly cross each other."""
+    e1 = ((t1[0], t1[1]), (t1[1], t1[2]), (t1[2], t1[0]))
+    for p0, p1 in e1:
+        if _segment_intersects_triangle(p0, p1, t2, eps=eps):
+            return True
+    e2 = ((t2[0], t2[1]), (t2[1], t2[2]), (t2[2], t2[0]))
+    for p0, p1 in e2:
+        if _segment_intersects_triangle(p0, p1, t1, eps=eps):
+            return True
+    return False
+
+
+def _triangle_triangle_dist_sq(t1: Tri, t2: Tri) -> float:
+    best = float("inf")
+    for p in t1:
+        d = _point_triangle_dist_sq(p, t2[0], t2[1], t2[2])
+        if d < best:
+            best = d
+    for p in t2:
+        d = _point_triangle_dist_sq(p, t1[0], t1[1], t1[2])
+        if d < best:
+            best = d
+    e1 = ((t1[0], t1[1]), (t1[1], t1[2]), (t1[2], t1[0]))
+    e2 = ((t2[0], t2[1]), (t2[1], t2[2]), (t2[2], t2[0]))
+    for p1, q1 in e1:
+        for p2, q2 in e2:
+            d = _segment_segment_dist_sq(p1, q1, p2, q2)
+            if d < best:
+                best = d
+    return best
+
+
+def _ray_hits_triangle(origin: Vec3, direction: Vec3, tri: Tri) -> float | None:
+    """Möller–Trumbore ray hit parameter ``t > 1e-6`` (or ``None``)."""
+    a, b, c = tri
+    e1 = _sub(b, a)
+    e2 = _sub(c, a)
+    h = _cross(direction, e2)
+    det = _dot(e1, h)
+    if abs(det) < 1e-12:
+        return None
+    inv_det = 1.0 / det
+    s = _sub(origin, a)
+    u = inv_det * _dot(s, h)
+    if u < 0.0 or u > 1.0:
+        return None
+    q = _cross(s, e1)
+    v = inv_det * _dot(direction, q)
+    if v < 0.0 or u + v > 1.0:
+        return None
+    t = inv_det * _dot(e2, q)
+    return t if t > 1e-6 else None
+
+
+def point_in_closed_mesh(point: Vec3, triangles: list[Tri]) -> bool:
+    """Odd-even ray parity test along an off-axis ray for a closed triangle mesh."""
+    if not triangles:
+        return False
+    hits = 0
+    for tri in triangles:
+        if _ray_hits_triangle(point, _RAY_DIR, tri) is not None:
+            hits += 1
+    return (hits % 2) == 1
+
+
+def _sample_centroids(tris: list[Tri], limit: int = 24) -> list[Vec3]:
+    if not tris:
+        return []
+    step = max(1, len(tris) // limit)
+    out: list[Vec3] = []
+    for i in range(0, len(tris), step):
+        a, b, c = tris[i]
+        out.append(((a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _mesh_box(boxes: list[Box3]) -> Box3:
+    return (
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        min(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+        max(b[4] for b in boxes),
+        max(b[5] for b in boxes),
+    )
+
+
+def _point_inside_box(p: Vec3, b: Box3, eps: float = 1e-5) -> bool:
+    return (
+        b[0] + eps < p[0] < b[3] - eps
+        and b[1] + eps < p[1] < b[4] - eps
+        and b[2] + eps < p[2] < b[5] - eps
+    )
+
+
+def _point_to_mesh_dist_sq(p: Vec3, tris: list[Tri], boxes: list[Box3]) -> float:
+    best = float("inf")
+    for tri, bx in zip(tris, boxes):
+        dx = max(0.0, bx[0] - p[0], p[0] - bx[3])
+        dy = max(0.0, bx[1] - p[1], p[1] - bx[4])
+        dz = max(0.0, bx[2] - p[2], p[2] - bx[5])
+        if dx * dx + dy * dy + dz * dz >= best:
+            continue
+        d = _point_triangle_dist_sq(p, tri[0], tri[1], tri[2])
+        if d < best:
+            best = d
+    return best
+
+
+def mesh_pair_clearance(
+    raw_tris_a: Any,
+    raw_tris_b: Any,
+    *,
+    touch_tol_mm: float = 0.05,
+    clearance_threshold_mm: float = 1.0,
+) -> dict[str, Any]:
+    """Exact Stage 2 narrow-phase distance and penetration check for two meshes."""
+    tris_a = _normalize_triangles(raw_tris_a)
+    tris_b = _normalize_triangles(raw_tris_b)
+    if not tris_a or not tris_b:
+        return {
+            "status": "unverified",
+            "exact_clearance_mm": None,
+            "penetrating": False,
+            "method": "mesh_exact",
+            "triangles_checked": 0,
+        }
+
+    boxes_a = [_tri_box(t) for t in tris_a]
+    boxes_b = [_tri_box(t) for t in tris_b]
+    whole_a = _mesh_box(boxes_a)
+    whole_b = _mesh_box(boxes_b)
+
+    # 1. Check strict triangle-triangle crossing on overlapping triangle AABBs.
+    checked = 0
+    if _boxes_overlap(whole_a, whole_b, eps=1e-5):
+        cand_a = [idx for idx, bx in enumerate(boxes_a) if _boxes_overlap(bx, whole_b, eps=1e-5)]
+        cand_b = [idx for idx, bx in enumerate(boxes_b) if _boxes_overlap(bx, whole_a, eps=1e-5)]
+        for ia in cand_a:
+            ta, ba = tris_a[ia], boxes_a[ia]
+            for ib in cand_b:
+                bb = boxes_b[ib]
+                if not _boxes_overlap(ba, bb, eps=1e-6):
+                    continue
+                checked += 1
+                if _triangles_intersect(ta, tris_b[ib]):
+                    return {
+                        "status": "true_interference",
+                        "exact_clearance_mm": 0.0,
+                        "penetrating": True,
+                        "method": "mesh_exact",
+                        "reason": "triangle_crossing",
+                        "triangles_checked": checked,
+                    }
+
+        # 2. Check enclosure (one solid sitting strictly inside another, no surface crossing).
+        for pt in _sample_centroids(tris_a):
+            if not _point_inside_box(pt, whole_b):
+                continue
+            if _point_to_mesh_dist_sq(pt, tris_b, boxes_b) > 1e-4 and point_in_closed_mesh(pt, tris_b):
+                return {
+                    "status": "true_interference",
+                    "exact_clearance_mm": 0.0,
+                    "penetrating": True,
+                    "method": "mesh_exact",
+                    "reason": "enclosed_a_in_b",
+                    "triangles_checked": checked,
+                }
+        for pt in _sample_centroids(tris_b):
+            if not _point_inside_box(pt, whole_a):
+                continue
+            if _point_to_mesh_dist_sq(pt, tris_a, boxes_a) > 1e-4 and point_in_closed_mesh(pt, tris_a):
+                return {
+                    "status": "true_interference",
+                    "exact_clearance_mm": 0.0,
+                    "penetrating": True,
+                    "method": "mesh_exact",
+                    "reason": "enclosed_b_in_a",
+                    "triangles_checked": checked,
+                }
+
+    # 3. Compute exact minimum distance with AABB lower-bound pruning.
+    order_a = sorted(range(len(tris_a)), key=lambda i: _boxes_dist_sq(boxes_a[i], whole_b))
+    order_b = sorted(range(len(tris_b)), key=lambda i: _boxes_dist_sq(boxes_b[i], whole_a))
+    best_sq = float("inf")
+    for ia in order_a:
+        ba = boxes_a[ia]
+        if _boxes_dist_sq(ba, whole_b) >= best_sq:
+            break
+        ta = tris_a[ia]
+        for ib in order_b:
+            bb = boxes_b[ib]
+            if _boxes_dist_sq(ba, bb) >= best_sq:
+                continue
+            d_sq = _triangle_triangle_dist_sq(ta, tris_b[ib])
+            if d_sq < best_sq:
+                best_sq = d_sq
+                if best_sq <= 1e-12:
+                    break
+        if best_sq <= 1e-12:
+            break
+
+    min_dist = math.sqrt(max(0.0, best_sq))
+    if min_dist <= touch_tol_mm:
+        status = "contact"
+    elif min_dist <= clearance_threshold_mm:
+        status = "near"
+    else:
+        status = "clear"
+    return {
+        "status": status,
+        "exact_clearance_mm": round(min_dist, 4),
+        "penetrating": False,
+        "method": "mesh_exact",
+        "triangles_checked": checked,
+    }
+
+
 def _optional_float(val: Any) -> float | None:
     if val is None:
         return None
@@ -113,9 +528,10 @@ def audit_assembly_records(
     clearance_threshold_mm: float = 1.0,
     touch_tol_mm: float = 0.05,
     include_clearance: bool = True,
+    verify_overlaps: bool = True,
     max_pairs: int = 500,
 ) -> dict[str, Any]:
-    """Compute BOM, volume/area/mass/COG totals, and pairwise AABB clearance."""
+    """Compute BOM, totals/COG, Stage 1 AABB clearance, and optional Stage 2 mesh check."""
     if not isinstance(components, list):
         raise ArgumentRejected("components must be a list of component records.")
     if clearance_threshold_mm < 0 or not math.isfinite(clearance_threshold_mm):
@@ -138,7 +554,7 @@ def audit_assembly_records(
     vol_cog_w = 0.0
     vol_cog_acc = [0.0, 0.0, 0.0]
 
-    bounded: list[tuple[str, dict[str, Any]]] = []
+    bounded: list[tuple[str, dict[str, Any], Any]] = []
     unmeasured_instances = 0
 
     for idx, comp in enumerate(components, start=1):
@@ -150,7 +566,11 @@ def audit_assembly_records(
         area = _optional_float(comp.get("area_mm2"))
         mass = _optional_float(comp.get("mass_kg"))
         cog_raw = comp.get("center_of_gravity_mm")
-        cog = _to_vec3(cog_raw, f"components[{idx - 1}].center_of_gravity_mm") if cog_raw is not None else None
+        cog = (
+            _to_vec3(cog_raw, f"components[{idx - 1}].center_of_gravity_mm")
+            if cog_raw is not None
+            else None
+        )
 
         grp = bom_groups.setdefault(
             part_number,
@@ -197,7 +617,7 @@ def audit_assembly_records(
         if include_clearance:
             if isinstance(box, dict) and "min" in box and "max" in box:
                 _normalize_box(box, f"components[{idx - 1}].bbox")
-                bounded.append((name, box))
+                bounded.append((name, box, comp.get("mesh_triangles")))
             else:
                 unmeasured_instances += 1
 
@@ -224,11 +644,15 @@ def audit_assembly_records(
     }
 
     overlaps = 0
+    true_interferences = 0
+    aabb_fp_eliminated = 0
+    contacts = 0
     touching = 0
     near = 0
     clear = 0
     pairs_checked = 0
     pairs_truncated = False
+    narrowphase_used = False
     issues: list[dict[str, Any]] = []
 
     if include_clearance:
@@ -237,8 +661,8 @@ def audit_assembly_records(
                 if pairs_checked >= max_pairs:
                     pairs_truncated = True
                     break
-                name_a, box_a = bounded[i]
-                name_b, box_b = bounded[j]
+                name_a, box_a, tris_a = bounded[i]
+                name_b, box_b, tris_b = bounded[j]
                 res = aabb_pair_clearance(
                     box_a,
                     box_b,
@@ -246,13 +670,61 @@ def audit_assembly_records(
                     clearance_threshold_mm=clearance_threshold_mm,
                 )
                 pairs_checked += 1
-                st = res["status"]
-                if st == "overlap":
+                broad_status = res["status"]
+                if verify_overlaps and broad_status in ("overlap", "touching", "near") and tris_a and tris_b:
+                    narrow = mesh_pair_clearance(
+                        tris_a,
+                        tris_b,
+                        touch_tol_mm=touch_tol_mm,
+                        clearance_threshold_mm=clearance_threshold_mm,
+                    )
+                    if narrow["status"] != "unverified":
+                        narrowphase_used = True
+                        res["broadphase_status"] = broad_status
+                        res["narrowphase_method"] = narrow["method"]
+                        res["exact_clearance_mm"] = narrow["exact_clearance_mm"]
+                        res["penetrating"] = narrow["penetrating"]
+                        ns = narrow["status"]
+                        if ns == "true_interference":
+                            res["status"] = "true_interference"
+                            res["clearance_mm"] = 0.0
+                            true_interferences += 1
+                            issues.append({"pair": [name_a, name_b], **res})
+                        elif ns == "contact":
+                            res["status"] = "contact"
+                            res["clearance_mm"] = narrow["exact_clearance_mm"]
+                            contacts += 1
+                            touching += 1
+                            if broad_status == "overlap":
+                                res["aabb_false_positive"] = True
+                                res["narrowphase_status"] = "aabb_only_overlap"
+                                aabb_fp_eliminated += 1
+                            issues.append({"pair": [name_a, name_b], **res})
+                        elif ns == "near":
+                            res["status"] = "near"
+                            res["clearance_mm"] = narrow["exact_clearance_mm"]
+                            near += 1
+                            if broad_status == "overlap":
+                                res["aabb_false_positive"] = True
+                                res["narrowphase_status"] = "aabb_only_overlap"
+                                aabb_fp_eliminated += 1
+                            issues.append({"pair": [name_a, name_b], **res})
+                        else:
+                            res["status"] = "clear"
+                            res["clearance_mm"] = narrow["exact_clearance_mm"]
+                            clear += 1
+                            if broad_status == "overlap":
+                                res["aabb_false_positive"] = True
+                                res["narrowphase_status"] = "aabb_only_overlap"
+                                aabb_fp_eliminated += 1
+                        continue
+
+                if broad_status == "overlap":
                     overlaps += 1
                     issues.append({"pair": [name_a, name_b], **res})
-                elif st == "touching":
+                elif broad_status == "touching":
                     touching += 1
-                elif st == "near":
+                elif broad_status == "near":
                     near += 1
                     issues.append({"pair": [name_a, name_b], **res})
                 else:
@@ -260,19 +732,26 @@ def audit_assembly_records(
             if pairs_truncated:
                 break
 
+    _rank = {"true_interference": 0, "overlap": 1, "contact": 2, "near": 3}
     issues.sort(
         key=lambda item: (
-            0 if item["status"] == "overlap" else 1,
-            -(item.get("overlap_volume_mm3") or 0.0) if item["status"] == "overlap" else (item.get("clearance_mm") or 0.0),
+            _rank.get(item["status"], 9),
+            -(item.get("overlap_volume_mm3") or 0.0)
+            if item["status"] == "overlap"
+            else (item.get("clearance_mm") or 0.0),
         )
     )
 
-    if overlaps > 0:
+    if true_interferences > 0:
+        verdict = "TRUE_INTERFERENCE"
+    elif overlaps > 0:
         verdict = "INTERFERENCE_SUSPECTED"
     elif include_clearance and unmeasured_instances > 0:
         verdict = "INCOMPLETE"
     elif near > 0:
         verdict = "NEAR_CLEARANCE"
+    elif contacts > 0:
+        verdict = "CONTACT"
     else:
         verdict = "CLEAR"
 
@@ -281,10 +760,14 @@ def audit_assembly_records(
         "bom": bom,
         "totals": totals,
         "clearance_summary": {
-            "method": "aabb_envelope",
+            "method": "two_stage_aabb_mesh" if narrowphase_used else "aabb_envelope",
             "included": bool(include_clearance),
+            "verify_overlaps": bool(verify_overlaps),
             "pairs_checked": pairs_checked,
             "overlaps": overlaps,
+            "true_interferences": true_interferences,
+            "aabb_false_positives_eliminated": aabb_fp_eliminated,
+            "contacts": contacts,
             "touching": touching,
             "near": near,
             "clear": clear,
@@ -295,3 +778,61 @@ def audit_assembly_records(
         },
         "issues": issues,
     }
+
+
+def render_assembly_audit_markdown(report: dict[str, Any]) -> str:
+    """Render an assembly audit report dict as clean Markdown."""
+    totals = report.get("totals") or {}
+    cs = report.get("clearance_summary") or {}
+    cog = totals.get("center_of_gravity_mm")
+    cog_str = (
+        f"({cog['x']}, {cog['y']}, {cog['z']}) mm [{totals.get('cog_basis')}]"
+        if isinstance(cog, dict)
+        else "N/A"
+    )
+    lines = [
+        "# Assembly Audit Report",
+        "",
+        f"- **Verdict**: `{report.get('verdict', 'UNKNOWN')}`",
+        f"- **Document**: `{report.get('document') or report.get('source') or 'unknown'}`",
+        f"- **Instances / Unique Parts**: `{totals.get('instance_count', 0)}` / `{totals.get('unique_parts', 0)}`",
+        f"- **Total Volume**: `{totals.get('total_volume_mm3')}` mm³",
+        f"- **Total Area**: `{totals.get('total_area_mm2')}` mm²",
+        f"- **Total Mass**: `{totals.get('total_mass_kg')}` kg",
+        f"- **Center of Gravity**: {cog_str}",
+        f"- **Clearance Method**: `{cs.get('method', 'aabb_envelope')}`",
+        (
+            f"- **Summary**: pairs={cs.get('pairs_checked', 0)}, "
+            f"true_interferences={cs.get('true_interferences', 0)}, "
+            f"unverified_overlaps={cs.get('overlaps', 0)}, "
+            f"aabb_fp_eliminated={cs.get('aabb_false_positives_eliminated', 0)}, "
+            f"contacts={cs.get('contacts', 0)}, near={cs.get('near', 0)}, clear={cs.get('clear', 0)}"
+        ),
+        "",
+        "## BOM",
+        "",
+        "| Part Number | Qty | Unit Vol (mm³) | Total Vol (mm³) | Instances |",
+        "| --- | ---: | ---: | ---: | --- |",
+    ]
+    for row in report.get("bom") or []:
+        inst = ", ".join(str(x) for x in (row.get("instances") or []))
+        lines.append(
+            f"| `{row.get('part_number')}` | {row.get('quantity')} | "
+            f"{row.get('unit_volume_mm3')} | {row.get('total_volume_mm3')} | {inst} |"
+        )
+    issues = report.get("issues") or []
+    lines.extend(["", "## Clearance & Interference Findings", ""])
+    if not issues:
+        lines.append("No clearance or interference issues reported.")
+    else:
+        lines.extend([
+            "| Pair | Status | Broadphase | Clearance (mm) | Penetrating |",
+            "| --- | --- | --- | ---: | :---: |",
+        ])
+        for item in issues:
+            pair = " vs ".join(str(x) for x in (item.get("pair") or []))
+            lines.append(
+                f"| `{pair}` | `{item.get('status')}` | `{item.get('broadphase_status', item.get('status'))}` | "
+                f"{item.get('clearance_mm')} | {item.get('penetrating', False)} |"
+            )
+    return "\n".join(lines) + "\n"

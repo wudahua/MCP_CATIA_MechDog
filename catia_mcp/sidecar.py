@@ -25,6 +25,7 @@ _TABLE_NAMES = (
     "sketch_aliases",
     "owned_points",
     "gsd_shape_notes",
+    "face_aliases",
 )
 
 

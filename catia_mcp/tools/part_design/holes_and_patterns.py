@@ -1624,10 +1624,15 @@ class PartDesignHolesPatternsMixin:
         face_name = args.get("face_name")
         if not face_name:
             raise ArgumentRejected(
-                "catia_draft requires 'face_name' ('Face.N' from "
-                "catia_list_faces): the face to draft."
+                "catia_draft requires 'face_name' ('Face.N', 'F:...' fingerprint, or "
+                "selector dict from catia_list_faces): the face to draft."
             )
-        face_ref = self._topo_reference("Face", self._topo_index(face_name, "Face"))
+        resolved_face = self._select_faces(
+            self._topo_measure(part),
+            self._topology_cells("Face", body)[0],
+            [face_name],
+        )[0][0]
+        face_ref = self._topo_reference("Face", self._topo_index(resolved_face, "Face"))
 
         plane_key = args.get("pulling_direction", "xy").lower()
         planes = self.conn.get_origin_elements()
@@ -1639,7 +1644,12 @@ class PartDesignHolesPatternsMixin:
         # update (measured 2026-10-23, four variants, only a face worked).
         neutral_name = args.get("neutral_face")
         if neutral_name:
-            candidates = [(neutral_name, f"neutral {neutral_name}")]
+            resolved_neutral = self._select_faces(
+                self._topo_measure(part),
+                self._topology_cells("Face", body)[0],
+                [neutral_name],
+            )[0][0]
+            candidates = [(resolved_neutral, f"neutral {resolved_neutral}")]
         else:
             # _list_faces returns {"count": ..., "faces": [...]} since 0.3.7;
             # iterating the object yielded its keys (strings) and every draft
@@ -1652,7 +1662,7 @@ class PartDesignHolesPatternsMixin:
                 else (raw_faces if isinstance(raw_faces, dict) else json.loads(raw_faces))
             )
             faces = payload["faces"] if isinstance(payload, dict) else payload
-            others = [f for f in faces if f.get("name") != face_name]
+            others = [f for f in faces if f.get("name") != resolved_face]
             others.sort(key=lambda f: -(f.get("area_mm2") or 0))
             if not others:
                 raise PreconditionRejected(
@@ -1691,12 +1701,17 @@ class PartDesignHolesPatternsMixin:
             update_error = self._try_update(part, draft)
             if update_error is None:
                 self.conn.refresh_display()
-                msg = (f"Draft created: {angle} deg on {face_name}, {neutral_note}. "
+                msg = (f"Draft created: {angle} deg on {resolved_face}, {neutral_note}. "
                        f"Feature: '{draft.Name}'")
                 return success_result(
                     "catia_draft",
                     msg,
-                    data={"feature_name": str(draft.Name), "angle": angle, "face": str(face_name)},
+                    data={
+                        "feature_name": str(draft.Name),
+                        "angle": angle,
+                        "face": str(resolved_face),
+                        "resolved_neutral_face": str(neutral_name),
+                    },
                     modified=True,
                 )
             gone = self._remove_feature(part, draft, body)
@@ -1728,21 +1743,26 @@ class PartDesignHolesPatternsMixin:
         face_name = args.get("face_name")
         if not face_name:
             raise ArgumentRejected(
-                "catia_thickness requires 'face_name' ('Face.N' from "
-                "catia_list_faces): the face to thicken."
+                "catia_thickness requires 'face_name' ('Face.N', 'F:...' fingerprint, or "
+                "selector dict from catia_list_faces): the face to thicken."
             )
-        face_ref = self._topo_reference("Face", self._topo_index(face_name, "Face"))
+        resolved_face = self._select_faces(
+            self._topo_measure(part),
+            self._topology_cells("Face", body)[0],
+            [face_name],
+        )[0][0]
+        face_ref = self._topo_reference("Face", self._topo_index(resolved_face, "Face"))
 
         # AddNewThickness(iFaceToThicken, iOffset) - 2 parameters.
         thickness = sf.AddNewThickness(face_ref, offset)
 
         self._safe_update(part, thickness)
         self.conn.refresh_display()
-        msg = f"Thickness added: {offset} mm on {face_name}. Feature: '{thickness.Name}'"
+        msg = f"Thickness added: {offset} mm on {resolved_face}. Feature: '{thickness.Name}'"
         return success_result(
             "catia_thickness",
             msg,
-            data={"feature_name": str(thickness.Name), "offset": offset, "face": str(face_name)},
+            data={"feature_name": str(thickness.Name), "offset": offset, "face": str(resolved_face)},
             modified=True,
         )
 

@@ -2,6 +2,75 @@
 
 All notable changes to this project are documented here.
 
+## [0.6.0] — 2026-12-27 · Cross-rebuild face fingerprints, two-stage assembly interference audit & `assembly/` subpackage
+
+A MINOR milestone completing **Direction 1**: canonical cross-rebuild face
+fingerprints and resolvers (`catia_resolve_face`, `catia_resolve_edge`),
+two-stage AABB + exact triangle-mesh narrow-phase interference verification in
+`catia_assembly_audit` (eliminating L-bracket/concave AABB false positives),
+and splitting `catia_mcp/tools/assembly.py` into a 6-module subpackage. Public
+tools: **166 → 168** (14 modules; Part Design **30 → 32**). `bare_tools`:
+**0**. `scan_bare_raises`: **0**.
+
+### Face Fingerprints & Cross-Rebuild Resolution (tools #167 & #168)
+
+* **`catia_mcp/topo_search.py`**: added `canonical_normal()`,
+  `face_fingerprint()` (`F:<kind>|...`), `is_face_fingerprint()`,
+  `parse_face_fingerprint()`, and `match_face_fingerprint()` (undirected line
+  normal comparison, area/centroid/radius/angle tolerances, parent-feature
+  tie-breaking).
+* **`catia_mcp/sidecar.py`**: added `face_aliases` to `_TABLE_NAMES` for
+  optional `CATIA_MCP_SIDECAR=1` persistence.
+* **`catia_mcp/tools/part_design/`**:
+  - `catia_list_faces` now emits `kind` and canonical `fingerprint` on every
+    face row.
+  - `_select_faces` supports `F:...` strings and `{"fingerprint": "F:..."}`
+    dicts, keeping `SELECTOR_NO_MATCH` / `SELECTOR_AMBIGUOUS` strict.
+  - Added `catia_resolve_face` and `catia_resolve_edge` (both in
+    `READ_ONLY_EXTRAS`).
+  - Wired `F:...` / selector dict support into `catia_draft` (`face_name`,
+    `neutral_face`), `catia_thickness` (`face_name`), and `catia_shell`
+    (via `_select_faces`).
+* **`catia_mcp/tools/sketcher/__init__.py`**: `_resolve_support` now accepts
+  `plane="F:..."`, `{"type": "face", "fingerprint": "F:..."}`, and
+  `{"type": "face", "selector": {...}}`, verifying planarity before returning
+  the face reference.
+
+### Two-Stage Exact Narrow-Phase Assembly Interference Audit
+
+* **`catia_mcp/assembly_audit.py`** (zero-COM pure math):
+  - Added exact 3D triangle-mesh primitives (`_point_triangle_dist_sq`,
+    `_segment_segment_dist_sq`, `_segment_intersects_triangle`,
+    `_triangles_intersect`, `point_in_closed_mesh`, `mesh_pair_clearance`).
+  - `audit_assembly_records(..., verify_overlaps=True)` now checks Stage 1
+    candidate pairs (`overlap`, `touching`, `near`) with Stage 2 exact mesh
+    distance, crossing, and enclosure tests — distinguishing
+    `TRUE_INTERFERENCE`, `CONTACT`, `NEAR_CLEARANCE`, and `CLEAR` while
+    counting `aabb_false_positives_eliminated`.
+  - Added `render_assembly_audit_markdown()` for structured `.md` reports.
+* **`catia_mcp/tools/assembly/audit.py`**: added `verify_overlaps` (default
+  `true`) and `report_path` (`.md` / `.json`) to `catia_assembly_audit`. Live
+  audits export one temporary STL per distinct candidate part, transform to
+  world space, run Stage 2 checks, and clean up temp STLs in `finally:`.
+
+### `catia_mcp/tools/assembly/` subpackage split
+
+* Split `catia_mcp/tools/assembly.py` (4,298 lines) into 6 focused modules:
+  `__init__.py` (1,139L), `helpers.py` (386L), `components.py` (1,344L),
+  `constraints.py` (301L), `placement.py` (1,150L), and `audit.py` (242L).
+  Zero MRO duplicate methods; all historical exports preserved.
+
+### Tests & live verification
+
+* Added `tests/test_face_fingerprint_and_narrowphase_2026_12_27.py`.
+* Updated `tests/test_subpackage_splits_2026_12_27.py` (now covering all 5
+  subpackages), 2 assembly source-reading tests, and tool-count assertions
+  (`166 → 168`).
+* Extended `scripts/golden_suite.py` to 18 live B30 scenarios
+  (`17_face_fingerprint_cross_rebuild_and_sketch`,
+  `18_assembly_audit_l_bracket_narrowphase`, plus `s16` explicitly pinning
+  Stage 1 `verify_overlaps=False`).
+
 ## [0.5.1] — 2026-12-27 · One-command onboarding CLI, CI/Release automation & industrial examples
 
 A PATCH milestone focused on **3-minute onboarding and automated releases**:
