@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.7.2
+# MCP_CATIA_MechDog 0.8.0
 
-![version](https://img.shields.io/badge/version-0.7.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.8.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.7.2**（2026-12-27 PATCH，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：`catia_assembly_audit` 窄相内核升级为纯 Python **AABB-BVH**（19 实例万向节窄相仅 **`4.18s`**、13 实例 5 花机构仅 **`1.63s`**）并修复穿透采样对称性，新增 **`bom_csv_path`** BOM CSV 导出；`catia_screenshot` 新增 **`hide_tree=True`**（`Layout=1` 无树纯净视图）、装配级 `clean="solid_only"` 隐藏构造线框与异常窄窗 **`sliver_warning`** 防护，并重拍全套无树实机展示图。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.7.2)
+当前正式版 **0.8.0**（2026-12-27 MINOR，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：打穿第三套旗舰工业总装——**6 件 29 实例《直列四缸发动机曲柄活塞机构》** [`examples/07_inline4_engine_assembly.py`](examples/07_inline4_engine_assembly.py)（含 589 mm 曲轴 18/18 R3 圆角 `+0.0001%`、11 点样条穹顶活塞、12 道活塞环精确同轴，总装 `V=5,162,877.54 mm³` / **`ΔV=-0.2701%`**，406 对 BVH 窄相仅 **`6.20s`**、冷启动缓存 **`6/6` 全命中**）；并配齐无树纯净截图 [`docs/images/inline4_engine_29inst_iso.jpg`](docs/images/inline4_engine_29inst_iso.jpg)。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.8.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -33,10 +33,10 @@
 
 以下截图均由本服务在本机 **CATIA V5-6R2020 (B30)** 上从自然语言规格自动重建、按零件着色并实机采集（完整复现脚本见 [`examples/`](examples/)）：
 
-| 《十字接头万向节》（6 件 19 实例） | 《5花开合机构》（5 件 13 实例） | `P01` 叉形节（多圆角特征） |
+| 《直列四缸发动机》（6 件 29 实例） | 《十字接头万向节》（6 件 19 实例） | 《5花开合机构》（5 件 13 实例） |
 | :---: | :---: | :---: |
-| <img src="docs/images/universal_joint_19inst_iso.jpg" width="280" alt="十字接头万向节 19 实例总装"> | <img src="docs/images/five_flower_13inst_iso.jpg" width="280" alt="5花开合机构 13 实例总装"> | <img src="docs/images/benchmark_p01_yoke_iso.jpg" width="280" alt="P01 叉形节"> |
-| 含 `7.248°` 工作摆角；`V=279,131.14 mm³`（`ΔV=-0.0111%`），质心误差 **`0.0000 mm`**；Sweep-and-Prune + `NOMINAL_FIT` 分级识别 `8` 处微重叠配合、`16` 处真干涉（含 4 处 4.55–4.58 mm 中心主干涉）；BVH 窄相 **`4.18s`** | `V=1,520.5726 mm³`（`ΔV=-0.0000%`），质心误差 **`0.0053 mm`**；消除 `30` 处 AABB 假阳性、分级 `15` 处微重叠配合与 `6` 处真干涉 | U 形轮廓 + R15 凸/凹圆角 + 边指纹 R3 切线链圆角 + Ø19/Ø12/4×Ø6 孔；`V=74,358.51 mm³`（`ΔV=-0.0206%`） |
+| <img src="docs/images/inline4_engine_29inst_iso.jpg" width="280" alt="直列四缸发动机 29 实例总装"> | <img src="docs/images/universal_joint_19inst_iso.jpg" width="280" alt="十字接头万向节 19 实例总装"> | <img src="docs/images/five_flower_13inst_iso.jpg" width="280" alt="5花开合机构 13 实例总装"> |
+| 589 mm 曲轴（`+0.0001%`）+ 4 活塞/12 环/4 连杆；`V=5,162,877.54 mm³`（`ΔV=-0.2701%`）；406 对 BVH 窄相 **`6.20s`**，缓存 **`6/6` 命中** | 含 `7.248°` 工作摆角；`V=279,131.14 mm³`（`ΔV=-0.0111%`），质心误差 **`0.0000 mm`**；BVH 窄相 **`4.18s`**，`8` 配合 / `16` 真干涉 | `V=1,520.5726 mm³`（`ΔV=-0.0000%`），质心误差 **`0.00534 mm`**；BVH 窄相 **`1.63s`**，消除 `30` 处 AABB 假阳性、`15` 配合 / `6` 真干涉 |
 
 ---
 

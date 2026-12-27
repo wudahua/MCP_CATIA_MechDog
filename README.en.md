@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.7.2** · [what changed](CHANGELOG.md) · [examples](examples/) ·
+**0.8.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
 [benchmarks](benchmarks/) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
@@ -26,10 +26,10 @@ it cannot drift from the code again.
 
 All renders below were built end-to-end from written specifications, colorized, and captured live on **CATIA V5-6R2020 (B30)** (reproducible scripts under [`examples/`](examples/)):
 
-| Cross Joint (6 parts, 19 instances) | Five-Flower Mechanism (5 parts, 13 instances) | `P01` Fork Yoke (multi-fillet) |
+| Inline-4 Engine (6 parts, 29 instances) | Cross Joint (6 parts, 19 instances) | Five-Flower Mechanism (5 parts, 13 instances) |
 | :---: | :---: | :---: |
-| <img src="docs/images/universal_joint_19inst_iso.jpg" width="280" alt="Cross Joint 19-instance assembly"> | <img src="docs/images/five_flower_13inst_iso.jpg" width="280" alt="Five-Flower Mechanism 13-instance assembly"> | <img src="docs/images/benchmark_p01_yoke_iso.jpg" width="280" alt="P01 Fork Yoke"> |
-| `7.248°` working angle; `V=279,131.14 mm³` (`ΔV=-0.0111%`), COG err **`0.0000 mm`**; Sweep-and-Prune + `NOMINAL_FIT` separates `8` nominal fits from `16` true interferences (BVH narrow-phase **`4.18s`**) | `V=1,520.5726 mm³` (`ΔV=-0.0000%`), COG err **`0.0053 mm`**; eliminates `30` AABB false positives, grading `15` nominal fits and `6` true interferences | U-profile + R15 fillets + edge-fingerprint R3 tangent-chain fillets + Ø19/Ø12/4×Ø6 bores; `V=74,358.51 mm³` (`ΔV=-0.0206%`) |
+| <img src="docs/images/inline4_engine_29inst_iso.jpg" width="280" alt="Inline-4 Engine 29-instance assembly"> | <img src="docs/images/universal_joint_19inst_iso.jpg" width="280" alt="Cross Joint 19-instance assembly"> | <img src="docs/images/five_flower_13inst_iso.jpg" width="280" alt="Five-Flower Mechanism 13-instance assembly"> |
+| 589 mm forged crankshaft (`+0.0001%`) + 4 pistons/12 rings/4 rods; `V=5,162,877.54 mm³` (`ΔV=-0.2701%`); 406 pairs BVH **`6.20s`**, cache **`6/6` hits** | `7.248°` working angle; `V=279,131.14 mm³` (`ΔV=-0.0111%`), COG err **`0.0000 mm`**; BVH **`4.18s`**, `8` nominal fits / `16` true interferences | `V=1,520.5726 mm³` (`ΔV=-0.0000%`), COG err **`0.00534 mm`**; BVH **`1.63s`**, eliminates `30` AABB FPs, `15` nominal fits / `6` true interferences |
 
 ### What it can verify, not just build
 

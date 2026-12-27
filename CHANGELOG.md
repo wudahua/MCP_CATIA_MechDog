@@ -2,6 +2,53 @@
 
 All notable changes to this project are documented here.
 
+## [0.8.0] — 2026-12-27 · Flagship 6-part, 29-instance Inline-4 Engine Crankshaft-Piston showcase
+
+A MINOR release shipping a third full industrial mechanism E2E example — the
+6-part, 29-instance **Inline-4 Engine Crankshaft-Piston Mechanism**
+(`直列四缸发动机曲柄活塞机构`, `examples/07_inline4_engine_assembly.py`) rebuilt
+verbatim from `v1.7` written specifications and verified live on CATIA V5 B30
+with 100% cold-start STL mesh cache hit rate (`6/6`) and `6.20s` BVH
+narrow-phase audit across all 406 pairs. Public tools: **168** (14 modules).
+`bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Flagship Inline-4 Engine showcase (`examples/07_inline4_engine_assembly.py`)
+
+* Rebuilds all 6 native parts (`P01`–`P06`) with zero CAD/IR dependency:
+  - `P01` Piston (`4×`): 11-point dome spline + 3 ring grooves + pin bore +
+    internal cavities + exact `S13` open-bottom arch window (`V=155,835.99 mm³`
+    / `+0.0295%`, `A=58,171.58 mm²` / `+0.0008%`).
+  - `P02` Crankshaft (`1×`): 589 mm forged shaft, 5× Ø72 main journals, 4× Ø54
+    crank pins (±44 mm), 8× lens counterweights, Ø144 flange with 6× Ø10 holes,
+    and **18/18 R3 fillets** via edge fingerprints (`V=3,221,712.53 mm³` /
+    **`+0.0001%`**, `A=352,010.22 mm²` / **`+0.0001%`**).
+  - `P03` Piston Ring (`12×`): `V=3,323.18 mm³` (`-0.0001%`), `A=3,761.11 mm²`
+    (`+0.0001%`).
+  - `P04` Connecting Rod Cap (`4×`): R27 half-bore + 25/20 asymmetric chamfers
+    + 2× R10 + `S12` slots + Ø9 holes + R3 fillets (`V=120,861.46 mm³` /
+    `-0.1294%`, `A=20,222.60 mm²` / `-0.4691%`, `COG x = -0.153 mm`).
+  - `P05` Wrist Pin (`4×`): Ø33.8 × 82 mm + 2×45° chamfers (`V=73,168.17 mm³`
+    / `-0.0000%`, `A=10,242.56 mm²` / `-0.0004%`).
+  - `P06` Connecting Rod (`4×`): `S06` (major `A13` split into 2×134.9° arcs)
+    + `S14` (`R22.5` top arc) + `S08` slots + D-bosses + Ø9 holes + `D059` R3
+    fillets (`V=125,456.10 mm³` / `-0.6390%` vs v1.7 CATIA reference).
+* Places all 29 instances (`c1`–`c29`) verbatim using column-major
+  `transform_13` (`translation_unit="m"`), verifying `det=+1` and `12/12`
+  piston-ring coaxiality (`max_axis_dist = 0.000001 mm`).
+* Runs `catia_assembly_audit` before colorizing to keep saved docs clean:
+  - Total volume: **`5,162,877.54 mm³`** (`ΔV = -0.2701%` vs SW `5,176,860.96`).
+  - Audit (406 pairs, 112 candidates): **`91.57s` total**, **`6.20s` BVH
+    narrow-phase**, **`cache={'hits': 6, 'misses': 0}`**, `22` AABB FPs
+    eliminated, `16` nominal fits, `16` true interferences, `1` contact, `3`
+    near, `370` clear (`docs: 0 -> 0`).
+* Captured and visually inspected tree-free hero render
+  `docs/images/inline4_engine_29inst_iso.jpg` (`hide_tree=True,
+  clean="solid_only"`) and promoted it to lead the showcase gallery in
+  `README.md` and `README.en.md`.
+* Added `tests/test_inline4_engine_example_2026_12_27.py`, updated
+  `examples/README.md`, and wired `examples/07_inline4_engine_assembly.py` into
+  `.github/workflows/ci.yml`.
+
 ## [0.7.2] — 2026-12-27 · Pure-Python AABB-BVH narrow-phase, BOM CSV export & tree-free `catia_screenshot`
 
 A PATCH release accelerating `catia_assembly_audit` narrow-phase geometry

@@ -43,13 +43,16 @@ python scripts/run_example.py examples/01_motor_flange.json --save out/flange.CA
 | --- | --- | --- |
 | [`04_assembly_align_and_audit.py`](04_assembly_align_and_audit.py) | L-bracket + cylindrical pin in `.CATProduct` | Eliminates AABB false positive in notch (`CLEAR`), detects `TRUE_INTERFERENCE` in wall using cached STL meshes (`mesh_cache.hits >= 2`), writes Markdown audit report |
 | [`05_universal_joint_full_assembly.py`](05_universal_joint_full_assembly.py) | Full 6-part, 19-instance Cross Joint (`十字接头万向节`) | Rebuilds `P01`–`P06` + places `I001`–`I019` (7.248° working angle), verifies SW volume `279,162.0 mm³`, area `78,682.7 mm²`, COG `(6.798, 53.155, 39.394) mm`, and exports two-stage narrow-phase audit report |
-| [`06_five_flower_mechanism_assembly.py`](06_five_flower_mechanism_assembly.py) | Full 5-part, 13-instance Five-Flower Mechanism (`5花开合机构`) | Rebuilds `P01`–`P05` + places `I001`–`I013`, verifies SW volume `1,520.573 mm³`, COG `(-0.0092, -0.1021, 0.4132) mm`, and exports Sweep-and-Prune + `NOMINAL_FIT` narrow-phase audit report |
+| [`06_five_flower_mechanism_assembly.py`](06_five_flower_mechanism_assembly.py) | Full 5-part, 13-instance Five-Flower Mechanism (`5花开合机构`) | Rebuilds `P01`–`P05` + places `I001`–`I013`, verifies SW volume `1,520.573 mm³`, COG `(-0.0092, -0.1021, 0.4132) mm`, and exports Sweep-and-Prune + BVH + `NOMINAL_FIT` narrow-phase audit report & BOM CSV |
+| [`07_inline4_engine_assembly.py`](07_inline4_engine_assembly.py) | Full 6-part, 29-instance Inline-4 Engine (`直列四缸发动机曲柄活塞机构`) | Rebuilds `P01`–`P06` + places `c1`–`c29` via column-major `transform_13` (`translation_unit="m"`), verifies SW total volume `5,176,860.96 mm³`, runs BVH-accelerated narrow-phase audit across 406 pairs, exports Markdown/BOM CSV/JSON, and captures tree-free render |
 
 ```powershell
 python examples/04_assembly_align_and_audit.py --info
 python examples/04_assembly_align_and_audit.py --report out/assembly_audit.md
 python examples/05_universal_joint_full_assembly.py --info
-python examples/05_universal_joint_full_assembly.py --report out/uj_audit.md --json out/uj_summary.json
+python examples/05_universal_joint_full_assembly.py --report out/uj_audit.md --bom-csv out/uj_bom.csv --json out/uj_summary.json
 python examples/06_five_flower_mechanism_assembly.py --info
-python examples/06_five_flower_mechanism_assembly.py --colorize --screenshot docs/images/five_flower_13inst_iso.jpg --report out/ff_audit.md --json out/ff_summary.json
+python examples/06_five_flower_mechanism_assembly.py --colorize --screenshot docs/images/five_flower_13inst_iso.jpg --report out/ff_audit.md --bom-csv out/ff_bom.csv --json out/ff_summary.json
+python examples/07_inline4_engine_assembly.py --info
+python examples/07_inline4_engine_assembly.py --colorize --screenshot docs/images/inline4_engine_29inst_iso.jpg --report out/i4_audit.md --bom-csv out/i4_bom.csv --json out/i4_summary.json
 ```
