@@ -459,7 +459,7 @@ def test_the_save_failure_message_separates_first_saveas_from_save():
     (tests/test_reported_issues_2026_11_10_v0391.py); here it is enough that the
     three facts are still the message's structure.
     """
-    from catia_mcp.tools import document
+    from catia_mcp.tools.document import storage as document
 
     text = inspect.getsource(document)
     assert "'first SaveAs' limitation" in text

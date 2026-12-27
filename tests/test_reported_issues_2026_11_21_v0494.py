@@ -420,9 +420,11 @@ def test_the_scanner_counts_a_reference_it_cannot_read():
 
 
 def test_the_document_type_check_is_not_copied_into_the_document_tools():
-    path = pathlib.Path(DocumentTools.__module__.replace(".", "/") + ".py")
-    text = (pathlib.Path(__file__).resolve().parent.parent / path).read_text(
-        encoding="utf-8")
+    base = pathlib.Path(__file__).resolve().parent.parent / DocumentTools.__module__.replace(".", "/")
+    if base.is_dir():
+        text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(base.glob("*.py")))
+    else:
+        text = base.with_suffix(".py").read_text(encoding="utf-8")
     assert "assemblies_referencing" in text
     # One place decides what an assembly is. A fourth copy is a fourth opinion.
     assert '"PRODUCT" in' not in text

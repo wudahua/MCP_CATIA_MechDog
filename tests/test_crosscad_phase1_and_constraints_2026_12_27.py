@@ -256,8 +256,8 @@ def test_crosscad_compiler_and_profile_gate_and_adapter_cli(tmp_path: Path):
     assert r_sm["compiled"] is False
     assert any(g["code"] == "GAP_NO_SHEET_METAL_GEOMETRY" for g in r_sm["gaps"])
 
-    # Profile 1.2 surface_cut/var_fillet/box are now supported in L2; test an
-    # unimplemented node type (sweep) for GAP_UNSUPPORTED_NODE_V1.
+    # Profile 1.2 surface_cut/var_fillet/box/sweep/surface_revolve are now supported in L2;
+    # test an unimplemented node type (loft) for GAP_UNSUPPORTED_NODE_V1.
     v12_supported_graph = {
         "schema_version": "crosscad-ir/1.2",
         "units": "meters",
@@ -284,8 +284,8 @@ def test_crosscad_compiler_and_profile_gate_and_adapter_cli(tmp_path: Path):
         "extrude_direction_basis": "sketch_frame",
         "nodes": [
             {"id": "sk1", "type": "sketch", "frame": {"origin": [0, 0, 0], "xdir": [1, 0, 0], "ydir": [0, 1, 0]}, "profile": [{"type": "circle", "center": [0, 0], "diameter": 0.01}]},
-            {"id": "sk2", "type": "sketch", "frame": {"origin": [0, 0, 0], "xdir": [1, 0, 0], "ydir": [0, 0, 1]}, "profile": [{"kind": "line", "start": [0, 0], "end": [0, 0.02]}]},
-            {"id": "sw1", "type": "sweep", "profile": "sk1", "path": "sk2"},
+            {"id": "sk2", "type": "sketch", "frame": {"origin": [0, 0, 0.02], "xdir": [1, 0, 0], "ydir": [0, 1, 0]}, "profile": [{"type": "circle", "center": [0, 0], "diameter": 0.02}]},
+            {"id": "lf1", "type": "loft", "sections": ["sk1", "sk2"]},
         ],
     }
     r_gap = evaluate_fixture(gap_graph, level="L2")

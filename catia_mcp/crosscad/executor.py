@@ -569,24 +569,47 @@ def execute_ir(
             saved_path = str(target)
             _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
 
-        inertia = _invoke_tool(tool_router, "catia_get_inertia", {}).get("data") or {}
-        tight_bbox = _measure_tight_bbox_mm(tool_router)
-        actual_baseline = catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox)
-
+        try:
+            inertia_res = _invoke_tool(tool_router, "catia_get_inertia", {})
+        except CodedError as inertia_exc:
+            if baseline is None and str(inertia_exc.code) in ("PRECONDITION_FAILED", "NO_MATERIAL"):
+                inertia_res = {"ok": False, "code": str(inertia_exc.code), "message": str(inertia_exc), "data": {}}
+            else:
+                raise
+        inertia = inertia_res.get("data") or {}
+        has_solid_mass = (
+            inertia_res.get("ok", True)
+            and inertia.get("volume_mm3") is not None
+            and inertia.get("area_mm2") is not None
+        )
+        surface_only = not has_solid_mass and baseline is None
+        tight_bbox: dict[str, Any] | None = None
+        actual_baseline: dict[str, Any] | None = None
         baseline_cmp: dict[str, Any] | None = None
         baseline_verdict = "NOT_PROVIDED"
-        if baseline is not None:
-            baseline_cmp = compare_baselines(baseline, actual_baseline, tier=baseline_tier)
-            baseline_verdict = str(baseline_cmp.get("verdict", "UNKNOWN"))
+
+        if has_solid_mass:
+            tight_bbox = _measure_tight_bbox_mm(tool_router)
+            actual_baseline = catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox)
+            if baseline is not None:
+                baseline_cmp = compare_baselines(baseline, actual_baseline, tier=baseline_tier)
+                baseline_verdict = str(baseline_cmp.get("verdict", "UNKNOWN"))
+        elif not surface_only:
+            raise CodedError(
+                f"Expected solid baseline verification, but catia_get_inertia returned no solid mass: {inertia_res.get('message')}",
+                code="NO_MATERIAL",
+                stage="execute",
+            )
 
         verify = {
             "mode": verify_mode,
             "saved_file_reloaded_and_verified": reloaded,
+            "surface_only": surface_only,
             "baseline_verdict": baseline_verdict,
             "metrics": {
-                "volume_mm3": inertia.get("volume_mm3"),
-                "area_mm2": inertia.get("area_mm2"),
-                "center_of_gravity_mm": inertia.get("center_of_gravity_mm"),
+                "volume_mm3": inertia.get("volume_mm3") if has_solid_mass else None,
+                "area_mm2": inertia.get("area_mm2") if has_solid_mass else None,
+                "center_of_gravity_mm": inertia.get("center_of_gravity_mm") if has_solid_mass else None,
                 "tight_bbox_mm": tight_bbox,
             },
             "actual_baseline": actual_baseline,

@@ -1,0 +1,126 @@
+{
+  "schema_version": "crosscad-ir/1.2",
+  "units": "meters",
+  "source_cad": "catia",
+  "extrude_direction_basis": "sketch_frame",
+  "nodes": [
+    {
+      "id": "block_inst",
+      "type": "component",
+      "source": {
+        "path": "parts/block.ir.json"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rotation_order": "row_major"
+    },
+    {
+      "id": "pin_inst",
+      "type": "component",
+      "source": {
+        "path": "parts/pin.ir.json"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.025,
+        1.0
+      ],
+      "rotation_order": "row_major"
+    },
+    {
+      "id": "mate_lock_block",
+      "type": "mate",
+      "mate_type": "lock",
+      "element1": {
+        "component": "$block_inst_add.data.component",
+        "kind": "component"
+      }
+    },
+    {
+      "id": "mate_concentric",
+      "type": "mate",
+      "mate_type": "concentric",
+      "element1": {
+        "component": "$block_inst_add.data.component",
+        "kind": "axis",
+        "anchor": {
+          "near": [
+            0.0,
+            0.0,
+            10.0
+          ],
+          "geometry_name": 4,
+          "tol_mm": 5.0
+        }
+      },
+      "element2": {
+        "component": "$pin_inst_add.data.component",
+        "kind": "axis",
+        "anchor": {
+          "near": [
+            0.0,
+            0.0,
+            20.0
+          ],
+          "geometry_name": 4,
+          "tol_mm": 5.0
+        }
+      }
+    },
+    {
+      "id": "mate_coincident",
+      "type": "mate",
+      "mate_type": "coincident",
+      "alignment": "anti_aligned",
+      "element1": {
+        "component": "$block_inst_add.data.component",
+        "kind": "face",
+        "anchor": {
+          "near": [
+            0.0,
+            0.0,
+            20.0
+          ],
+          "geometry_name": 7,
+          "tol_mm": 5.0
+        }
+      },
+      "element2": {
+        "component": "$pin_inst_add.data.component",
+        "kind": "face",
+        "anchor": {
+          "near": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "geometry_name": 7,
+          "tol_mm": 5.0
+        }
+      }
+    }
+  ]
+}

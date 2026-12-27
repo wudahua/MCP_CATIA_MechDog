@@ -1,0 +1,42 @@
+{
+  "source_cad": "catia",
+  "kind": "assembly",
+  "units": "meters",
+  "expected_solved_poses_mm": {
+    "BLOCK.1": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "PIN.1": [
+      0.0,
+      0.0,
+      20.0
+    ]
+  },
+  "pin_expected_translation_mm": [
+    0.0,
+    0.0,
+    20.0
+  ],
+  "pin_pose_error_mm": 0.0,
+  "total_volume_m3": 0.00010228318530000002,
+  "total_surface_area_m2": 0.018969911199999998,
+  "mate_stages": [
+    {
+      "stage": 0,
+      "applied": 1,
+      "status": "ok"
+    },
+    {
+      "stage": 1,
+      "applied": 1,
+      "status": "ok"
+    },
+    {
+      "stage": 2,
+      "applied": 1,
+      "status": "ok"
+    }
+  ]
+}

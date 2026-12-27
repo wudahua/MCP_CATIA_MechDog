@@ -13,6 +13,7 @@ with ``crosscad_ir.validate()``, and optionally writes bare ``.ir.json`` or a
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,7 @@ from typing import Any
 from crosscad_ir import validate as cx_validate
 
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
-from catia_mcp.crosscad.units import _cross, _dot, _norm, mm_to_m, vec_mm_to_m
+from catia_mcp.crosscad.units import _cross, _dot, _norm, deg_to_rad, mm_to_m, vec_mm_to_m
 from catia_mcp.results import CodedError, success_result
 from catia_mcp.sketch_frames import read_absolute_axes
 
@@ -43,6 +44,16 @@ _VB_EXPORT_HELPERS = (
     "    Dim p(8)\n"
     "    m.GetPointsOnCurve p\n"
     "    cx_edge_pts = p\n"
+    "End Function\n"
+    "Public Function cx_point(m)\n"
+    "    Dim p(2)\n"
+    "    m.GetPoint p\n"
+    "    cx_point = p\n"
+    "End Function\n"
+    "Public Function cx_hole_origin(h)\n"
+    "    Dim o(2)\n"
+    "    h.GetOrigin o\n"
+    "    cx_hole_origin = o\n"
     "End Function\n"
 )
 
@@ -428,6 +439,164 @@ def export_part_to_ir(
                 "type": "shell",
                 "thickness": _round_m(mm_to_m(thk_mm)),
             })
+
+        elif vb_type in ("Shaft", "Groove"):
+            try:
+                sk = sh.Sketch
+                sk_name = str(getattr(sk, "Name", f"sk_{i}"))
+                axes_list = read_absolute_axes(app, [sk])
+                if not axes_list:
+                    gaps.append({
+                        "code": "SKETCH_FRAME_UNREADABLE",
+                        "feature": sh_name,
+                        "message": f"Sketch {sk_name!r} GetAbsoluteAxisData failed.",
+                    })
+                    continue
+                origin_mm, u_raw, v_raw = axes_list[0]
+                origin_m = _round_vec_m(origin_mm)
+                xdir = _round_dir(u_raw)
+                ydir = _round_dir(v_raw)
+                entities, sk_warns = _read_sketch_profile_m(app, sk)
+                warnings.extend(sk_warns)
+                if not entities:
+                    gaps.append({
+                        "code": "SKETCH_EMPTY_PROFILE",
+                        "feature": sh_name,
+                        "message": f"Sketch {sk_name!r} yielded no exportable 2D profile entities.",
+                    })
+                    continue
+                angle_deg = float(sh.FirstAngle.Value)
+                sk_id = _slug_id(sk_name, "sk", i, used_ids)
+                nodes.append({
+                    "id": sk_id,
+                    "type": "sketch",
+                    "ref": _classify_sketch_ref(origin_m, xdir, ydir),
+                    "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
+                    "profile": entities,
+                })
+                rid = _slug_id(sh_name, "shaft" if vb_type == "Shaft" else "groove", i, used_ids)
+                nodes.append({
+                    "id": rid,
+                    "type": "revolve",
+                    "sketch": sk_id,
+                    "operation": "boss" if vb_type == "Shaft" else "cut",
+                    "angle": round(deg_to_rad(angle_deg), 9) if angle_deg > 0 else round(2.0 * math.pi, 9),
+                    "axis": "horizontal",
+                })
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "REVOLVE_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "Hole":
+            try:
+                diam_mm = float(sh.Diameter.Value)
+                origin_mm = [float(x) for x in _vb_eval(app, "cx_hole_origin", [sh])]
+                bl = sh.BottomLimit
+                limit_mode = int(bl.LimitMode)
+                end = "through_all" if limit_mode == 2 else "blind"
+                hid = _slug_id(sh_name, "hole", i, used_ids)
+                hnode: dict[str, Any] = {
+                    "id": hid,
+                    "type": "hole",
+                    "diameter": _round_m(mm_to_m(diam_mm)),
+                    "position": _round_vec_m(origin_mm),
+                    "end": end,
+                }
+                if end == "blind":
+                    hnode["depth"] = _round_m(mm_to_m(float(bl.Dimension.Value)))
+                nodes.append(hnode)
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "HOLE_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "VarRadEdgeFillet":
+            try:
+                anchors, f_warns = _read_edge_anchors_m(app, spa, sh.EdgesToFillet)
+                warnings.extend(f_warns)
+                if not anchors:
+                    gaps.append({
+                        "code": "VAR_FILLET_NO_ANCHOR",
+                        "feature": sh_name,
+                        "message": "Could not extract geometric edge anchors for variable fillet.",
+                    })
+                    continue
+                cps: list[dict[str, Any]] = []
+                iv = sh.ImposedVertices
+                for k in range(1, int(iv.Count) + 1):
+                    vref = iv.Item(k)
+                    r_mm = float(sh.ImposedVertexRadius(vref).Value)
+                    pt_mm = [float(x) for x in _vb_eval(app, "cx_point", [spa.GetMeasurable(vref)])]
+                    cps.append({
+                        "radius": _round_m(mm_to_m(r_mm)),
+                        "point": _round_vec_m(pt_mm),
+                    })
+                if len(cps) < 2:
+                    gaps.append({
+                        "code": "VAR_FILLET_TOO_FEW_POINTS",
+                        "feature": sh_name,
+                        "message": f"Expected >=2 imposed vertices, got {len(cps)}.",
+                    })
+                    continue
+                schema_version = "crosscad-ir/1.2"
+                vfid = _slug_id(sh_name, "var_fillet", i, used_ids)
+                nodes.append({
+                    "id": vfid,
+                    "type": "var_fillet",
+                    "edges": anchors,
+                    "control_points": cps,
+                })
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "VAR_FILLET_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "RectPattern":
+            try:
+                rep1 = sh.FirstDirectionRepartition
+                count1 = int(rep1.InstancesCount.Value)
+                spacing1_mm = float(rep1.Spacing.Value)
+                pid = _slug_id(sh_name, "lpat", i, used_ids)
+                pnode: dict[str, Any] = {
+                    "id": pid,
+                    "type": "linear_pattern",
+                    "count": count1,
+                    "spacing": _round_m(mm_to_m(spacing1_mm)),
+                    "source": str(sh.ItemToCopy.Name),
+                }
+                try:
+                    rep2 = sh.SecondDirectionRepartition
+                    count2 = int(rep2.InstancesCount.Value)
+                    if count2 > 1:
+                        pnode["count2"] = count2
+                        pnode["spacing2"] = _round_m(mm_to_m(float(rep2.Spacing.Value)))
+                except Exception:  # noqa: BLE001
+                    pass
+                nodes.append(pnode)
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "RECT_PATTERN_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "CircPattern":
+            try:
+                arep = sh.AngularRepartition
+                count = int(arep.InstancesCount.Value)
+                step_deg = float(arep.AngularSpacing.Value)
+                pid = _slug_id(sh_name, "cpat", i, used_ids)
+                nodes.append({
+                    "id": pid,
+                    "type": "circular_pattern",
+                    "count": count,
+                    "angle_deg": round(step_deg * count if step_deg > 0 else 360.0, 6),
+                    "source": str(sh.ItemToCopy.Name),
+                })
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "CIRC_PATTERN_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "Mirror":
+            try:
+                mid = _slug_id(sh_name, "mirror", i, used_ids)
+                nodes.append({
+                    "id": mid,
+                    "type": "mirror",
+                    "plane": str(sh.MirroringElement.Name),
+                })
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "MIRROR_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
         else:
             gaps.append({

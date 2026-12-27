@@ -24,6 +24,8 @@ from catia_mcp.crosscad.lowering import (
     lower_sketch,
     lower_surface_cut,
     lower_surface_planar,
+    lower_surface_revolve,
+    lower_sweep,
     lower_var_fillet,
 )
 from catia_mcp.crosscad.profile_gate import check_catia_profile
@@ -43,7 +45,9 @@ _LOWERERS = {
     "mirror": lower_mirror,
     "combine": lower_combine,
     "surface_planar": lower_surface_planar,
+    "surface_revolve": lower_surface_revolve,
     "surface_cut": lower_surface_cut,
+    "sweep": lower_sweep,
     "component": lower_component,
     "mate": lower_mate,
 }

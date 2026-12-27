@@ -309,7 +309,7 @@ def test_save_as_copy_forwards_the_part_number(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(DocumentTools, "_rewrite_part_number",
                         lambda self, path, number, reactivate: calls.setdefault(
                             "rewrite", (path, number)) and "rewritten")
-    monkeypatch.setattr("catia_mcp.tools.document.dialogs.save",
+    monkeypatch.setattr("catia_mcp.tools.document.storage.dialogs.save",
                         lambda doc: None)
     reply = tools._save_as_copy(str(tmp_path / "Copy.CATPart"), True, "P06_mir")["message"]
     assert calls["rewrite"][1] == "P06_mir"

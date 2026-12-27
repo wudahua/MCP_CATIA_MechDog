@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
-from catia_mcp.crosscad.units import _cross, _dot, _norm, m_to_mm, vec_m_to_mm
+from catia_mcp.crosscad.units import _cross, _dot, _norm, m_to_mm, rad_to_deg, vec_m_to_mm
 from catia_mcp.results import ArgumentRejected
 
 _CANONICAL_PLANES = (
@@ -15,13 +16,24 @@ _CANONICAL_PLANES = (
 )
 
 
+def _axis_letter(vec: list[float] | tuple[float, ...], default: str = "y") -> str:
+    if len(vec) >= 3:
+        ax = [(abs(float(vec[0])), "x"), (abs(float(vec[1])), "y"), (abs(float(vec[2])), "z")]
+        mag, name = max(ax)
+        if mag > 0.9:
+            return name
+    return default
+
+
 def lower_box(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """Lower Profile 1.2 ``box`` (meters -> mm) to sketch + rectangle + pad.
 
-    Matches CrossCAD-IR ``surface_cut_var_fillet.json`` convention:
-    centered in XY (``[-w/2, w/2] x [-d/2, d/2]``) and extruded along ``+Z``
-    from ``z = 0`` to ``z = height`` (unless an explicit ``frame`` or ``origin``
-    overrides it).
+    Honors CrossCAD-IR ``spec/UNITS_AND_FRAMES.md`` §2.1:
+      * Explicit ``frame`` takes precedence.
+      * Otherwise ``ref: {datum, offset?}`` selects ``front`` (+Z, default),
+        ``top`` (+Y), or ``right`` (+X).
+      * Omitting ``ref`` / ``ref.datum`` defaults to ``front`` (XY plane,
+        centered in XY, extruded ``+Z`` from ``0`` to ``height``).
     """
     nid = str(node["id"])
     w_mm = m_to_mm(float(node["width"]))
@@ -29,10 +41,26 @@ def lower_box(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]
     h_mm = m_to_mm(float(node["height"]))
 
     frame = node.get("frame")
+    ref = node.get("ref") if isinstance(node.get("ref"), dict) else None
     if isinstance(frame, dict):
         origin_mm = vec_m_to_mm(frame["origin"])
         u_vec = [float(x) for x in frame["xdir"]]
         v_vec = [float(x) for x in frame["ydir"]]
+    elif ref and ref.get("datum"):
+        datum = str(ref["datum"]).strip().lower()
+        off_mm = m_to_mm(float(ref.get("offset", 0.0) or 0.0))
+        if datum == "top":
+            origin_mm = [0.0, off_mm, 0.0]
+            u_vec = [1.0, 0.0, 0.0]
+            v_vec = [0.0, 0.0, -1.0]
+        elif datum == "right":
+            origin_mm = [off_mm, 0.0, 0.0]
+            u_vec = [0.0, 1.0, 0.0]
+            v_vec = [0.0, 0.0, 1.0]
+        else:  # "front" (default)
+            origin_mm = [0.0, 0.0, off_mm]
+            u_vec = [1.0, 0.0, 0.0]
+            v_vec = [0.0, 1.0, 0.0]
     else:
         raw_origin = node.get("origin") or node.get("center") or [0.0, 0.0, 0.0]
         origin_mm = vec_m_to_mm(raw_origin)
@@ -77,6 +105,106 @@ def lower_box(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]
                 "direction": "normal",
                 "auto_flip": False,
             },
+            "expect": {},
+        },
+    ]
+
+
+def lower_surface_revolve(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Profile 1.1 ``surface_revolve`` to ``catia_gsd_revolve``."""
+    nid = str(node["id"])
+    sketch = str(node.get("sketch") or "")
+    if not sketch:
+        raise ArgumentRejected(
+            f"surface_revolve node {nid!r} missing required 'sketch' reference.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    angle1_deg = round(rad_to_deg(float(node.get("angle", 2.0 * math.pi))), 6)
+    angle2_deg = round(rad_to_deg(float(node.get("angle2", 0.0))), 6)
+    axis = node.get("axis")
+    if not axis:
+        frame = (ctx.get("sketch_frames") or {}).get(sketch) or {}
+        axis = _axis_letter(frame.get("ydir") or [0.0, 1.0, 0.0], default="y")
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_revolve",
+            "args": {
+                "profile": sketch,
+                "axis": str(axis),
+                "angle1": angle1_deg,
+                "angle2": angle2_deg,
+                "name": nid,
+            },
+            "expect": {},
+        }
+    ]
+
+
+def lower_sweep(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower ``sweep`` (boss via GSD sweep + CloseSurface or solid tube; cut via sweep_cut)."""
+    nid = str(node["id"])
+    path = str(node.get("path") or "")
+    if not path:
+        raise ArgumentRejected(
+            f"sweep node {nid!r} missing required 'path' reference.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    op = str(node.get("operation", "boss")).strip().lower()
+    sketch = node.get("sketch")
+    circ_d = node.get("circular_diameter")
+
+    if op == "cut":
+        if not sketch:
+            raise ArgumentRejected(
+                f"sweep cut node {nid!r} requires a 'sketch' profile reference.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        return [
+            {
+                "id": nid,
+                "node_id": nid,
+                "tool": "catia_sweep_cut",
+                "args": {"profile": str(sketch), "guide": path},
+                "expect": {},
+            }
+        ]
+
+    if circ_d is not None:
+        return [
+            {
+                "id": nid,
+                "node_id": nid,
+                "tool": "catia_solid_tube",
+                "args": {"curve": path, "radius": m_to_mm(float(circ_d)) * 0.5, "name": nid},
+                "expect": {},
+            }
+        ]
+
+    if not sketch:
+        raise ArgumentRejected(
+            f"sweep boss node {nid!r} requires either 'sketch' or 'circular_diameter'.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    surf_name = f"{nid}_surf"
+    return [
+        {
+            "id": surf_name,
+            "node_id": nid,
+            "tool": "catia_gsd_sweep",
+            "args": {"profile": str(sketch), "guide": path, "name": surf_name},
+            "expect": {},
+        },
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_close_surface",
+            "args": {"surface": surf_name},
             "expect": {},
         },
     ]

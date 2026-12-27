@@ -96,6 +96,27 @@ def _build_stepped_flange_block(srv: CATIAMCPServer) -> None:
     _call(srv, "catia_chamfer", {"length": 2.0, "angle": 45.0, "edge_anchors": [[25.0, 20.0, 22.0]], "anchor_tol": 1.0})
 
 
+def _build_block_with_var_fillet(srv: CATIAMCPServer) -> None:
+    """80x60x20 mm block + R1->R3 mm variable-radius fillet at (40,30,10)."""
+    _call(srv, "catia_new_part", {"name": "catia_block_with_var_fillet", "defer_save": True})
+    _call(srv, "catia_create_sketch", {"plane": "xy", "name": "sk_base"})
+    _call(srv, "catia_sketch_rectangle", {"x1": -40.0, "y1": -30.0, "x2": 40.0, "y2": 30.0})
+    _call(srv, "catia_close_sketch", {})
+    _call(srv, "catia_pad", {"sketch_name": "sk_base", "height": 20.0, "direction": "normal", "auto_flip": False})
+    _call(
+        srv,
+        "catia_var_fillet",
+        {
+            "edge_anchors": [[40.0, 30.0, 10.0]],
+            "anchor_tol": 1.0,
+            "control_points": [
+                {"radius": 1.0, "ratio": 0.0},
+                {"radius": 3.0, "ratio": 1.0},
+            ],
+        },
+    )
+
+
 def main() -> int:
     EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     srv = CATIAMCPServer(profile="full")
@@ -106,6 +127,7 @@ def main() -> int:
     models = [
         ("catia_plate_with_hole_fillet", _build_plate_with_hole_fillet),
         ("catia_stepped_flange_block", _build_stepped_flange_block),
+        ("catia_block_with_var_fillet", _build_block_with_var_fillet),
     ]
     summary_items: list[dict[str, Any]] = []
 
@@ -186,7 +208,7 @@ def main() -> int:
         summary_path.write_text(
             json.dumps(
                 {
-                    "server": "MCP_CATIA_MechDog 1.1.0",
+                    "server": "MCP_CATIA_MechDog 1.2.0",
                     "cad_version": "CATIA V5-6R2020 (B30 SP0)",
                     "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
                     "generated_at": datetime.now(timezone.utc).isoformat(),

@@ -399,9 +399,9 @@ def test_the_save_failure_no_longer_blames_the_folder():
     import inspect
 
     from catia_mcp import dialogs
-    from catia_mcp.tools import document
+    from catia_mcp.tools.document import lifecycle, storage
 
-    text = inspect.getsource(document)
+    text = inspect.getsource(lifecycle) + "\n" + inspect.getsource(storage)
     assert "the folder counts" not in text
     # 0.3.82: the sentence asserts only what was measured - a non-ASCII folder
     # saved in nine attempts - and then still names the report that hit it,

@@ -2,6 +2,58 @@
 
 All notable changes to this project are documented here.
 
+## [1.2.0] — 2026-12-27 · `document/` Subpackage Split, 15/15 CrossCAD-IR L0 Coverage, Expanded Exporter & First Assembly Hand-Off Bundle
+
+A MINOR release eliminating the last >3,000-line single file (`document.py`),
+reaching **15/15 (100%)** offline compilation on CrossCAD-IR's valid L0
+conformance suite, expanding `catia_export_ir` to revolve/hole/var_fillet/
+pattern/mirror features, and shipping the first cross-CAD **assembly**
+`crosscad-package/1` hand-off bundle (`catia_block_pin_assembly`). Public tools:
+**173** (`core`: **81**, Part Design: **33**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Largest file in `catia_mcp/tools/document/`: **994
+lines**.
+
+### Added
+
+* **`document/` subpackage split** (`catia_mcp/tools/_schemas/document.py`,
+  `catia_mcp/tools/document/{__init__,lifecycle,storage,session}.py`): splits
+  the 3,416-line `document.py` monolith into focused modules (517 / 96 / 911 /
+  977 / 994 lines) with full backward compatibility and zero tool changes.
+* **15/15 (100%) CrossCAD-IR L0 valid fixture coverage**
+  (`catia_mcp/crosscad/lowering/surface.py`, `compiler.py`, `profile_gate.py`,
+  `executor.py`):
+  * Adds `lower_surface_revolve` (`catia_gsd_revolve`) and `lower_sweep`
+    (`catia_gsd_sweep` + `catia_gsd_close_surface`, `catia_solid_tube` for
+    `circular_diameter`, `catia_sweep_cut` for `operation="cut"`).
+  * Updates `lower_box` to honor explicit `ref: {datum: front|top|right, offset}`
+    per `CrossCAD-IR` PR #15 (`spec/UNITS_AND_FRAMES.md` §2.1).
+  * Supports surface-only `final_reload` verification in `executor.py`
+    (`surface_only=True` when `baseline is None` and `catia_get_inertia` reports
+    no solid mass).
+  * Offline sweep: **15/15** valid compile, **23/23** invalid rejected. Live
+    B30 SP0: `sweep_non_adjacent_sketch.json` (`V = 3,926.9908 mm³`,
+    `A = 1,727.8760 mm²`, `COG = [0, 0, 25] mm`) and
+    `surface_1_1_revolve.json` (`surface_only=True`, `reloaded=True`) both pass
+    `final_reload` (`DOCS: 0 -> 0`).
+* **Expanded `catia_export_ir`** (`catia_mcp/crosscad/exporter.py`): adds
+  `Shaft`/`Groove` (`revolve`), `Hole` (`hole`), `VarRadEdgeFillet`
+  (`var_fillet` using B30-verified `EdgesToFillet` + `ImposedVertices` +
+  `GetPoint`), `RectPattern` (`linear_pattern`), `CircPattern`
+  (`circular_pattern`), and `Mirror` (`mirror`).
+* **3rd part hand-off bundle** (`scripts/export_catia_handoff_packages.py`):
+  adds `catia_block_with_var_fillet` (3 nodes, 0 gaps) alongside
+  `catia_plate_with_hole_fillet` (5 nodes) and `catia_stepped_flange_block`
+  (7 nodes) — all **3/3 bit-exact `0.0` across all 6 metrics**
+  (`PASS_CORE_STRICT`).
+* **First cross-CAD assembly hand-off bundle**
+  (`scripts/export_catia_assembly_handoff.py`,
+  `benchmarks/crosscad_exports/catia_block_pin_assembly/`): exports `BLOCK` +
+  `PIN` parts and validated `crosscad-ir/1.2` `assembly.ir.json` (5-stage
+  mates: `lock` + `concentric` + `coincident`), live-verified on B30 SP0 with
+  `PIN` solved to `[0, 0, 20.0] mm`.
+* **New test suite**
+  `tests/test_v120_l0_complete_exporter_and_document_pkg_2026_12_27.py`.
+
 ## [1.1.1] — 2026-12-27 · Fix Stale Assembly Constraint Capability Contract, Chinese README Version Guard & Legacy Launcher Compat
 
 A PATCH release closing all findings from the two v1.1.0 external acceptance

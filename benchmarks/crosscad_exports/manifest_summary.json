@@ -1,8 +1,8 @@
 {
-  "server": "MCP_CATIA_MechDog 1.1.0",
+  "server": "MCP_CATIA_MechDog 1.2.0",
   "cad_version": "CATIA V5-6R2020 (B30 SP0)",
   "crosscad_ir_package": "1.2.0",
-  "generated_at": "2026-12-27T07:34:54.293579+00:00",
+  "generated_at": "2026-12-27T12:08:33.576838+00:00",
   "packages": [
     {
       "name": "catia_plate_with_hole_fillet",
@@ -31,6 +31,27 @@
       "ir_sha256": "239f5cf3a01ef1ac87ab4a56a7b45d7a513edc8046d55e733a49b367cb104e54",
       "baseline_sha256": "916e64b9974dcd10b39dfb5f89363b4f2bc199bcfbb8fdb53e4d02f18ac61a46",
       "node_count": 7,
+      "export_gaps": [],
+      "has_inertia_com_kg_m2": true,
+      "has_tight_bbox_m": true,
+      "roundtrip_verdict": "PASS_CORE_STRICT",
+      "roundtrip_all_6_metrics": true,
+      "roundtrip_metrics": {
+        "volume_rel": 0.0,
+        "surface_area_rel": 0.0,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 0.0,
+        "principal_inertia_rel": 0.0,
+        "principal_axis_deg": 0.0
+      },
+      "reloaded": true
+    },
+    {
+      "name": "catia_block_with_var_fillet",
+      "package_dir": "benchmarks/crosscad_exports/catia_block_with_var_fillet",
+      "ir_sha256": "633f569407f2751965591877ff2806790733dba04423bb72d3ee6aec1394ada1",
+      "baseline_sha256": "91bc9ef3cafd8ff9a7d6edaf43d2ab337b1da868691511735849af8bd43837ce",
+      "node_count": 3,
       "export_gaps": [],
       "has_inertia_com_kg_m2": true,
       "has_tight_bbox_m": true,

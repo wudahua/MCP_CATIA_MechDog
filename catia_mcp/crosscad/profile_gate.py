@@ -25,7 +25,9 @@ BATCH1_NODE_TYPES = frozenset({
     "mirror",
     "combine",
     "surface_planar",
+    "surface_revolve",
     "surface_cut",
+    "sweep",
     "component",
     "mate",
 })
