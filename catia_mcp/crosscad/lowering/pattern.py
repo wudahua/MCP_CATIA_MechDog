@@ -71,12 +71,15 @@ def lower_circular_pattern(node: dict[str, Any], ctx: dict[str, Any]) -> list[di
     nid = str(node["id"])
     count = int(node.get("count", 2))
     angle_deg = float(node.get("angle_deg", 360.0))
+    equal_spacing = True if node.get("equal_spacing") is None else bool(node.get("equal_spacing"))
     args: dict[str, Any] = {
         "count": count,
         "axis": _resolve_circ_axis(node.get("axis")),
         "reverse": True,
     }
-    if abs(angle_deg - 360.0) <= 1e-6:
+    if not equal_spacing:
+        args["angular_spacing"] = angle_deg
+    elif abs(angle_deg - 360.0) <= 1e-6:
         args["angular_spacing"] = angle_deg / max(1, count)
     else:
         args["angular_spacing"] = angle_deg / max(1, count - 1)

@@ -26,6 +26,7 @@ from catia_mcp.crosscad.adapter import evaluate_fixture
 from catia_mcp.crosscad.compiler import compile_ir_to_plan
 from catia_mcp.crosscad.lowering.assembly import lower_component, lower_mate
 from catia_mcp.crosscad.lowering.extrude import lower_extrude
+from catia_mcp.crosscad.lowering.pattern import lower_circular_pattern
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -369,3 +370,23 @@ def test_catia_block_pin_assembly_bundle_is_pure_layer1() -> None:
     assert mate_steps[1]["args"]["element1"]["anchor"]["geometry_name"] == 4
     assert mate_steps[2]["args"]["element1"]["anchor"]["near"] == [0.0, 0.0, 20.0]
     assert mate_steps[2]["args"]["element1"]["anchor"]["geometry_name"] == 7
+
+
+def test_lower_circular_pattern_equal_spacing_semantics() -> None:
+    s_default = lower_circular_pattern(
+        {"id": "cp1", "type": "circular_pattern", "feature": "h1", "axis": {"datums": ["top", "right"]}, "count": 4, "angle_deg": 360.0},
+        {},
+    )
+    assert math.isclose(s_default[0]["args"]["angular_spacing"], 90.0, rel_tol=1e-9)
+
+    s_true_partial = lower_circular_pattern(
+        {"id": "cp2", "type": "circular_pattern", "feature": "h1", "axis": {"datums": ["top", "right"]}, "count": 4, "angle_deg": 180.0, "equal_spacing": True},
+        {},
+    )
+    assert math.isclose(s_true_partial[0]["args"]["angular_spacing"], 60.0, rel_tol=1e-9)
+
+    s_false_step = lower_circular_pattern(
+        {"id": "cp3", "type": "circular_pattern", "feature": "h1", "axis": {"datums": ["top", "right"]}, "count": 4, "angle_deg": 45.0, "equal_spacing": False},
+        {},
+    )
+    assert math.isclose(s_false_step[0]["args"]["angular_spacing"], 45.0, rel_tol=1e-9)
