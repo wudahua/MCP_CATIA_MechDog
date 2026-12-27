@@ -239,6 +239,18 @@ class AssemblyAuditMixin:
         os.replace(tmp, target)
         return str(target)
 
+    @staticmethod
+    def _write_bom_csv(report: dict[str, Any], bom_csv_path: str) -> str:
+        from catia_mcp.assembly_audit import render_assembly_bom_csv
+
+        target = Path(bom_csv_path).expanduser().resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = render_assembly_bom_csv(report)
+        tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
+        tmp.write_text(payload, encoding="utf-8", newline="")
+        os.replace(tmp, target)
+        return str(target)
+
     def _assembly_audit(self, args: dict[str, Any]) -> dict[str, Any]:
         """BOM, total volume/area/mass/COG, and two-stage clearance/interference audit."""
         from catia_mcp.assembly_audit import audit_assembly_records
@@ -251,6 +263,7 @@ class AssemblyAuditMixin:
         bbox_method = str(args.get("bbox_method", "auto") or "auto").strip().lower()
         max_pairs = int(args.get("max_pairs", 500))
         report_path = args.get("report_path")
+        bom_csv_path = args.get("bom_csv_path")
         if bbox_method not in ("auto", "vertices", "mesh"):
             raise ArgumentRejected(
                 f"Invalid bbox_method {bbox_method!r}; choose auto, vertices, or mesh."
@@ -339,6 +352,8 @@ class AssemblyAuditMixin:
 
         if report_path:
             report["report_file"] = self._write_audit_report(report, str(report_path))
+        if bom_csv_path:
+            report["bom_csv_file"] = self._write_bom_csv(report, str(bom_csv_path))
 
         totals = report["totals"]
         cs = report["clearance_summary"]

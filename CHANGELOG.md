@@ -2,6 +2,58 @@
 
 All notable changes to this project are documented here.
 
+## [0.7.2] — 2026-12-27 · Pure-Python AABB-BVH narrow-phase, BOM CSV export & tree-free `catia_screenshot`
+
+A PATCH release accelerating `catia_assembly_audit` narrow-phase geometry
+checks with a pure-Python binary AABB-BVH, adding atomic BOM CSV export
+(`bom_csv_path`), and productizing B30-verified tree-free / wireframe-free
+assembly captures (`hide_tree=True`, assembly `clean="solid_only"`, and
+narrow-window `sliver_warning`). Public tools: **168** (14 modules).
+`bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Pure-Python AABB-BVH narrow-phase & BOM CSV (`catia_mcp/assembly_audit.py`)
+
+* Added `_MeshBVH` (median split along longest centroid extent, `leaf_size=8`)
+  with dual-tree overlapping-pair traversal, ray-BVH parity testing, best-first
+  point-to-mesh distance, and dual-tree best-first minimum-distance branch-and-bound.
+  BVHs are built once per candidate instance and reused across pairs;
+  `clearance_summary` now reports `narrowphase_engine: "bvh"` and
+  `narrowphase_elapsed_s`.
+* Fixed penetration-depth vertex sampling to collect vertices strictly from
+  overlapping triangle pairs (`overlap_pairs`) instead of all triangles touching
+  the opposing global AABB, restoring 5-fold symmetry on `5花开合机构`
+  (`0.0132 mm ×5`, `0.0004 mm ×5`, `0.0152–0.0154 mm ×5`) and catching two
+  previously masked `0.0642` / `0.0980 mm` pin-yoke penetrations on the 19-inst
+  Cross Joint (`true_interferences=16, nominal_fits=8`).
+* Live B30 narrow-phase compute times: **19-inst Cross Joint `4.18s`**
+  (`53` candidates, `171` pairs); **13-inst Five-Flower `1.63s`** (`68`
+  candidates, `78` pairs).
+* Added `render_assembly_bom_csv()` and optional `bom_csv_path` parameter on
+  `catia_assembly_audit` (plus `--bom-csv` in `examples/05` and `examples/06`).
+
+### `catia_screenshot` tree-free mode, assembly clean & sliver guard (`catia_mcp/tools/export.py`)
+
+* Added **`hide_tree`** (default `false`): temporarily switches
+  `ActiveWindow.Layout = 1` (`catWindowGeomOnly`), repaints, and restores the
+  prior layout in `finally` (with full exception safety).
+* Enhanced **`_clean_view`** on `.CATProduct` documents to search and hide
+  visible construction geometry (`CATGmoSearch.Line/Point/Plane`, plus
+  `CATPrtSearch.Sketch/Plane` for `clean="solid_only"`) and restore only items
+  that were originally visible.
+* Added **`sliver_warning`** when an uncropped capture is narrower or shorter
+  than `240 px` (e.g. a docked/shrunk CATIA window).
+* Re-captured tree-free live B30 renders for `universal_joint_19inst_iso.jpg`
+  and `benchmark_p01_yoke_iso.jpg` via `hide_tree=True, clean="solid_only"`.
+
+### Verification
+
+* Added `tests/test_bvh_narrowphase_and_screenshot_2026_12_27.py` (6 tests
+  covering canonical BVH cases, high-triangle speed, BOM CSV, `hide_tree`
+  restore-on-error, `sliver_warning`, assembly `_clean_view`, and zero-baseline
+  AST gates).
+* Live B30: `05_universal_joint_full_assembly.py` and
+  `06_five_flower_mechanism_assembly.py` both passed (`docs: 0 -> 0`).
+
 ## [0.7.1] — 2026-12-27 · Assembly `NOMINAL_FIT` grading, 1D Sweep-and-Prune broadphase, live B30 visual gallery & 5-part 13-instance Five-Flower Mechanism showcase
 
 A PATCH release refining assembly narrow-phase interference grading with

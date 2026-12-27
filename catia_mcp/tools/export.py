@@ -197,6 +197,16 @@ class ExportTools:
                                 "with the language pack and the font size."
                             ),
                         },
+                        "hide_tree": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Temporarily switch the active window to geometry-only "
+                                "layout (ActiveWindow.Layout = 1, catWindowGeomOnly) to "
+                                "hide the specification tree during capture, then restore "
+                                "the original layout in finally."
+                            ),
+                        },
                         "clean": {
                             "type": ["boolean", "string"],
                             "default": False,
@@ -340,6 +350,7 @@ class ExportTools:
                     self._clean_mode(arguments.get("clean")),
                     arguments.get("zoom", 1.0),
                     arguments.get("crop"),
+                    hide_tree=bool(arguments.get("hide_tree", False)),
                 )
             case "catia_set_view":
                 return self._set_view(
@@ -615,7 +626,7 @@ class ExportTools:
 
     def _screenshot(self, file_path: str, width: int = 0, height: int = 0,
                     clean: str = "", zoom: float = 1.0,
-                    crop: Any = None) -> str:
+                    crop: Any = None, hide_tree: bool = False) -> str:
         # A zoom that is not a usable number is a typo, and it is answerable
         # without a session (0.3.127's rule: refuse before doing anything).
         try:
@@ -687,9 +698,38 @@ class ExportTools:
                 pass
         hidden_note = ""
         records: list[Any] = []
+        tree_hidden = False
+        old_layout: Any = None
+        layout_note = ""
         zoom_note = ""
         viewpoint = None
         base_zoom = None
+        if hide_tree:
+            try:
+                old_layout = getattr(window, "Layout", None)
+                if old_layout is not None and int(old_layout) != 1:
+                    window.Layout = 1
+                    tree_hidden = True
+                    layout_note = " [spec tree hidden via Layout=1 and restored]"
+                elif old_layout is not None and int(old_layout) == 1:
+                    tree_hidden = True
+                    layout_note = " [spec tree already hidden (Layout=1)]"
+                else:
+                    layout_note = " [hide_tree requested but window exposes no Layout]"
+                if tree_hidden:
+                    try:
+                        viewer = window.ActiveViewer
+                        viewer.Update()
+                    except Exception:  # noqa: BLE001
+                        pass
+            except Exception as error:  # noqa: BLE001
+                layout_note = (
+                    " [hide_tree failed ("
+                    + str(error).splitlines()[0][:60]
+                    + "); captured with current layout]"
+                )
+                old_layout = None
+                tree_hidden = False
         if zoom != 1.0:
             try:
                 viewpoint = viewer.Viewpoint3D
@@ -754,6 +794,12 @@ class ExportTools:
         finally:
             if records:
                 self._restore_view(records)
+            if tree_hidden and old_layout is not None:
+                try:
+                    if int(old_layout) != 1:
+                        window.Layout = old_layout
+                except Exception:  # noqa: BLE001 - a left layout is not a failed capture
+                    pass
             if viewpoint is not None and base_zoom is not None:
                 # PUT IT BACK: the caller's next capture is of the window they
                 # were looking at, not of the magnification this call needed.
@@ -785,9 +831,6 @@ class ExportTools:
                 crop_note = f" [cropped to {cropped} px]"
                 actual = cropped
         size_note = f"{actual} px" if actual else "size unreadable"
-        msg = (f"Screenshot saved to {file_path} ({size_note}){note}"
-               f"{resize_note}{crop_note}{zoom_note}{hidden_note}"
-               + (self._AXIS_TRIAD_NOTE if clean else ""))
         size_bytes = os.path.getsize(file_path) if os.path.isfile(file_path) else 0
         width_px: int | None = None
         height_px: int | None = None
@@ -797,6 +840,21 @@ class ExportTools:
                 width_px, height_px = int(w_str), int(h_str)
             except ValueError:
                 width_px = height_px = None
+        sliver_warning: str | None = None
+        if (
+            box is None
+            and width_px is not None
+            and height_px is not None
+            and (width_px < 240 or height_px < 240)
+        ):
+            sliver_warning = (
+                f"Capture is abnormally narrow/short ({width_px}x{height_px} px); "
+                "the CATIA window may be docked or shrunk."
+            )
+        msg = (f"Screenshot saved to {file_path} ({size_note}){note}"
+               f"{resize_note}{crop_note}{zoom_note}{layout_note}{hidden_note}"
+               + (f" [WARNING: {sliver_warning}]" if sliver_warning else "")
+               + (self._AXIS_TRIAD_NOTE if clean else ""))
         return success_result(
             "catia_screenshot",
             msg,
@@ -815,6 +873,8 @@ class ExportTools:
                 ),
                 "cropped": box is not None,
                 "clean": bool(clean),
+                "tree_hidden": tree_hidden,
+                "sliver_warning": sliver_warning,
             },
             modified=False,
         )
@@ -986,6 +1046,12 @@ class ExportTools:
         try:
             part = self.conn.get_active_part()
         except Exception:  # noqa: BLE001 - an assembly or no document
+            doc = getattr(self.conn, "active_document", None)
+            if doc is not None and (
+                hasattr(doc, "Product")
+                or str(getattr(doc, "Name", "")).lower().endswith(".catproduct")
+            ):
+                return self._clean_assembly_view(doc, mode)
             return [], (" [clean was asked for but the active document has no part "
                         "to clean: no visibility was changed]")
         from catia_mcp.tools.measurement import (_hide_body_datums,
@@ -1033,11 +1099,104 @@ class ExportTools:
               "clean). The specification tree is still in the picture - no "
               "automation member hides it (measured 2026-11-10)]")
 
+    def _clean_assembly_view(self, doc: Any, mode: str) -> tuple[list[Any], str]:
+        """Hide construction wireframes/sketches/planes across an active CATProduct."""
+        queries = (
+            ("CATGmoSearch.Line,all", "CATGmoSearch.Point,all", "CATGmoSearch.Plane,all")
+            if mode == "sets"
+            else (
+                "CATGmoSearch.Line,all",
+                "CATGmoSearch.Point,all",
+                "CATGmoSearch.Plane,all",
+                "CATPrtSearch.Sketch,all",
+                "CATPrtSearch.Plane,all",
+            )
+        )
+        sel = getattr(doc, "Selection", None)
+        if sel is None:
+            return [], " [clean on assembly skipped: document exposes no Selection]"
+        hidden_items: list[Any] = []
+        seen_ids: set[tuple[str, int]] = set()
+        counts_by_q: list[str] = []
+        for q in queries:
+            try:
+                sel.Clear()
+                sel.Search(q)
+                n = int(sel.Count)
+                if n <= 0:
+                    continue
+                to_hide: list[Any] = []
+                for idx in range(1, n + 1):
+                    try:
+                        item = sel.Item(idx).Value
+                    except Exception:  # noqa: BLE001
+                        continue
+                    key = (str(getattr(item, "Name", "")), id(item))
+                    if key in seen_ids:
+                        continue
+                    seen_ids.add(key)
+                    to_hide.append(item)
+                sel.Clear()
+                if not to_hide:
+                    continue
+                actually_hidden: list[Any] = []
+                for item in to_hide:
+                    try:
+                        sel.Clear()
+                        sel.Add(item)
+                        show_state = 0
+                        try:
+                            got = sel.VisProperties.GetShow()
+                            if isinstance(got, tuple):
+                                show_state = int(got[-1])
+                            else:
+                                show_state = int(got)
+                        except Exception:  # noqa: BLE001 - assume visible when unreadable
+                            show_state = 0
+                        if show_state == 0:
+                            sel.VisProperties.SetShow(1)
+                            actually_hidden.append(item)
+                    except Exception:  # noqa: BLE001
+                        continue
+                sel.Clear()
+                if actually_hidden:
+                    hidden_items.extend(actually_hidden)
+                    counts_by_q.append(f"{q.split(',')[0]}={len(actually_hidden)}")
+            except Exception:  # noqa: BLE001
+                try:
+                    sel.Clear()
+                except Exception:  # noqa: BLE001
+                    pass
+                continue
+        if not hidden_items:
+            return [], f" [clean ({mode}) on assembly: no visible construction items matched]"
+        return [("asm_sel", doc, hidden_items)], (
+            f" [clean ({mode}) on assembly: hid {len(hidden_items)} item(s) "
+            f"({', '.join(counts_by_q)}); restored afterwards]"
+        )
+
     def _restore_view(self, records: list[Any]) -> None:
         """Put every visibility flag back after a capture."""
-        from catia_mcp.tools.measurement import _restore_visibility
+        asm_records = [r for r in records if isinstance(r, tuple) and len(r) == 3 and r[0] == "asm_sel"]
+        part_records = [r for r in records if not (isinstance(r, tuple) and len(r) == 3 and r[0] == "asm_sel")]
+        if part_records:
+            from catia_mcp.tools.measurement import _restore_visibility
 
-        _restore_visibility(records, getattr(self.conn, "hso", None))
+            _restore_visibility(part_records, getattr(self.conn, "hso", None))
+        for _tag, doc, items in asm_records:
+            try:
+                sel = doc.Selection
+                sel.Clear()
+                for item in items:
+                    try:
+                        sel.Add(item)
+                    except Exception:  # noqa: BLE001
+                        pass
+                if int(sel.Count) > 0:
+                    sel.VisProperties.SetShow(0)
+                sel.Clear()
+            except Exception:  # noqa: BLE001
+                pass
         try:
             self.conn.refresh_display()
         except Exception:  # noqa: BLE001 - the file is already written

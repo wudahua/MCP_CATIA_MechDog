@@ -200,6 +200,7 @@ def run_showcase(
     screenshot_path: Path | None = None,
     p01_screenshot_path: Path | None = None,
     interference_tol_mm: float = 0.05,
+    bom_csv_path: Path | None = None,
 ) -> int:
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
@@ -253,7 +254,13 @@ def run_showcase(
                 runner.call("catia_fit_all", {})
                 runner.call(
                     "catia_screenshot",
-                    {"file_path": str(p01_screenshot_path.resolve()), "width": 1400, "height": 900, "clean": True},
+                    {
+                        "file_path": str(p01_screenshot_path.resolve()),
+                        "width": 1400,
+                        "height": 900,
+                        "clean": "solid_only",
+                        "hide_tree": True,
+                    },
                 )
             part_paths[pid] = str(out_file.resolve())
             _close_quiet(doc)
@@ -308,16 +315,26 @@ def run_showcase(
             runner.call("catia_fit_all", {})
             runner.call(
                 "catia_screenshot",
-                {"file_path": str(screenshot_path.resolve()), "width": 1600, "height": 1000, "clean": True},
+                {
+                    "file_path": str(screenshot_path.resolve()),
+                    "width": 1600,
+                    "height": 1000,
+                    "clean": "solid_only",
+                    "hide_tree": True,
+                },
             )
 
         # 5. Run two-stage narrow-phase audit & save report
         out_report = Path(report_path).resolve() if report_path else work_dir / "universal_joint_audit.md"
+        audit_args: dict[str, Any] = {
+            "verify_overlaps": True,
+            "interference_tol_mm": interference_tol_mm,
+            "report_path": str(out_report),
+        }
+        if bom_csv_path is not None:
+            audit_args["bom_csv_path"] = str(Path(bom_csv_path).resolve())
         t_aud = time.perf_counter()
-        audit = runner.call(
-            "catia_assembly_audit",
-            {"verify_overlaps": True, "interference_tol_mm": interference_tol_mm, "report_path": str(out_report)},
-        )["data"]
+        audit = runner.call("catia_assembly_audit", audit_args)["data"]
         audit_s = time.perf_counter() - t_aud
         cs = audit["clearance_summary"]
         totals = audit["totals"]
@@ -377,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--screenshot", type=Path, default=None, help="Save assembly isometric .jpg screenshot")
     parser.add_argument("--p01-screenshot", type=Path, default=None, help="Save P01 fork yoke isometric .jpg screenshot")
     parser.add_argument("--interference-tol", type=float, default=0.05, help="Penetration tolerance (mm) for NOMINAL_FIT")
+    parser.add_argument("--bom-csv", type=Path, default=None, help="Output BOM CSV path")
     args = parser.parse_args(argv)
     if args.info:
         print(
@@ -393,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         screenshot_path=args.screenshot,
         p01_screenshot_path=args.p01_screenshot,
         interference_tol_mm=args.interference_tol,
+        bom_csv_path=args.bom_csv,
     )
 
 

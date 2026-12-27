@@ -1085,6 +1085,13 @@ class AssemblyTools(
                                 "assembly audit report atomically."
                             ),
                         },
+                        "bom_csv_path": {
+                            "type": "string",
+                            "description": (
+                                "Optional path (.csv) to export the grouped BOM table "
+                                "atomically (part_number, quantity, volumes, masses, instances)."
+                            ),
+                        },
                     },
                     "required": [],
                 },

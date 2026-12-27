@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.7.1** · [what changed](CHANGELOG.md) · [examples](examples/) ·
+**0.7.2** · [what changed](CHANGELOG.md) · [examples](examples/) ·
 [benchmarks](benchmarks/) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
@@ -29,7 +29,7 @@ All renders below were built end-to-end from written specifications, colorized, 
 | Cross Joint (6 parts, 19 instances) | Five-Flower Mechanism (5 parts, 13 instances) | `P01` Fork Yoke (multi-fillet) |
 | :---: | :---: | :---: |
 | <img src="docs/images/universal_joint_19inst_iso.jpg" width="280" alt="Cross Joint 19-instance assembly"> | <img src="docs/images/five_flower_13inst_iso.jpg" width="280" alt="Five-Flower Mechanism 13-instance assembly"> | <img src="docs/images/benchmark_p01_yoke_iso.jpg" width="280" alt="P01 Fork Yoke"> |
-| `7.248°` working angle; `V=279,131.14 mm³` (`ΔV=-0.0111%`), COG err **`0.0000 mm`**; Sweep-and-Prune + `NOMINAL_FIT` separates `10` nominal fits from `14` true interferences | `V=1,520.5726 mm³` (`ΔV=-0.0000%`), COG err **`0.0053 mm`**; eliminates `30` AABB false positives, grading `15` nominal fits and `6` true interferences | U-profile + R15 fillets + edge-fingerprint R3 tangent-chain fillets + Ø19/Ø12/4×Ø6 bores; `V=74,358.51 mm³` (`ΔV=-0.0206%`) |
+| `7.248°` working angle; `V=279,131.14 mm³` (`ΔV=-0.0111%`), COG err **`0.0000 mm`**; Sweep-and-Prune + `NOMINAL_FIT` separates `8` nominal fits from `16` true interferences (BVH narrow-phase **`4.18s`**) | `V=1,520.5726 mm³` (`ΔV=-0.0000%`), COG err **`0.0053 mm`**; eliminates `30` AABB false positives, grading `15` nominal fits and `6` true interferences | U-profile + R15 fillets + edge-fingerprint R3 tangent-chain fillets + Ø19/Ø12/4×Ø6 bores; `V=74,358.51 mm³` (`ΔV=-0.0206%`) |
 
 ### What it can verify, not just build
 

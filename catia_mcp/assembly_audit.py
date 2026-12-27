@@ -7,7 +7,11 @@ world-space meshes from the active CATProduct.
 """
 from __future__ import annotations
 
+import csv
+import heapq
+import io
 import math
+import time
 from typing import Any
 
 from catia_mcp.results import ArgumentOutOfRange, ArgumentRejected
@@ -17,6 +21,8 @@ Tri = tuple[Vec3, Vec3, Vec3]
 Box3 = tuple[float, float, float, float, float, float]
 
 _RAY_DIR: Vec3 = (1.0, 0.3713906763541037, 0.2194712119231854)
+_INV_RAY_DIR: Vec3 = (1.0 / _RAY_DIR[0], 1.0 / _RAY_DIR[1], 1.0 / _RAY_DIR[2])
+_BVH_LEAF_SIZE = 8
 
 
 def _to_vec3(value: Any, label: str) -> list[float]:
@@ -452,55 +458,431 @@ def _segment_triangle_pierce_depth(p0: Vec3, p1: Vec3, tri: Tri, eps: float = 1e
     return min(d0, d1)
 
 
+def _point_box_dist_sq(p: Vec3, b: Box3) -> float:
+    dx = max(0.0, b[0] - p[0], p[0] - b[3])
+    dy = max(0.0, b[1] - p[1], p[1] - b[4])
+    dz = max(0.0, b[2] - p[2], p[2] - b[5])
+    return dx * dx + dy * dy + dz * dz
+
+
+def _box_extent(b: Box3) -> float:
+    return max(b[3] - b[0], b[4] - b[1], b[5] - b[2])
+
+
+def _ray_box_hit(origin: Vec3, inv_dir: Vec3, b: Box3) -> bool:
+    """Fast slab test for ray ``origin + t * dir``, ``t > 0``."""
+    t1 = (b[0] - origin[0]) * inv_dir[0]
+    t2 = (b[3] - origin[0]) * inv_dir[0]
+    tmin = t1 if t1 < t2 else t2
+    tmax = t2 if t1 < t2 else t1
+
+    t1 = (b[1] - origin[1]) * inv_dir[1]
+    t2 = (b[4] - origin[1]) * inv_dir[1]
+    tymin = t1 if t1 < t2 else t2
+    tymax = t2 if t1 < t2 else t1
+    if tmin > tymax or tymin > tmax:
+        return False
+    if tymin > tmin:
+        tmin = tymin
+    if tymax < tmax:
+        tmax = tymax
+
+    t1 = (b[2] - origin[2]) * inv_dir[2]
+    t2 = (b[5] - origin[2]) * inv_dir[2]
+    tzmin = t1 if t1 < t2 else t2
+    tzmax = t2 if t1 < t2 else t1
+    if tmin > tzmax or tzmin > tmax:
+        return False
+    if tzmax < tmax:
+        tmax = tzmax
+    return tmax >= 0.0
+
+
+class _MeshBVH:
+    """Pure-Python binary AABB-BVH over normalized triangle meshes."""
+
+    __slots__ = ("tris", "boxes", "nodes", "root", "whole_box")
+
+    def __init__(self, tris: list[Tri], leaf_size: int = _BVH_LEAF_SIZE) -> None:
+        self.tris = tris
+        self.boxes: list[Box3] = [_tri_box(t) for t in tris]
+        self.nodes: list[tuple[Box3, int, int, tuple[int, ...]]] = []
+        if not tris:
+            self.root = -1
+            self.whole_box: Box3 | None = None
+            return
+        centers: list[Vec3] = [
+            (
+                (b[0] + b[3]) * 0.5,
+                (b[1] + b[4]) * 0.5,
+                (b[2] + b[5]) * 0.5,
+            )
+            for b in self.boxes
+        ]
+        indices = list(range(len(tris)))
+        self.root = self._build(indices, centers, leaf_size)
+        self.whole_box = self.nodes[self.root][0]
+
+    def _build(self, indices: list[int], centers: list[Vec3], leaf_size: int) -> int:
+        boxes = self.boxes
+        x0 = y0 = z0 = float("inf")
+        x1 = y1 = z1 = float("-inf")
+        cx0 = cy0 = cz0 = float("inf")
+        cx1 = cy1 = cz1 = float("-inf")
+        for idx in indices:
+            b = boxes[idx]
+            if b[0] < x0:
+                x0 = b[0]
+            if b[1] < y0:
+                y0 = b[1]
+            if b[2] < z0:
+                z0 = b[2]
+            if b[3] > x1:
+                x1 = b[3]
+            if b[4] > y1:
+                y1 = b[4]
+            if b[5] > z1:
+                z1 = b[5]
+            c = centers[idx]
+            if c[0] < cx0:
+                cx0 = c[0]
+            if c[1] < cy0:
+                cy0 = c[1]
+            if c[2] < cz0:
+                cz0 = c[2]
+            if c[0] > cx1:
+                cx1 = c[0]
+            if c[1] > cy1:
+                cy1 = c[1]
+            if c[2] > cz1:
+                cz1 = c[2]
+        node_box: Box3 = (x0, y0, z0, x1, y1, z1)
+        if len(indices) <= leaf_size:
+            node_id = len(self.nodes)
+            self.nodes.append((node_box, -1, -1, tuple(indices)))
+            return node_id
+        sx, sy, sz = cx1 - cx0, cy1 - cy0, cz1 - cz0
+        axis = 0 if (sx >= sy and sx >= sz) else (1 if sy >= sz else 2)
+        indices.sort(key=lambda idx: centers[idx][axis])
+        mid = len(indices) // 2
+        node_id = len(self.nodes)
+        self.nodes.append((node_box, -1, -1, ()))
+        left = self._build(indices[:mid], centers, leaf_size)
+        right = self._build(indices[mid:], centers, leaf_size)
+        self.nodes[node_id] = (node_box, left, right, ())
+        return node_id
+
+
+def _bvh_overlap_tri_pairs(
+    bvh_a: _MeshBVH,
+    bvh_b: _MeshBVH,
+    eps: float = 1e-6,
+) -> list[tuple[int, int]]:
+    """Dual-tree traversal yielding all leaf triangle pairs with overlapping AABBs."""
+    if bvh_a.root < 0 or bvh_b.root < 0:
+        return []
+    nodes_a, nodes_b = bvh_a.nodes, bvh_b.nodes
+    boxes_a, boxes_b = bvh_a.boxes, bvh_b.boxes
+    out: list[tuple[int, int]] = []
+    stack: list[tuple[int, int]] = [(bvh_a.root, bvh_b.root)]
+    while stack:
+        na, nb = stack.pop()
+        box_a, la, ra, idxs_a = nodes_a[na]
+        box_b, lb, rb, idxs_b = nodes_b[nb]
+        if not _boxes_overlap(box_a, box_b, eps=eps):
+            continue
+        if la < 0 and lb < 0:
+            for ia in idxs_a:
+                ba = boxes_a[ia]
+                for ib in idxs_b:
+                    if _boxes_overlap(ba, boxes_b[ib], eps=eps):
+                        out.append((ia, ib))
+        elif la < 0:
+            stack.append((na, lb))
+            stack.append((na, rb))
+        elif lb < 0:
+            stack.append((la, nb))
+            stack.append((ra, nb))
+        elif _box_extent(box_a) >= _box_extent(box_b):
+            stack.append((la, nb))
+            stack.append((ra, nb))
+        else:
+            stack.append((na, lb))
+            stack.append((na, rb))
+    return out
+
+
+def _point_in_closed_mesh_bvh(point: Vec3, bvh: _MeshBVH) -> bool:
+    if bvh.root < 0:
+        return False
+    nodes = bvh.nodes
+    tris = bvh.tris
+    hits = 0
+    stack = [bvh.root]
+    while stack:
+        nid = stack.pop()
+        box, left, right, idxs = nodes[nid]
+        if not _ray_box_hit(point, _INV_RAY_DIR, box):
+            continue
+        if left < 0:
+            for ti in idxs:
+                if _ray_hits_triangle(point, _RAY_DIR, tris[ti]) is not None:
+                    hits += 1
+        else:
+            stack.append(left)
+            stack.append(right)
+    return (hits % 2) == 1
+
+
+def _point_to_mesh_dist_sq_bvh(point: Vec3, bvh: _MeshBVH) -> float:
+    if bvh.root < 0:
+        return float("inf")
+    nodes = bvh.nodes
+    tris = bvh.tris
+    boxes = bvh.boxes
+    best = float("inf")
+    heap: list[tuple[float, int]] = [(_point_box_dist_sq(point, nodes[bvh.root][0]), bvh.root)]
+    while heap:
+        d_box, nid = heapq.heappop(heap)
+        if d_box >= best:
+            break
+        _box, left, right, idxs = nodes[nid]
+        if left < 0:
+            for ti in idxs:
+                if _point_box_dist_sq(point, boxes[ti]) >= best:
+                    continue
+                t = tris[ti]
+                d = _point_triangle_dist_sq(point, t[0], t[1], t[2])
+                if d < best:
+                    best = d
+                    if best <= 1e-12:
+                        return best
+        else:
+            dl = _point_box_dist_sq(point, nodes[left][0])
+            if dl < best:
+                heapq.heappush(heap, (dl, left))
+            dr = _point_box_dist_sq(point, nodes[right][0])
+            if dr < best:
+                heapq.heappush(heap, (dr, right))
+    return best
+
+
+def _bvh_min_dist_sq(bvh_a: _MeshBVH, bvh_b: _MeshBVH) -> float:
+    """Dual-tree best-first branch-and-bound minimum squared distance."""
+    if bvh_a.root < 0 or bvh_b.root < 0:
+        return float("inf")
+    nodes_a, nodes_b = bvh_a.nodes, bvh_b.nodes
+    tris_a, tris_b = bvh_a.tris, bvh_b.tris
+    boxes_a, boxes_b = bvh_a.boxes, bvh_b.boxes
+    best = float("inf")
+    root_d = _boxes_dist_sq(nodes_a[bvh_a.root][0], nodes_b[bvh_b.root][0])
+    heap: list[tuple[float, int, int, int]] = [(root_d, 0, bvh_a.root, bvh_b.root)]
+    seq = 1
+    while heap:
+        d_box, _seq, na, nb = heapq.heappop(heap)
+        if d_box >= best:
+            break
+        box_a, la, ra, idxs_a = nodes_a[na]
+        box_b, lb, rb, idxs_b = nodes_b[nb]
+        if la < 0 and lb < 0:
+            for ia in idxs_a:
+                ba = boxes_a[ia]
+                if _boxes_dist_sq(ba, box_b) >= best:
+                    continue
+                ta = tris_a[ia]
+                for ib in idxs_b:
+                    if _boxes_dist_sq(ba, boxes_b[ib]) >= best:
+                        continue
+                    d = _triangle_triangle_dist_sq(ta, tris_b[ib])
+                    if d < best:
+                        best = d
+                        if best <= 1e-12:
+                            return best
+        elif la < 0 or (lb >= 0 and _box_extent(box_b) > _box_extent(box_a)):
+            for child_b in (lb, rb):
+                dc = _boxes_dist_sq(box_a, nodes_b[child_b][0])
+                if dc < best:
+                    heapq.heappush(heap, (dc, seq, na, child_b))
+                    seq += 1
+        else:
+            for child_a in (la, ra):
+                dc = _boxes_dist_sq(nodes_a[child_a][0], box_b)
+                if dc < best:
+                    heapq.heappush(heap, (dc, seq, child_a, nb))
+                    seq += 1
+    return best
+
+
 def _estimate_penetration_depth_mm(
-    tris_a: list[Tri],
-    boxes_a: list[Box3],
-    whole_a: Box3,
-    tris_b: list[Tri],
-    boxes_b: list[Box3],
-    whole_b: Box3,
-    cand_a: list[int],
-    cand_b: list[int],
+    bvh_a: _MeshBVH,
+    bvh_b: _MeshBVH,
+    overlap_pairs: list[tuple[int, int]],
 ) -> float:
-    """Estimate max surface penetration depth (mm) between two interfering meshes."""
+    """Estimate max surface penetration depth (mm) between two interfering BVH meshes."""
+    whole_a = bvh_a.whole_box
+    whole_b = bvh_b.whole_box
+    if whole_a is None or whole_b is None:
+        return 0.0
+    tris_a, tris_b = bvh_a.tris, bvh_b.tris
     best = 0.0
-    # 1. Vertices & centroids of A inside closed mesh B -> distance to surface B.
-    sub_a = [tris_a[i] for i in cand_a] if cand_a else tris_a
+    # 1. Vertices & centroids of A's overlapping triangles inside closed mesh B.
+    cand_a_idxs = sorted({ia for ia, _ib in overlap_pairs})
+    sub_a = [tris_a[i] for i in cand_a_idxs] if cand_a_idxs else tris_a
     pts_a = _unique_vertices_in_box(sub_a, whole_b) + _sample_centroids(sub_a, limit=64)
     for pt in pts_a:
-        if _point_inside_box(pt, whole_b, eps=-1e-5) and point_in_closed_mesh(pt, tris_b):
-            d = math.sqrt(max(0.0, _point_to_mesh_dist_sq(pt, tris_b, boxes_b)))
+        if _point_inside_box(pt, whole_b, eps=-1e-5) and _point_in_closed_mesh_bvh(pt, bvh_b):
+            d = math.sqrt(max(0.0, _point_to_mesh_dist_sq_bvh(pt, bvh_b)))
             if d > best:
                 best = d
-    # 2. Symmetrically, vertices & centroids of B inside closed mesh A.
-    sub_b = [tris_b[i] for i in cand_b] if cand_b else tris_b
+    # 2. Symmetrically, vertices & centroids of B's overlapping triangles inside closed mesh A.
+    cand_b_idxs = sorted({ib for _ia, ib in overlap_pairs})
+    sub_b = [tris_b[i] for i in cand_b_idxs] if cand_b_idxs else tris_b
     pts_b = _unique_vertices_in_box(sub_b, whole_a) + _sample_centroids(sub_b, limit=64)
     for pt in pts_b:
-        if _point_inside_box(pt, whole_a, eps=-1e-5) and point_in_closed_mesh(pt, tris_a):
-            d = math.sqrt(max(0.0, _point_to_mesh_dist_sq(pt, tris_a, boxes_a)))
+        if _point_inside_box(pt, whole_a, eps=-1e-5) and _point_in_closed_mesh_bvh(pt, bvh_a):
+            d = math.sqrt(max(0.0, _point_to_mesh_dist_sq_bvh(pt, bvh_a)))
             if d > best:
                 best = d
     if best > 1e-6:
         return best
     # 3. Fallback for thin crossed slabs with no vertex inside the opposing box.
-    for ia in cand_a:
-        ta, ba = tris_a[ia], boxes_a[ia]
-        ea = ((ta[0], ta[1]), (ta[1], ta[2]), (ta[2], ta[0]))
-        for ib in cand_b:
-            bb = boxes_b[ib]
-            if not _boxes_overlap(ba, bb, eps=1e-6):
-                continue
-            tb = tris_b[ib]
-            for p0, p1 in ea:
-                d = _segment_triangle_pierce_depth(p0, p1, tb)
-                if d > best:
-                    best = d
-            eb = ((tb[0], tb[1]), (tb[1], tb[2]), (tb[2], tb[0]))
-            for p0, p1 in eb:
-                d = _segment_triangle_pierce_depth(p0, p1, ta)
-                if d > best:
-                    best = d
+    for ia, ib in overlap_pairs:
+        ta, tb = tris_a[ia], tris_b[ib]
+        for p0, p1 in ((ta[0], ta[1]), (ta[1], ta[2]), (ta[2], ta[0])):
+            d = _segment_triangle_pierce_depth(p0, p1, tb)
+            if d > best:
+                best = d
+        for p0, p1 in ((tb[0], tb[1]), (tb[1], tb[2]), (tb[2], tb[0])):
+            d = _segment_triangle_pierce_depth(p0, p1, ta)
+            if d > best:
+                best = d
     return best
+
+
+def _mesh_pair_clearance_bvh(
+    bvh_a: _MeshBVH,
+    bvh_b: _MeshBVH,
+    *,
+    touch_tol_mm: float = 0.05,
+    clearance_threshold_mm: float = 1.0,
+    interference_tol_mm: float = 0.05,
+) -> dict[str, Any]:
+    """Exact Stage 2 narrow-phase distance, penetration depth, and fit check using BVH."""
+    if bvh_a.root < 0 or bvh_b.root < 0 or bvh_a.whole_box is None or bvh_b.whole_box is None:
+        return {
+            "status": "unverified",
+            "exact_clearance_mm": None,
+            "penetration_depth_mm": 0.0,
+            "penetrating": False,
+            "method": "mesh_exact",
+            "engine": "bvh",
+            "triangles_checked": 0,
+        }
+
+    tris_a, tris_b = bvh_a.tris, bvh_b.tris
+    whole_a, whole_b = bvh_a.whole_box, bvh_b.whole_box
+
+    checked = 0
+    if _boxes_overlap(whole_a, whole_b, eps=1e-5):
+        overlap_pairs = _bvh_overlap_tri_pairs(bvh_a, bvh_b, eps=1e-6)
+        checked = len(overlap_pairs)
+        for ia, ib in overlap_pairs:
+            if _triangles_intersect(tris_a[ia], tris_b[ib]):
+                pen = _estimate_penetration_depth_mm(bvh_a, bvh_b, overlap_pairs)
+                if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
+                    return {
+                        "status": "nominal_fit",
+                        "exact_clearance_mm": 0.0,
+                        "penetration_depth_mm": round(pen, 4),
+                        "penetrating": False,
+                        "method": "mesh_exact",
+                        "engine": "bvh",
+                        "reason": "nominal_fit_within_tol",
+                        "triangles_checked": checked,
+                    }
+                return {
+                    "status": "true_interference",
+                    "exact_clearance_mm": 0.0,
+                    "penetration_depth_mm": round(pen, 4),
+                    "penetrating": True,
+                    "method": "mesh_exact",
+                    "engine": "bvh",
+                    "reason": "triangle_crossing",
+                    "triangles_checked": checked,
+                }
+
+        # 2. Check enclosure (one solid sitting strictly inside another, no surface crossing).
+        for pt in _sample_centroids(tris_a):
+            if not _point_inside_box(pt, whole_b):
+                continue
+            if _point_to_mesh_dist_sq_bvh(pt, bvh_b) > 1e-4 and _point_in_closed_mesh_bvh(pt, bvh_b):
+                pen = _estimate_penetration_depth_mm(bvh_a, bvh_b, overlap_pairs)
+                if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
+                    return {
+                        "status": "nominal_fit",
+                        "exact_clearance_mm": 0.0,
+                        "penetration_depth_mm": round(pen, 4),
+                        "penetrating": False,
+                        "method": "mesh_exact",
+                        "engine": "bvh",
+                        "reason": "nominal_fit_within_tol",
+                        "triangles_checked": checked,
+                    }
+                return {
+                    "status": "true_interference",
+                    "exact_clearance_mm": 0.0,
+                    "penetration_depth_mm": round(pen, 4),
+                    "penetrating": True,
+                    "method": "mesh_exact",
+                    "engine": "bvh",
+                    "reason": "enclosed_a_in_b",
+                    "triangles_checked": checked,
+                }
+        for pt in _sample_centroids(tris_b):
+            if not _point_inside_box(pt, whole_a):
+                continue
+            if _point_to_mesh_dist_sq_bvh(pt, bvh_a) > 1e-4 and _point_in_closed_mesh_bvh(pt, bvh_a):
+                pen = _estimate_penetration_depth_mm(bvh_a, bvh_b, overlap_pairs)
+                if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
+                    return {
+                        "status": "nominal_fit",
+                        "exact_clearance_mm": 0.0,
+                        "penetration_depth_mm": round(pen, 4),
+                        "penetrating": False,
+                        "method": "mesh_exact",
+                        "engine": "bvh",
+                        "reason": "nominal_fit_within_tol",
+                        "triangles_checked": checked,
+                    }
+                return {
+                    "status": "true_interference",
+                    "exact_clearance_mm": 0.0,
+                    "penetration_depth_mm": round(pen, 4),
+                    "penetrating": True,
+                    "method": "mesh_exact",
+                    "engine": "bvh",
+                    "reason": "enclosed_b_in_a",
+                    "triangles_checked": checked,
+                }
+
+    # 3. Exact minimum distance with dual-tree BVH branch-and-bound.
+    best_sq = _bvh_min_dist_sq(bvh_a, bvh_b)
+    min_dist = math.sqrt(max(0.0, best_sq))
+    if min_dist <= touch_tol_mm:
+        status = "contact"
+    elif min_dist <= clearance_threshold_mm:
+        status = "near"
+    else:
+        status = "clear"
+    return {
+        "status": status,
+        "exact_clearance_mm": round(min_dist, 4),
+        "penetration_depth_mm": 0.0,
+        "penetrating": False,
+        "method": "mesh_exact",
+        "engine": "bvh",
+        "triangles_checked": checked,
+    }
 
 
 def mesh_pair_clearance(
@@ -521,146 +903,16 @@ def mesh_pair_clearance(
             "penetration_depth_mm": 0.0,
             "penetrating": False,
             "method": "mesh_exact",
+            "engine": "bvh",
             "triangles_checked": 0,
         }
-
-    boxes_a = [_tri_box(t) for t in tris_a]
-    boxes_b = [_tri_box(t) for t in tris_b]
-    whole_a = _mesh_box(boxes_a)
-    whole_b = _mesh_box(boxes_b)
-
-    # 1. Check strict triangle-triangle crossing on overlapping triangle AABBs.
-    checked = 0
-    if _boxes_overlap(whole_a, whole_b, eps=1e-5):
-        cand_a = [idx for idx, bx in enumerate(boxes_a) if _boxes_overlap(bx, whole_b, eps=1e-5)]
-        cand_b = [idx for idx, bx in enumerate(boxes_b) if _boxes_overlap(bx, whole_a, eps=1e-5)]
-        for ia in cand_a:
-            ta, ba = tris_a[ia], boxes_a[ia]
-            for ib in cand_b:
-                bb = boxes_b[ib]
-                if not _boxes_overlap(ba, bb, eps=1e-6):
-                    continue
-                checked += 1
-                if _triangles_intersect(ta, tris_b[ib]):
-                    pen = _estimate_penetration_depth_mm(
-                        tris_a, boxes_a, whole_a,
-                        tris_b, boxes_b, whole_b,
-                        cand_a, cand_b,
-                    )
-                    if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
-                        return {
-                            "status": "nominal_fit",
-                            "exact_clearance_mm": 0.0,
-                            "penetration_depth_mm": round(pen, 4),
-                            "penetrating": False,
-                            "method": "mesh_exact",
-                            "reason": "nominal_fit_within_tol",
-                            "triangles_checked": checked,
-                        }
-                    return {
-                        "status": "true_interference",
-                        "exact_clearance_mm": 0.0,
-                        "penetration_depth_mm": round(pen, 4),
-                        "penetrating": True,
-                        "method": "mesh_exact",
-                        "reason": "triangle_crossing",
-                        "triangles_checked": checked,
-                    }
-
-        # 2. Check enclosure (one solid sitting strictly inside another, no surface crossing).
-        for pt in _sample_centroids(tris_a):
-            if not _point_inside_box(pt, whole_b):
-                continue
-            if _point_to_mesh_dist_sq(pt, tris_b, boxes_b) > 1e-4 and point_in_closed_mesh(pt, tris_b):
-                pen = _estimate_penetration_depth_mm(
-                    tris_a, boxes_a, whole_a,
-                    tris_b, boxes_b, whole_b,
-                    cand_a, cand_b,
-                )
-                if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
-                    return {
-                        "status": "nominal_fit",
-                        "exact_clearance_mm": 0.0,
-                        "penetration_depth_mm": round(pen, 4),
-                        "penetrating": False,
-                        "method": "mesh_exact",
-                        "reason": "nominal_fit_within_tol",
-                        "triangles_checked": checked,
-                    }
-                return {
-                    "status": "true_interference",
-                    "exact_clearance_mm": 0.0,
-                    "penetration_depth_mm": round(pen, 4),
-                    "penetrating": True,
-                    "method": "mesh_exact",
-                    "reason": "enclosed_a_in_b",
-                    "triangles_checked": checked,
-                }
-        for pt in _sample_centroids(tris_b):
-            if not _point_inside_box(pt, whole_a):
-                continue
-            if _point_to_mesh_dist_sq(pt, tris_a, boxes_a) > 1e-4 and point_in_closed_mesh(pt, tris_a):
-                pen = _estimate_penetration_depth_mm(
-                    tris_a, boxes_a, whole_a,
-                    tris_b, boxes_b, whole_b,
-                    cand_a, cand_b,
-                )
-                if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
-                    return {
-                        "status": "nominal_fit",
-                        "exact_clearance_mm": 0.0,
-                        "penetration_depth_mm": round(pen, 4),
-                        "penetrating": False,
-                        "method": "mesh_exact",
-                        "reason": "nominal_fit_within_tol",
-                        "triangles_checked": checked,
-                    }
-                return {
-                    "status": "true_interference",
-                    "exact_clearance_mm": 0.0,
-                    "penetration_depth_mm": round(pen, 4),
-                    "penetrating": True,
-                    "method": "mesh_exact",
-                    "reason": "enclosed_b_in_a",
-                    "triangles_checked": checked,
-                }
-
-    # 3. Compute exact minimum distance with AABB lower-bound pruning.
-    order_a = sorted(range(len(tris_a)), key=lambda i: _boxes_dist_sq(boxes_a[i], whole_b))
-    order_b = sorted(range(len(tris_b)), key=lambda i: _boxes_dist_sq(boxes_b[i], whole_a))
-    best_sq = float("inf")
-    for ia in order_a:
-        ba = boxes_a[ia]
-        if _boxes_dist_sq(ba, whole_b) >= best_sq:
-            break
-        ta = tris_a[ia]
-        for ib in order_b:
-            bb = boxes_b[ib]
-            if _boxes_dist_sq(ba, bb) >= best_sq:
-                continue
-            d_sq = _triangle_triangle_dist_sq(ta, tris_b[ib])
-            if d_sq < best_sq:
-                best_sq = d_sq
-                if best_sq <= 1e-12:
-                    break
-        if best_sq <= 1e-12:
-            break
-
-    min_dist = math.sqrt(max(0.0, best_sq))
-    if min_dist <= touch_tol_mm:
-        status = "contact"
-    elif min_dist <= clearance_threshold_mm:
-        status = "near"
-    else:
-        status = "clear"
-    return {
-        "status": status,
-        "exact_clearance_mm": round(min_dist, 4),
-        "penetration_depth_mm": 0.0,
-        "penetrating": False,
-        "method": "mesh_exact",
-        "triangles_checked": checked,
-    }
+    return _mesh_pair_clearance_bvh(
+        _MeshBVH(tris_a),
+        _MeshBVH(tris_b),
+        touch_tol_mm=touch_tol_mm,
+        clearance_threshold_mm=clearance_threshold_mm,
+        interference_tol_mm=interference_tol_mm,
+    )
 
 
 def _optional_float(val: Any) -> float | None:
@@ -809,6 +1061,7 @@ def audit_assembly_records(
     candidate_pairs_evaluated = 0
     pairs_truncated = False
     narrowphase_used = False
+    narrowphase_elapsed_s = 0.0
     issues: list[dict[str, Any]] = []
 
     if include_clearance and len(bounded) >= 2:
@@ -822,6 +1075,14 @@ def audit_assembly_records(
         order = sorted(range(len(bounded)), key=lambda idx: norm_boxes[idx][0][sweep_axis])
         gap_cutoff = clearance_threshold_mm + touch_tol_mm
         n_bounded = len(order)
+        bvh_cache: dict[int, _MeshBVH] = {}
+
+        def _get_bvh(idx: int, raw_tris: Any) -> _MeshBVH:
+            cached = bvh_cache.get(idx)
+            if cached is None:
+                cached = _MeshBVH(_normalize_triangles(raw_tris))
+                bvh_cache[idx] = cached
+            return cached
 
         for pos_i in range(n_bounded):
             i = order[pos_i]
@@ -848,13 +1109,15 @@ def audit_assembly_records(
                 pairs_checked += 1
                 broad_status = res["status"]
                 if verify_overlaps and broad_status in ("overlap", "touching", "near") and tris_a and tris_b:
-                    narrow = mesh_pair_clearance(
-                        tris_a,
-                        tris_b,
+                    t_np = time.perf_counter()
+                    narrow = _mesh_pair_clearance_bvh(
+                        _get_bvh(i, tris_a),
+                        _get_bvh(j, tris_b),
                         touch_tol_mm=touch_tol_mm,
                         clearance_threshold_mm=clearance_threshold_mm,
                         interference_tol_mm=interference_tol_mm,
                     )
+                    narrowphase_elapsed_s += time.perf_counter() - t_np
                     if narrow["status"] != "unverified":
                         narrowphase_used = True
                         res["broadphase_status"] = broad_status
@@ -951,6 +1214,8 @@ def audit_assembly_records(
         "clearance_summary": {
             "method": "two_stage_aabb_mesh" if narrowphase_used else "aabb_envelope",
             "broadphase_algorithm": "sweep_and_prune",
+            "narrowphase_engine": "bvh" if narrowphase_used else None,
+            "narrowphase_elapsed_s": round(narrowphase_elapsed_s, 4),
             "included": bool(include_clearance),
             "verify_overlaps": bool(verify_overlaps),
             "pairs_checked": pairs_checked,
@@ -1032,3 +1297,29 @@ def render_assembly_audit_markdown(report: dict[str, Any]) -> str:
                 f"{item.get('penetrating', False)} |"
             )
     return "\n".join(lines) + "\n"
+
+
+def render_assembly_bom_csv(report: dict[str, Any]) -> str:
+    """Render an assembly audit report BOM as UTF-8 CSV."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow([
+        "part_number",
+        "quantity",
+        "unit_volume_mm3",
+        "total_volume_mm3",
+        "unit_mass_kg",
+        "total_mass_kg",
+        "instances",
+    ])
+    for row in report.get("bom") or []:
+        writer.writerow([
+            row.get("part_number", ""),
+            row.get("quantity", 0),
+            "" if row.get("unit_volume_mm3") is None else row.get("unit_volume_mm3"),
+            "" if row.get("total_volume_mm3") is None else row.get("total_volume_mm3"),
+            "" if row.get("unit_mass_kg") is None else row.get("unit_mass_kg"),
+            "" if row.get("total_mass_kg") is None else row.get("total_mass_kg"),
+            ";".join(str(x) for x in (row.get("instances") or [])),
+        ])
+    return buf.getvalue()
