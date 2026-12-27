@@ -2,6 +2,62 @@
 
 All notable changes to this project are documented here.
 
+## [0.9.0] — 2026-12-27 · Namesake 21-part, 77-instance MechDog flagship & Feature Graph IR replayer
+
+A MINOR release delivering the repository's namesake flagship assembly —
+**`小小机器狗` (MechDog)**: **21 unique parts (`P01`–`P21`), 77 leaf instances**
+(flattening nested `A01` `HC-SR04` ultrasonic sensor 14 inst + `A02` `AssemX`
+63 inst) compiled live from Appendix R Feature Graph IR
+(`mechdog-txt-exact-ir/1.0`) onto **CATIA V5-6R2020 (B30)** with a cohesive
+robot-dog color palette and tree-free hero render. Public tools: **168** (14
+modules). `bare_tools`: **0**. `scan_bare_raises`: **0**. All files `< 3,500`
+lines.
+
+### New Feature Graph IR Replayer & Flagship Assembly
+
+* **`examples/mechdog_ir_replayer.py`**:
+  - Parses `<<<APPENDIX_R_JSON_BEGIN>>> ... <<<APPENDIX_R_JSON_END>>>` and
+    embeds authoritative D001–D021 + assembly ground truth.
+  - Orthonormal 3D-to-CATIA sketch frame projection (`front -> xy`,
+    `right -> yz`, `top -> zx`) with automatic handedness tracking, arc split
+    for sweeps `>= 175°`, `mid_plane` full-width `symmetric=True`, `blind`
+    opposite-direction retry on `NO_MATERIAL`, `up_to_surface` signed projection,
+    `linear_pattern`, `mirror` (preserving reflected handedness without double
+    arc flips), off-origin `revolve` via `catia_gsd_line`, `move_copy_body`
+    pre-rotation, and fingerprint-matched fillets/chamfers.
+  - Composes nested `A02 * A01` transforms in **row-major** order
+    (`P_root = A @ P_local + T`) into all 77 leaf placements (`det = +1`).
+* **`examples/08_mechdog_assembly.py`**:
+  - Rebuilds all 21 `.CATPart` files (supporting `--save-dir` +
+    `--reuse-parts`), places all 77 leaves, runs BVH `catia_assembly_audit`
+    across all **`2,926`** pairs before colorizing, exports Markdown / BOM CSV
+    / JSON, colorizes by mechanical role (MechDog orange legs, titanium slate
+    chassis, pearl-white cover, cobalt-blue SG90 servos, emerald green HC-SR04
+    PCB + brushed silver transducers), and captures tree-free hero render
+    `docs/images/mechdog_77inst_iso.jpg` (`hide_tree=True, clean="solid_only"`).
+
+### Live CATIA V5 B30 Verification (`docs: 0 -> 0`)
+
+* **18 / 21 unique parts within `< 1%`** (**13 parts at `0.000%`** with `0`
+  warnings: `P01`, `P02`, `P06`, `P08`, `P10`, `P11`, `P12`, `P13`, `P14`,
+  `P15`, `P16`, `P17`, `P18`, `P20`).
+* **77-instance total assembly**:
+  - Volume: **`593,060.353 mm³`** (`+0.5805%` vs OutSolid `589,637.217 mm³`).
+  - Surface area: **`395,221.604 mm²`** (`+0.0849%` vs OutSolid `394,886.432 mm²`).
+  - COG: **`(-8.7320, -27.5973, 43.9866) mm`** vs `(-8.3702, -27.8193, 43.9873)`
+    -> **Euclidean error `0.4245 mm`** (`Z` error `0.0007 mm`!).
+  - Audit (`2,926` pairs, `634` candidates): **`136`** AABB false positives
+    eliminated, **`23`** nominal fits, **`17`** true interferences (4-fold leg
+    symmetry preserved), `46` contacts, `43` near, `2,797` clear;
+    pre-warmed full-session run **`17.93s` total** (`bp=5.91s, bvh=7.78s,
+    cache={'hits': 21, 'misses': 0}`).
+* Promoted `docs/images/mechdog_77inst_iso.jpg` to the #1 hero showcase slot in
+  `README.md` and `README.en.md`.
+
+### Tests
+
+* Added `tests/test_mechdog_example_2026_12_27.py` (5 offline unit tests).
+
 ## [0.8.1] — 2026-12-27 · Unique-part STL broadphase unification & Windows 8.3 cache-key fix
 
 A PATCH release that eliminates Stage 1 COM `_assembly_box()` broadphase

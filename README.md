@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.8.1
+# MCP_CATIA_MechDog 0.9.0
 
-![version](https://img.shields.io/badge/version-0.8.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.9.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.8.1**（2026-12-27 PATCH，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：统一 `catia_assembly_audit` 唯一零件单次 STL 粗筛 + 窄相网格缓存、接入 `.CATPart` 保存时自动预热 `warm_audit_mesh_cache_from_doc`，并修复 Windows 8.3 短路径（`ADMINI~1` vs `Administrator`）缓存键失配缺陷——**Inline-4（29 实例）首轮冷启动总审计 `91.57s -> 11.01s`（8.3× 提速，粗筛 `41.94s -> 2.16s` 快 19.4×，且检出全部 16 处 `nominal_fits`），十字万向节（19 实例）`83.98s -> 6.81s`（12.3× 提速）**。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.8.1)
+当前正式版 **0.9.0**（2026-12-27 MINOR，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：打穿同名旗舰总装——**21 种零件 / 77 叶实例《小小机器狗》** [`examples/08_mechdog_assembly.py`](examples/08_mechdog_assembly.py)（基于可复用 Appendix R 特征图 IR 编译器 [`examples/mechdog_ir_replayer.py`](examples/mechdog_ir_replayer.py)，展开嵌套 `HC-SR04` 子装配后精确装配，总装 `V=593,060.35 mm³` / **`+0.5805%`**、`A=395,221.60 mm²` / **`+0.0849%`**、**`COG 误差仅 0.4245 mm`（Z 轴 `0.0007 mm`）**，2,926 对 BVH 审计消除 **`136` 处 AABB 假阳性**、预热后仅 **`17.93s`**，配齐无树纯净英雄图 [`docs/images/mechdog_77inst_iso.jpg`](docs/images/mechdog_77inst_iso.jpg)）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.9.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -33,10 +33,16 @@
 
 以下截图均由本服务在本机 **CATIA V5-6R2020 (B30)** 上从自然语言规格自动重建、按零件着色并实机采集（完整复现脚本见 [`examples/`](examples/)）：
 
+<p align="center">
+  <img src="docs/images/mechdog_77inst_iso.jpg" width="840" alt="小小机器狗 21 种零件 77 实例原生 CATIA V5 总装">
+  <br>
+  <em><b>《小小机器狗》MechDog（21 种零件 / 77 叶实例 / 嵌套 HC-SR04 超声波子装配）</b> — 原生 CATIA V5-6R2020 (B30) 构建与无树渲染；<code>V=593,060.35 mm³ (+0.5805%)</code> · <code>A=+0.0849%</code> · <code>COG err=0.4245 mm</code> · 2,926 对 BVH 消除 136 处假阳性</em>
+</p>
+
 | 《直列四缸发动机》（6 件 29 实例） | 《十字接头万向节》（6 件 19 实例） | 《5花开合机构》（5 件 13 实例） |
 | :---: | :---: | :---: |
 | <img src="docs/images/inline4_engine_29inst_iso.jpg" width="280" alt="直列四缸发动机 29 实例总装"> | <img src="docs/images/universal_joint_19inst_iso.jpg" width="280" alt="十字接头万向节 19 实例总装"> | <img src="docs/images/five_flower_13inst_iso.jpg" width="280" alt="5花开合机构 13 实例总装"> |
-| 589 mm 曲轴（`+0.0001%`）+ 4 活塞/12 环/4 连杆；`V=5,162,877.54 mm³`（`ΔV=-0.2701%`）；406 对 BVH 窄相 **`6.20s`**，缓存 **`6/6` 命中** | 含 `7.248°` 工作摆角；`V=279,131.14 mm³`（`ΔV=-0.0111%`），质心误差 **`0.0000 mm`**；BVH 窄相 **`4.18s`**，`8` 配合 / `16` 真干涉 | `V=1,520.5726 mm³`（`ΔV=-0.0000%`），质心误差 **`0.00534 mm`**；BVH 窄相 **`1.63s`**，消除 `30` 处 AABB 假阳性、`15` 配合 / `6` 真干涉 |
+| 589 mm 曲轴（`+0.0001%`）+ 4 活塞/12 环/4 连杆；`V=5,162,877.54 mm³`（`ΔV=-0.2701%`）；冷启动审计 **`11.01s`**（缓存 `6/6`） | 含 `7.248°` 工作摆角；`V=279,131.14 mm³`（`ΔV=-0.0111%`），质心误差 **`0.0000 mm`**；冷启动审计 **`6.81s`** | `V=1,520.5726 mm³`（`ΔV=-0.0000%`），质心误差 **`0.00534 mm`**；BVH 窄相 **`1.63s`**，消除 `30` 处 AABB 假阳性、`15` 配合 / `6` 真干涉 |
 
 ---
 
