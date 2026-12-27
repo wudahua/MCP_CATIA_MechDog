@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented here.
 
+## [1.0.1] — 2026-12-27 · Fix `canonical_datum` outward-offset backface rule (SW-08 `F6`)
+
+A PATCH release fixing the genuine cross-CAD direction divergence caught
+during `CrossCAD-IR` PR #9 review: implements the outward-offset backface
+bifurcation rule from `spec/UNITS_AND_FRAMES.md` §3 (`offset * (n_f · n_d) > 0`),
+adds `allow_zero_delta` to `catia_pad` for valid buried bosses, and refreshes
+all **11/11** B30 SP0 L3 evidence records plus raw BR-03 measurements. Public
+tools: **172** (14 modules). `bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Fixed
+
+* **`catia_mcp/crosscad/units.py`**: Adds `resolve_extrude_direction(...)`
+  handling `canonical_datum` outward-offset backface (`offset_m * (n_f · n_d) > 0`)
+  by keeping `n_f` and emitting `"CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT"`
+  (keeps `effective_extrude_direction` backward-compatible).
+* **`catia_mcp/crosscad/compiler.py`, `lowering/sketch.py`, `lowering/extrude.py`**:
+  Propagates `ref.offset` through `ctx["sketch_offsets"]`, emits
+  `CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT`, and passes `allow_zero_delta=True`
+  on `catia_pad` when the rule triggers.
+* **`catia_mcp/tools/_schemas/part_design.py`, `part_design/sketch_features.py` & `crosscad/executor.py`**:
+  Adds optional `allow_zero_delta` (default `False`) on `catia_pad` so a cleanly
+  updated buried boss keeps its feature and emits `"zero_material_delta"`
+  instead of rolling back with `ZERO_MATERIAL` (update errors still roll back).
+* **`scripts/crosscad_evidence.py`**: Fixes `F6` analytic baseline to the
+  canonical buried solid (`V=9.6e-5 m³`, `A=0.0152 m²`, `COG=[0, 0, 0]`,
+  `bbox_z=[-0.010, +0.010]`), records runtime warning codes in evidence JSONs,
+  and writes `benchmarks/crosscad_evidence/catia_b30_br03_raw_measurements.json`.
+
+### Tests
+
+* Added BR-03 unit coverage (`F3`, `F5`, `F6`, `N1`, `N4`) and `F6` warning
+  assertions in `tests/test_crosscad_phase4_assembly_and_evidence_2026_12_27.py`.
+
 ## [1.0.0] — 2026-12-27 · CrossCAD-IR `v1.2.0` Phase 4 GA (5-stage mates, 11/11 L3 evidence & B30 `3σ` calibration)
 
 A MAJOR GA release completing the entire **CrossCAD-IR Phase 0–4** integration

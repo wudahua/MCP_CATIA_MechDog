@@ -90,6 +90,7 @@ def compile_ir_to_plan(
     ctx: dict[str, Any] = {
         "sketch_frames": {},
         "sketch_datum_hints": {},
+        "sketch_offsets": {},
         "warnings": list(gate["warnings"]),
         "extrude_direction_basis": graph.get("extrude_direction_basis"),
     }

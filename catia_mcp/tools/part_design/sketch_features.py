@@ -1128,6 +1128,20 @@ class PartDesignSketchFeaturesMixin:
                 after = self._body_volume_mm3(part, body)
                 took = False
 
+        allow_zero_delta = bool(args.get("allow_zero_delta", False))
+        zero_material_delta = False
+        if (
+            took is False
+            and allow_zero_delta
+            and update_error is None
+            and before is not None
+            and before > 0.0
+        ):
+            # Buried boss on existing solid (e.g. CrossCAD-IR SW-08 F6):
+            # update succeeded cleanly with zero net volume change.
+            took = True
+            zero_material_delta = True
+
         if took is False:
             if insert is not None:
                 # An insertion that grew nothing is a different failure from a
@@ -1246,6 +1260,10 @@ class PartDesignSketchFeaturesMixin:
             # Reads the tree back: the volume says the material is there, and only
             # the tree says WHERE in the history it went.
             note += self._verify_insertion(part, body, [pad], insert)
+        pad_warnings: list[str] = []
+        if zero_material_delta:
+            note += " (zero_material_delta: valid buried pad kept inside existing solid)"
+            pad_warnings.append("zero_material_delta")
         msg = (f"Pad created: {span} ({direction}). Feature: '{pad.Name}'"
                f"{note}{append_note}")
         return success_result(
@@ -1262,7 +1280,9 @@ class PartDesignSketchFeaturesMixin:
                 "delta_mm3": gain,
                 "delta_volume_mm3": gain,
                 "flipped": bool(flipped),
+                "zero_material_delta": bool(zero_material_delta),
             },
+            warnings=pad_warnings,
             modified=True,
         )
 

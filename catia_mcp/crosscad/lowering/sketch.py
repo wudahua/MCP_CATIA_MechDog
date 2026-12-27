@@ -194,4 +194,5 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
     })
     ctx["sketch_frames"][nid] = frame
     ctx["sketch_datum_hints"][nid] = (node.get("ref") or {}).get("datum")
+    ctx.setdefault("sketch_offsets", {})[nid] = (node.get("ref") or {}).get("offset")
     return steps

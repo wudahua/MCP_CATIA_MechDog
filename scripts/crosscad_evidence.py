@@ -138,7 +138,10 @@ FIXTURES: list[dict[str, Any]] = [
         "rel_path": "conformance/valid/frame/F6_backface_sw_canonical_revTrue.ir.json",
         "source_cad": "solidworks",
         "name": "F6_backface_sw_canonical_revTrue.ir",
-        "baseline": _backface_baseline(),
+        # Per spec/UNITS_AND_FRAMES.md §3 (SW 2026 + Creo 10 verified):
+        # outward-offset backface (offset=-0.01, n_f=-Z, n_d=+Z -> product +0.01 > 0)
+        # keeps n_f, so reversed=true extrudes +Z (buried inside base_pad: 9.6e-5 m3, COG_z=0).
+        "baseline": _box_baseline(0.08, 0.06, 0.02, 0.0, 0.0, -0.01),
     },
     {
         "rel_path": "conformance/valid/frame/N1_sketchframe_aligned_revTrue.ir.json",
@@ -207,10 +210,16 @@ def main() -> int:
     date_tag = datetime.now(timezone.utc).strftime("%Y%m%d")
 
     try:
+        raw_records: list[dict[str, Any]] = []
         for fx in FIXTURES:
             fpath = cx_repo / fx["rel_path"]
             run = _run_fixture(srv, fpath, fx["baseline"], fx["name"].replace(".", "_"))
             cmp = run["cmp"]
+            warn_codes: list[str] = []
+            for w in (run["res"].get("data") or {}).get("warnings") or []:
+                code = w.get("code") if isinstance(w, dict) else str(w)
+                if code and code not in warn_codes:
+                    warn_codes.append(str(code))
             ev = {
                 "evidence_schema": "crosscad-evidence/1",
                 "fixture": fx["rel_path"],
@@ -228,7 +237,7 @@ def main() -> int:
                 "metrics": cmp["metrics"],
                 "baseline_sha256": None,
                 "gaps": [],
-                "warnings": [],
+                "warnings": warn_codes,
                 "run_at": datetime.now(timezone.utc).isoformat(),
                 "operator": "agent:antigravity@catia-b30",
                 "notes": "Analytic reference baseline (SI meters); final_reload verified on CATIA V5-6R2020 (B30 SP0).",
@@ -236,7 +245,30 @@ def main() -> int:
             out_name = f"{date_tag}-{fx['name']}-{fx['source_cad']}-catia.json"
             out_file = EVIDENCE_DIR / out_name
             out_file.write_text(json.dumps(ev, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(f"[EVIDENCE] {out_name} -> {cmp['verdict']} metrics={cmp['metrics']}")
+            actual = run["actual"]
+            bb = actual.get("tight_bbox_m") or {}
+            raw_records.append({
+                "fixture": fx["name"],
+                "source_cad": fx["source_cad"],
+                "verdict": cmp["verdict"],
+                "volume_m3": actual.get("volume_m3"),
+                "surface_area_m2": actual.get("surface_area_m2"),
+                "cog_m": actual.get("center_of_mass_m"),
+                "bbox_min_m": bb.get("min"),
+                "bbox_max_m": bb.get("max"),
+                "warnings": warn_codes,
+            })
+            print(f"[EVIDENCE] {out_name} -> {cmp['verdict']} warnings={warn_codes} metrics={cmp['metrics']}")
+
+        raw_path = OUT_DIR / "catia_b30_br03_raw_measurements.json"
+        raw_path.write_text(json.dumps({
+            "server": f"MCP_CATIA_MechDog {args.server_version}",
+            "cad_version": args.cad_version,
+            "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "records": raw_records,
+        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"[RAW_SAVED] {raw_path}")
 
         count, errors = verify_dir(EVIDENCE_DIR, repo_root=cx_repo)
         print(f"[VERIFY_DIR] count={count} errors={len(errors)}")

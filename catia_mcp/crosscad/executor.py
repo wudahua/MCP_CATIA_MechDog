@@ -497,6 +497,7 @@ def execute_ir(
     saved_path: str | None = None
     created_features: list[str] = []
     node_features: dict[str, str] = {}
+    runtime_warnings: list[dict[str, Any]] = list(plan.warnings)
     s0: dict[str, Any] = {}
     executed_steps = 0
 
@@ -525,14 +526,20 @@ def execute_ir(
             # Check volume sign expect if provided
             expect = step.get("expect") or {}
             dv = data.get("delta_volume_mm3")
-            if dv is not None and expect.get("delta_volume_sign") == "+" and float(dv) <= 0.0:
+            if data.get("zero_material_delta") is True and expect.get("allow_zero_delta") is True:
+                runtime_warnings.append({
+                    "code": "zero_material_delta",
+                    "node_id": step["node_id"],
+                    "message": "Buried boss updated cleanly inside existing solid with zero net volume delta.",
+                })
+            elif dv is not None and expect.get("delta_volume_sign") == "+" and float(dv) <= 0.0:
                 raise CodedError(
                     f"Node '{step['node_id']}' expected positive volume delta, got {dv}.",
                     code="ZERO_MATERIAL",
                     stage="verify",
                     modified=True,
                 )
-            if dv is not None and expect.get("delta_volume_sign") == "-" and float(dv) >= 0.0:
+            elif dv is not None and expect.get("delta_volume_sign") == "-" and float(dv) >= 0.0:
                 raise CodedError(
                     f"Node '{step['node_id']}' expected negative volume delta, got {dv}.",
                     code="ZERO_MATERIAL",
@@ -594,7 +601,7 @@ def execute_ir(
             "errors": [],
             "gaps": plan.gaps,
             "compatibility": plan.compatibility,
-            "warnings": plan.warnings,
+            "warnings": runtime_warnings,
             "node_features": node_features,
             "verify": verify,
             "transfer_tier": plan.transfer_tier,

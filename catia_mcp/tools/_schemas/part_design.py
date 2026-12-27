@@ -239,6 +239,15 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                             "Pass false in CrossCAD-IR paths so direction stays strictly deterministic."
                         ),
                     },
+                    "allow_zero_delta": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Keep a valid pad that updates cleanly inside existing solid material "
+                            "(zero net volume delta, emitting warning 'zero_material_delta'). "
+                            "Used by CrossCAD-IR canonical_datum buried-boss semantics (SW-08 F6)."
+                        ),
+                    },
                     "symmetric": {
                         "type": "boolean",
                         "description": (

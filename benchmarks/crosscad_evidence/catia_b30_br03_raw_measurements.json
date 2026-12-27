@@ -1,0 +1,264 @@
+{
+  "server": "MCP_CATIA_MechDog 1.0.1",
+  "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+  "crosscad_ir_package": "1.2.0",
+  "generated_at": "2026-12-27T07:01:48.405529+00:00",
+  "records": [
+    {
+      "fixture": "dual_verified_plate",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 9.43905753e-05,
+      "surface_area_m2": 0.015641623799999997,
+      "cog_m": [
+        -0.00034889999999999997,
+        -1.2e-05,
+        0.01
+      ],
+      "bbox_min_m": [
+        -0.04,
+        -0.03,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.03,
+        0.02
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "F1_creo_sketchframe_flipped_revFalse.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        0.0,
+        -0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.02,
+        -0.02
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.02,
+        0.0
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "F2_creo_sketchframe_flipped_revTrue.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        0.0,
+        0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.02,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.02,
+        0.02
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "F3_sw_canonical_flipped_revFalse.ir",
+      "source_cad": "solidworks",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        0.0,
+        0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.02,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.02,
+        0.02
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "F4_control_normal_revFalse.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        0.0,
+        0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.02,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.02,
+        0.02
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "F5_backface_creo_sketchframe_revFalse.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 0.00010200000000000001,
+      "surface_area_m2": 0.016399999999999998,
+      "cog_m": [
+        0.0,
+        0.0,
+        -0.0010294000000000002
+      ],
+      "bbox_min_m": [
+        -0.04,
+        -0.03,
+        -0.025
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.03,
+        0.01
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "F6_backface_sw_canonical_revTrue.ir",
+      "source_cad": "solidworks",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 9.6e-05,
+      "surface_area_m2": 0.0152,
+      "cog_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bbox_min_m": [
+        -0.04,
+        -0.03,
+        -0.01
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.03,
+        0.01
+      ],
+      "warnings": [
+        "CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT",
+        "zero_material_delta"
+      ]
+    },
+    {
+      "fixture": "N1_sketchframe_aligned_revTrue.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        0.005,
+        -0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.015,
+        -0.02
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.025,
+        0.0
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "N2_canonical_aligned_revFalse.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        0.005,
+        0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.015,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.025,
+        0.02
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "N3_canonical_aligned_revTrue.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        0.005,
+        -0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.015,
+        -0.02
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.025,
+        0.0
+      ],
+      "warnings": []
+    },
+    {
+      "fixture": "N4_canonical_flipped_revTrue.ir",
+      "source_cad": "hand_authored",
+      "verdict": "PASS_CORE_STRICT",
+      "volume_m3": 4.8e-05,
+      "surface_area_m2": 0.008799999999999999,
+      "cog_m": [
+        0.01,
+        -0.005,
+        -0.01
+      ],
+      "bbox_min_m": [
+        -0.02,
+        -0.025,
+        -0.02
+      ],
+      "bbox_max_m": [
+        0.04,
+        0.015,
+        0.0
+      ],
+      "warnings": []
+    }
+  ]
+}

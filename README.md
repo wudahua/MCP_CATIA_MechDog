@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.0.0
+# MCP_CATIA_MechDog 1.0.1
 
-![version](https://img.shields.io/badge/version-1.0.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.0.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.0.0 GA**（2026-12-27 MAJOR，公开工具 **172** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：完成 **`CrossCAD-IR@v1.2.0`** 对接 **Phase 0–4 全闭环（`CA-01`~`CA-10`）** — `catia_server_info.crosscad.conformance_level` 正式升至 **`L3`**（Profile 1.2.0 38 节点冻结，`GAP_UNSUPPORTED_NODE_V1` 对齐）；落地 5 级确定性装配配合管线（`0=fix/lock → 1=concentric/coaxial → 2=coincident/contact → 3=distance/offset/parallel/perpendicular → 4=angle/tangent` 含失败阶段回滚）、**11 份**通过 `crosscad_ir.evidence.verify_dir()` 零误差校验的 `crosscad-evidence/1` L3 实机证据（`dual_verified_plate` + 全部 10 件 BR-03 `F1`~`F6` / `N1`~`N4` **`11/11 PASS_CORE_STRICT`**），以及 B30 SP0 `3σ` 重复性噪声标定。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.0.0)
+当前正式版 **1.0.1**（2026-12-27 PATCH，公开工具 **172** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：修复 `CrossCAD-IR` PR #9 评审指出的 **`canonical_datum` 外偏移背面分叉规则**（`spec/UNITS_AND_FRAMES.md` §3，`SW-08 F6` 实测对齐 SW 2026 / Creo 10 为内埋 `9.6e-5 m³`、`COG_z = 0.0 m`，附告警 `["CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT", "zero_material_delta"]`）；同步重跑 B30 SP0 全部 **11/11** L3 证据（`verify_dir` 0 误差）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.0.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

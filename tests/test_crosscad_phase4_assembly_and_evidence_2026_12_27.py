@@ -149,7 +149,11 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
         assert doc["verify_mode"] == "final_reload"
         assert doc["link"]["target_cad"] == "catia"
         assert doc["target"]["crosscad_ir_package"] == "1.2.0"
+        assert doc["target"]["server"] == "MCP_CATIA_MechDog 1.0.1"
         assert doc["result"] == "PASS_CORE_STRICT"
+        if "F6_backface_sw_canonical_revTrue" in f.name:
+            assert "CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT" in doc["warnings"]
+            assert "zero_material_delta" in doc["warnings"]
 
     if CROSSCAD_REPO.is_dir():
         count, errors = verify_dir(EVIDENCE_DIR, repo_root=CROSSCAD_REPO)
@@ -170,3 +174,31 @@ def test_server_info_reports_l3_conformance() -> None:
     res = diag._server_info_tool()
     assert res["ok"] is True
     assert res["data"]["crosscad"]["conformance_level"] == "L3"
+
+
+def test_resolve_extrude_direction_br03_backface_bifurcation() -> None:
+    from catia_mcp.crosscad.units import resolve_extrude_direction
+
+    aligned = {"origin": [0, 0, 0], "xdir": [1, 0, 0], "ydir": [0, 1, 0]}
+    flipped = {"origin": [0, 0, 0], "xdir": [1, 0, 0], "ydir": [0, -1, 0]}
+
+    # F3: zero offset, canonical_datum, flipped, rev=False -> +Z, no warning
+    w, d, warns = resolve_extrude_direction(flipped, "canonical_datum", False, datum_hint="front", offset_m=None)
+    assert w == (0.0, 0.0, 1.0) and d == "reverse" and warns == []
+
+    # F5: offset=-0.01, sketch_frame, flipped, rev=False -> -Z outward, no warning
+    w, d, warns = resolve_extrude_direction(flipped, "sketch_frame", False, datum_hint="front", offset_m=-0.01)
+    assert w == (0.0, 0.0, -1.0) and d == "normal" and warns == []
+
+    # F6: offset=-0.01, canonical_datum, flipped, rev=True -> +Z buried + warning
+    w, d, warns = resolve_extrude_direction(flipped, "canonical_datum", True, datum_hint="front", offset_m=-0.01)
+    assert w == (0.0, 0.0, 1.0) and d == "reverse"
+    assert warns == ["CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT"]
+
+    # N1: aligned, sketch_frame, rev=True -> -Z
+    w, d, warns = resolve_extrude_direction(aligned, "sketch_frame", True, datum_hint="front", offset_m=0.0)
+    assert w == (0.0, 0.0, -1.0) and d == "reverse" and warns == []
+
+    # N4: flipped, canonical_datum, zero offset, rev=True -> -Z
+    w, d, warns = resolve_extrude_direction(flipped, "canonical_datum", True, datum_hint="front", offset_m=0.0)
+    assert w == (0.0, 0.0, -1.0) and d == "normal" and warns == []
