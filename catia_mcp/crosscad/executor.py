@@ -175,7 +175,8 @@ def _measure_tight_bbox_mm(tool_router: dict[str, Any]) -> dict[str, Any] | None
         )
         if not r.get("ok", True):
             return None
-        box = (r.get("data") or {}).get("box")
+        data = r.get("data") or {}
+        box = data.get("box")
         if (
             isinstance(box, dict)
             and isinstance(box.get("min"), dict)
@@ -183,10 +184,26 @@ def _measure_tight_bbox_mm(tool_router: dict[str, Any]) -> dict[str, Any] | None
         ):
             mn = box["min"]
             mx = box["max"]
-            return {
-                "min": {"x": float(mn["x"]), "y": float(mn["y"]), "z": float(mn["z"])},
-                "max": {"x": float(mx["x"]), "y": float(mx["y"]), "z": float(mx["z"])},
-            }
+            out_min = {"x": float(mn["x"]), "y": float(mn["y"]), "z": float(mn["z"])}
+            out_max = {"x": float(mx["x"]), "y": float(mx["y"]), "z": float(mx["z"])}
+            # On multi-feature solids, CATIA's tip_feature reference can measure only
+            # the last feature (e.g. F5 back_boss) instead of the whole body. Since a
+            # solid always contains its own STL mesh, take the outer hull when mesh
+            # bounds exist (exact on curved solids covered by tip_feature AND exact on
+            # planar multi-feature bosses where tip_feature under-reports).
+            mchk = data.get("cross_checked_against_mesh") or {}
+            m_low = mchk.get("mesh_min")
+            m_high = mchk.get("mesh_max")
+            if (
+                isinstance(m_low, (list, tuple))
+                and len(m_low) == 3
+                and isinstance(m_high, (list, tuple))
+                and len(m_high) == 3
+            ):
+                for i, ax in enumerate("xyz"):
+                    out_min[ax] = min(out_min[ax], float(m_low[i]))
+                    out_max[ax] = max(out_max[ax], float(m_high[i]))
+            return {"min": out_min, "max": out_max}
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -212,6 +229,200 @@ def _rollback_features(part: Any, created_names: list[str]) -> None:
         part.Update()
     except Exception:  # noqa: BLE001
         pass
+
+
+def _resolve_step_refs(obj: Any, step_outputs: dict[str, dict[str, Any]]) -> Any:
+    """Resolve simple ``$step_id.data.field`` references emitted by assembly lowering."""
+    if isinstance(obj, str) and obj.startswith("$") and "." in obj:
+        parts = obj[1:].split(".")
+        sid = parts[0]
+        cur: Any = step_outputs.get(sid)
+        for key in parts[1:]:
+            if isinstance(cur, dict) and key in cur:
+                cur = cur[key]
+            else:
+                return obj
+        return cur
+    if isinstance(obj, dict):
+        return {k: _resolve_step_refs(v, step_outputs) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_resolve_step_refs(v, step_outputs) for v in obj]
+    return obj
+
+
+def _rollback_constraints(product: Any, count_before: int) -> int:
+    """Remove constraints added beyond ``count_before`` and re-update the product."""
+    removed = 0
+    try:
+        csts = product.Connections("CATIAConstraints")
+        while int(csts.Count) > count_before:
+            csts.Remove(int(csts.Count))
+            removed += 1
+        product.Update()
+    except Exception:  # noqa: BLE001
+        pass
+    return removed
+
+
+def _execute_assembly_ir(
+    conn: Any,
+    tool_router: dict[str, Any],
+    plan: Any,
+    *,
+    create_part: bool,
+    keep_open: bool,
+    save_path_arg: Any,
+    model_name: Any,
+) -> dict[str, Any]:
+    """Execute an assembly CrossCAD-IR graph with 4-stage mate solving & stage rollback."""
+    conn.ensure_connected()
+    doc = None
+    product = None
+    step_outputs: dict[str, dict[str, Any]] = {}
+    node_features: dict[str, str] = {}
+    executed_steps = 0
+    stage_results: list[dict[str, Any]] = []
+    current_stage: int | None = None
+    stage_csts_before = 0
+    rolled_back = 0
+
+    try:
+        if create_part:
+            _invoke_tool(tool_router, "catia_new_product", {})
+        doc = conn.active_document
+        product = doc.Product
+
+        non_mate_steps = [s for s in plan.steps if s["tool"] != "catia_add_assembly_constraint"]
+        mate_steps = [s for s in plan.steps if s["tool"] == "catia_add_assembly_constraint"]
+
+        for step in non_mate_steps:
+            resolved_args = _resolve_step_refs(dict(step["args"]), step_outputs)
+            res = _invoke_tool(tool_router, step["tool"], resolved_args)
+            if not res.get("ok", True):
+                raise CodedError(
+                    str(res.get("message") or f"Step '{step['id']}' failed"),
+                    code=str(res.get("code") or "EXECUTION_ERROR"),
+                    stage="execute",
+                    modified=True,
+                )
+            step_outputs[step["id"]] = res
+            executed_steps += 1
+            data = res.get("data") or {}
+            cname = data.get("component") or data.get("instance_name")
+            if cname:
+                node_features[step["node_id"]] = str(cname)
+
+        for stage in (0, 1, 2, 3, 4):
+            batch = [s for s in mate_steps if int(s.get("mate_stage", 4)) == stage]
+            if not batch:
+                continue
+            current_stage = stage
+            try:
+                stage_csts_before = int(product.Connections("CATIAConstraints").Count)
+            except Exception:  # noqa: BLE001
+                stage_csts_before = 0
+            applied_in_stage = 0
+            for step in batch:
+                resolved_args = _resolve_step_refs(dict(step["args"]), step_outputs)
+                res = _invoke_tool(tool_router, step["tool"], resolved_args)
+                if not res.get("ok", True):
+                    raise CodedError(
+                        str(res.get("message") or f"Mate '{step['id']}' failed in stage {stage}"),
+                        code=str(res.get("code") or "MATE_STAGE_FAILED"),
+                        stage="execute",
+                        modified=True,
+                    )
+                status = (res.get("data") or {}).get("status")
+                if status is not None and int(status) != 0:
+                    raise CodedError(
+                        f"Mate '{step['id']}' solved with non-zero Status={status} in stage {stage}.",
+                        code="MATE_STATUS_NONZERO",
+                        stage="execute",
+                        modified=True,
+                    )
+                step_outputs[step["id"]] = res
+                executed_steps += 1
+                applied_in_stage += 1
+                cname = (res.get("data") or {}).get("name") or step["id"]
+                node_features[step["node_id"]] = str(cname)
+            stage_results.append({"stage": stage, "applied": applied_in_stage, "status": "ok"})
+            current_stage = None
+
+        saved_path: str | None = None
+        if save_path_arg:
+            target = Path(str(save_path_arg)).expanduser().resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            saved_path = str(target)
+            _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
+
+        return success_result(
+            "catia_execute_ir",
+            f"Assembly CrossCAD-IR executed ({executed_steps} step(s), {len(stage_results)} mate stage(s)).",
+            data={
+                "status": "succeeded",
+                "native_called": True,
+                "document_type": "assembly",
+                "executed_steps": executed_steps,
+                "mate_stages": stage_results,
+                "schema_version": plan.schema_version,
+                "profile_version": plan.profile_version,
+                "errors": [],
+                "gaps": plan.gaps,
+                "compatibility": plan.compatibility,
+                "warnings": plan.warnings,
+                "node_features": node_features,
+                "transfer_tier": plan.transfer_tier,
+                "model_path": saved_path,
+            },
+            modified=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        orig_code = getattr(exc, "code", "COM_ERROR")
+        if product is not None and current_stage is not None:
+            rolled_back = _rollback_constraints(product, stage_csts_before)
+            stage_results.append({
+                "stage": current_stage,
+                "status": "rolled_back",
+                "rolled_back_constraints": rolled_back,
+            })
+        document_discarded = False
+        if doc is not None and create_part and not keep_open and not save_path_arg:
+            try:
+                doc.Close()
+                document_discarded = True
+                doc = None
+            except Exception:  # noqa: BLE001
+                pass
+        return {
+            "ok": False,
+            "code": str(orig_code),
+            "tool": "catia_execute_ir",
+            "modified": not document_discarded,
+            "message": str(exc),
+            "data": {
+                "status": "failed",
+                "native_called": True,
+                "document_type": "assembly",
+                "executed_steps": executed_steps,
+                "failed_stage": current_stage,
+                "rolled_back_constraints": rolled_back,
+                "mate_stages": stage_results,
+                "errors": [{"code": str(orig_code), "message": str(exc)}],
+                "gaps": plan.gaps,
+                "compatibility": plan.compatibility,
+                "warnings": plan.warnings,
+                "node_features": node_features,
+                "document_discarded": document_discarded,
+                "transfer_tier": plan.transfer_tier,
+                "model_path": None,
+            },
+        }
+    finally:
+        if not keep_open and doc is not None and not save_path_arg:
+            try:
+                doc.Close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def execute_ir(
@@ -263,6 +474,21 @@ def execute_ir(
             ),
             "data": data,
         }
+
+    is_assembly = any(
+        isinstance(n, dict) and n.get("type") in ("component", "mate")
+        for n in (graph.get("nodes") or [])
+    )
+    if is_assembly:
+        return _execute_assembly_ir(
+            conn,
+            tool_router,
+            plan,
+            create_part=create_part,
+            keep_open=keep_open,
+            save_path_arg=save_path_arg,
+            model_name=model_name,
+        )
 
     conn.ensure_connected()
     doc = None
@@ -330,6 +556,11 @@ def execute_ir(
             doc = conn.active_document
             part = conn.get_active_part()
             reloaded = True
+        elif save_path_arg:
+            target = Path(str(save_path_arg)).expanduser().resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            saved_path = str(target)
+            _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
 
         inertia = _invoke_tool(tool_router, "catia_get_inertia", {}).get("data") or {}
         tight_bbox = _measure_tight_bbox_mm(tool_router)

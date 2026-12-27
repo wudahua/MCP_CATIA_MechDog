@@ -1,0 +1,32 @@
+{
+  "evidence_schema": "crosscad-evidence/1",
+  "fixture": "conformance/valid/frame/F3_sw_canonical_flipped_revFalse.ir.json",
+  "fixture_sha256": "447327d3c09c8ef62f8f823cb0f5fcb4b9ba37e848ac0f344653f3dc6e38d325",
+  "link": {
+    "source_cad": "solidworks",
+    "target_cad": "catia"
+  },
+  "target": {
+    "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+    "server": "MCP_CATIA_MechDog 1.0.0",
+    "crosscad_ir_package": "1.2.0"
+  },
+  "level": "L3",
+  "verify_mode": "final_reload",
+  "transfer_tier": "feature",
+  "result": "PASS_CORE_STRICT",
+  "metrics": {
+    "volume_rel": 1.4117215787571674e-16,
+    "surface_area_rel": 1.9712766772463715e-16,
+    "bbox_abs_m": 3.469446951953614e-18,
+    "cg_dist_m": 0.0,
+    "principal_inertia_rel": null,
+    "principal_axis_deg": null
+  },
+  "baseline_sha256": null,
+  "gaps": [],
+  "warnings": [],
+  "run_at": "2026-12-27T06:24:43.294546+00:00",
+  "operator": "agent:antigravity@catia-b30",
+  "notes": "Analytic reference baseline (SI meters); final_reload verified on CATIA V5-6R2020 (B30 SP0)."
+}

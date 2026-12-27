@@ -247,9 +247,24 @@ def _build_baseline_from_tools(tool_router: dict[str, Any] | None) -> dict[str, 
     tight_bbox: dict[str, Any] | None = None
     ext_res = _invoke_tool(tool_router, "catia_get_extreme_point", {"axis": "all", "tolerance_mm": 0.001})
     if ext_res and ext_res.get("ok", True):
-        box = (ext_res.get("data") or {}).get("box")
+        ext_data = ext_res.get("data") or {}
+        box = ext_data.get("box")
         if isinstance(box, dict) and isinstance(box.get("min"), dict) and isinstance(box.get("max"), dict):
-            tight_bbox = {"min": box["min"], "max": box["max"]}
+            out_min = {ax: float(box["min"][ax]) for ax in "xyz"}
+            out_max = {ax: float(box["max"][ax]) for ax in "xyz"}
+            mchk = ext_data.get("cross_checked_against_mesh") or {}
+            m_low = mchk.get("mesh_min")
+            m_high = mchk.get("mesh_max")
+            if (
+                isinstance(m_low, (list, tuple))
+                and len(m_low) == 3
+                and isinstance(m_high, (list, tuple))
+                and len(m_high) == 3
+            ):
+                for i, ax in enumerate("xyz"):
+                    out_min[ax] = min(out_min[ax], float(m_low[i]))
+                    out_max[ax] = max(out_max[ax], float(m_high[i]))
+            tight_bbox = {"min": out_min, "max": out_max}
     return catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox, source_cad="catia")
 
 

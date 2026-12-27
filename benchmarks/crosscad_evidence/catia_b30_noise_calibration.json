@@ -1,0 +1,139 @@
+{
+  "status": "calibrated_catia_b30_sp0",
+  "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+  "server": "MCP_CATIA_MechDog 1.0.0",
+  "calibrated_at": "2026-12-27T06:20:12.125699+00:00",
+  "multiplier": 3.0,
+  "repeats_per_fixture": 3,
+  "fixtures": [
+    "dual_verified_plate",
+    "F1_creo_sketchframe_flipped_revFalse.ir",
+    "F5_backface_creo_sketchframe_revFalse.ir"
+  ],
+  "noise_floor": {
+    "volume_rel": 8.277358772103973e-10,
+    "surface_area_rel": 5.226018694144537e-09,
+    "bbox_abs_m": 6.3606527452482924e-18,
+    "cg_dist_m": 4.4048526675142137e-08
+  },
+  "runs": [
+    {
+      "fixture": "dual_verified_plate",
+      "rep": 1,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 4.5149238913929356e-10,
+        "surface_area_rel": 2.8505556961533037e-09,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 2.4576090510508375e-08,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "dual_verified_plate",
+      "rep": 2,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 4.5149238913929356e-10,
+        "surface_area_rel": 2.8505556961533037e-09,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 2.4576090510508375e-08,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "dual_verified_plate",
+      "rep": 3,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 4.5149238913929356e-10,
+        "surface_area_rel": 2.8505556961533037e-09,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 2.4576090510508375e-08,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "F1_creo_sketchframe_flipped_revFalse.ir",
+      "rep": 1,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 1.4117215787571674e-16,
+        "surface_area_rel": 1.9712766772463715e-16,
+        "bbox_abs_m": 3.469446951953614e-18,
+        "cg_dist_m": 0.0,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "F1_creo_sketchframe_flipped_revFalse.ir",
+      "rep": 2,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 1.4117215787571674e-16,
+        "surface_area_rel": 1.9712766772463715e-16,
+        "bbox_abs_m": 3.469446951953614e-18,
+        "cg_dist_m": 0.0,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "F1_creo_sketchframe_flipped_revFalse.ir",
+      "rep": 3,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 1.4117215787571674e-16,
+        "surface_area_rel": 1.9712766772463715e-16,
+        "bbox_abs_m": 3.469446951953614e-18,
+        "cg_dist_m": 0.0,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "F5_backface_creo_sketchframe_revFalse.ir",
+      "rep": 1,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 2.6573582658958447e-16,
+        "surface_area_rel": 0.0,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 1.1764705882448892e-08,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "F5_backface_creo_sketchframe_revFalse.ir",
+      "rep": 2,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 2.6573582658958447e-16,
+        "surface_area_rel": 0.0,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 1.1764705882448892e-08,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    },
+    {
+      "fixture": "F5_backface_creo_sketchframe_revFalse.ir",
+      "rep": 3,
+      "verdict": "PASS_CORE_STRICT",
+      "metrics": {
+        "volume_rel": 2.6573582658958447e-16,
+        "surface_area_rel": 0.0,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 1.1764705882448892e-08,
+        "principal_inertia_rel": null,
+        "principal_axis_deg": null
+      }
+    }
+  ],
+  "crosscad_ir_package": "1.2.0"
+}

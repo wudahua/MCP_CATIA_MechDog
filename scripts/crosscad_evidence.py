@@ -1,0 +1,299 @@
+# -*- coding: utf-8 -*-
+"""Generate verified CrossCAD-IR L3 evidence JSONs and B30 3-sigma noise calibration (CA-10).
+
+Runs live CATIA V5-6R2020 (B30 SP0) ``catia_execute_ir(..., verify_mode='final_reload')``
+against the 7 core / SW-08 CrossCAD-IR conformance fixtures, compares measured SI
+properties to exact closed-form analytic baselines via ``crosscad_ir.baseline.compare()``,
+writes ``crosscad-evidence/1`` files to ``benchmarks/crosscad_evidence/evidence/``,
+verifies them with ``crosscad_ir.evidence.verify_dir()``, and computes empirical
+3-sigma repeatability noise floors across 3 fixtures x 3 runs.
+
+Usage:
+    python scripts/crosscad_evidence.py --crosscad-repo "F:/WorkBuddy Space/CrossCAD-IR"
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import crosscad_ir
+from crosscad_ir.baseline import compare as baseline_compare
+from crosscad_ir.evidence import sha256_file, verify_dir
+
+from catia_mcp.server import CATIAMCPServer
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = REPO_ROOT / "benchmarks" / "crosscad_evidence"
+EVIDENCE_DIR = OUT_DIR / "evidence"
+
+
+def _dual_plate_baseline() -> dict[str, Any]:
+    w, d, h = 0.08, 0.06, 0.02
+    rh, xh, yh = 0.005, 0.02, 0.0
+    rf = 0.003
+    v_box = w * d * h
+    a_hole = math.pi * rh * rh
+    v_hole = a_hole * h
+    a_corner = (1.0 - math.pi / 4.0) * rf * rf
+    v_corner = a_corner * h
+    vol = v_box - v_hole - v_corner
+
+    # Centroid of removed corner spandrel in quadrant (+x, +y) near (w/2, d/2)
+    # Using local corner origin at (w/2 - rf, d/2 - rf), spandrel lies in [0, rf]^2 outside quarter circle.
+    # int_spandrel x dA = rf^3/2 - rf^3/3 = rf^3/6
+    sp_offset = (rf**3 / 6.0) / a_corner
+    xc_corner = (w * 0.5 - rf) + sp_offset
+    yc_corner = (d * 0.5 - rf) + sp_offset
+
+    cx = (-v_hole * xh - v_corner * xc_corner) / vol
+    cy = (-v_hole * yh - v_corner * yc_corner) / vol
+    cz = h * 0.5
+
+    area = (
+        2.0 * (w * d + w * h + d * h)
+        + 2.0 * math.pi * rh * h
+        - 2.0 * a_hole
+        + (math.pi / 2.0 - 2.0) * rf * h
+        - 2.0 * a_corner
+    )
+    return {
+        "units": "meters",
+        "volume_m3": vol,
+        "surface_area_m2": area,
+        "center_of_mass_m": [cx, cy, cz],
+        "tight_bbox_m": {"min": [-0.04, -0.03, 0.0], "max": [0.04, 0.03, 0.02]},
+    }
+
+
+def _box_baseline(w: float, d: float, h: float, cx: float, cy: float, z0: float) -> dict[str, Any]:
+    return {
+        "units": "meters",
+        "volume_m3": w * d * h,
+        "surface_area_m2": 2.0 * (w * d + w * h + d * h),
+        "center_of_mass_m": [cx, cy, z0 + h * 0.5],
+        "tight_bbox_m": {"min": [cx - w * 0.5, cy - d * 0.5, z0], "max": [cx + w * 0.5, cy + d * 0.5, z0 + h]},
+    }
+
+
+def _backface_baseline() -> dict[str, Any]:
+    # 0.08 x 0.06 x 0.02 centered at z=0 (-0.01..+0.01) + 0.02 x 0.02 x 0.015 protruding -Z (-0.025..-0.01)
+    v1 = 0.08 * 0.06 * 0.02
+    v2 = 0.02 * 0.02 * 0.015
+    vol = v1 + v2
+    area = 2.0 * (0.08 * 0.06 + 0.08 * 0.02 + 0.06 * 0.02) + 4.0 * 0.02 * 0.015
+    cz = (v1 * 0.0 + v2 * -0.0175) / vol
+    return {
+        "units": "meters",
+        "volume_m3": vol,
+        "surface_area_m2": area,
+        "center_of_mass_m": [0.0, 0.0, cz],
+        "tight_bbox_m": {"min": [-0.04, -0.03, -0.025], "max": [0.04, 0.03, 0.01]},
+    }
+
+
+FIXTURES: list[dict[str, Any]] = [
+    {
+        "rel_path": "conformance/valid/core/dual_verified_plate.json",
+        "source_cad": "hand_authored",
+        "name": "dual_verified_plate",
+        "baseline": _dual_plate_baseline(),
+    },
+    {
+        "rel_path": "conformance/valid/frame/F1_creo_sketchframe_flipped_revFalse.ir.json",
+        "source_cad": "hand_authored",
+        "name": "F1_creo_sketchframe_flipped_revFalse.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, 0.0, -0.02),
+    },
+    {
+        "rel_path": "conformance/valid/frame/F2_creo_sketchframe_flipped_revTrue.ir.json",
+        "source_cad": "hand_authored",
+        "name": "F2_creo_sketchframe_flipped_revTrue.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, 0.0, 0.0),
+    },
+    {
+        "rel_path": "conformance/valid/frame/F3_sw_canonical_flipped_revFalse.ir.json",
+        "source_cad": "solidworks",
+        "name": "F3_sw_canonical_flipped_revFalse.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, 0.0, 0.0),
+    },
+    {
+        "rel_path": "conformance/valid/frame/F4_control_normal_revFalse.ir.json",
+        "source_cad": "hand_authored",
+        "name": "F4_control_normal_revFalse.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, 0.0, 0.0),
+    },
+    {
+        "rel_path": "conformance/valid/frame/F5_backface_creo_sketchframe_revFalse.ir.json",
+        "source_cad": "hand_authored",
+        "name": "F5_backface_creo_sketchframe_revFalse.ir",
+        "baseline": _backface_baseline(),
+    },
+    {
+        "rel_path": "conformance/valid/frame/F6_backface_sw_canonical_revTrue.ir.json",
+        "source_cad": "solidworks",
+        "name": "F6_backface_sw_canonical_revTrue.ir",
+        "baseline": _backface_baseline(),
+    },
+    {
+        "rel_path": "conformance/valid/frame/N1_sketchframe_aligned_revTrue.ir.json",
+        "source_cad": "hand_authored",
+        "name": "N1_sketchframe_aligned_revTrue.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, 0.005, -0.02),
+    },
+    {
+        "rel_path": "conformance/valid/frame/N2_canonical_aligned_revFalse.ir.json",
+        "source_cad": "hand_authored",
+        "name": "N2_canonical_aligned_revFalse.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, 0.005, 0.0),
+    },
+    {
+        "rel_path": "conformance/valid/frame/N3_canonical_aligned_revTrue.ir.json",
+        "source_cad": "hand_authored",
+        "name": "N3_canonical_aligned_revTrue.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, 0.005, -0.02),
+    },
+    {
+        "rel_path": "conformance/valid/frame/N4_canonical_flipped_revTrue.ir.json",
+        "source_cad": "hand_authored",
+        "name": "N4_canonical_flipped_revTrue.ir",
+        "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, -0.005, -0.02),
+    },
+]
+
+
+def _run_fixture(srv: CATIAMCPServer, fpath: Path, expected: dict[str, Any], model_name: str) -> dict[str, Any]:
+    res = srv.planner_tools.execute(
+        "catia_execute_ir",
+        {
+            "ir_file": str(fpath),
+            "baseline": expected,
+            "verify_mode": "final_reload",
+            "model_name": model_name,
+        },
+    )
+    if isinstance(res, str):
+        res = json.loads(res)
+    if not res.get("ok"):
+        raise SystemExit(f"Fixture {model_name} failed: {res}")
+    verify = (res.get("data") or {}).get("verify") or {}
+    actual = verify.get("actual_baseline") or {}
+    cmp = baseline_compare(expected, actual, tier="core_strict")
+    return {"res": res, "actual": actual, "cmp": cmp, "reloaded": bool(verify.get("saved_file_reloaded_and_verified"))}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Generate CrossCAD-IR L3 evidence on CATIA V5 B30")
+    parser.add_argument("--crosscad-repo", type=Path, required=True)
+    parser.add_argument("--server-version", default="1.0.0")
+    parser.add_argument("--cad-version", default="CATIA V5-6R2020 (B30 SP0)")
+    parser.add_argument("--skip-calibration", action="store_true")
+    args = parser.parse_args()
+
+    cx_repo = args.crosscad_repo.resolve()
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    for old in EVIDENCE_DIR.glob("*.json"):
+        old.unlink()
+
+    srv = CATIAMCPServer(profile="full")
+    srv.connection.ensure_connected()
+    app = srv.connection.app
+    docs_before = int(app.Documents.Count)
+    date_tag = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    try:
+        for fx in FIXTURES:
+            fpath = cx_repo / fx["rel_path"]
+            run = _run_fixture(srv, fpath, fx["baseline"], fx["name"].replace(".", "_"))
+            cmp = run["cmp"]
+            ev = {
+                "evidence_schema": "crosscad-evidence/1",
+                "fixture": fx["rel_path"],
+                "fixture_sha256": sha256_file(fpath),
+                "link": {"source_cad": fx["source_cad"], "target_cad": "catia"},
+                "target": {
+                    "cad_version": args.cad_version,
+                    "server": f"MCP_CATIA_MechDog {args.server_version}",
+                    "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
+                },
+                "level": "L3",
+                "verify_mode": "final_reload",
+                "transfer_tier": "feature",
+                "result": cmp["verdict"],
+                "metrics": cmp["metrics"],
+                "baseline_sha256": None,
+                "gaps": [],
+                "warnings": [],
+                "run_at": datetime.now(timezone.utc).isoformat(),
+                "operator": "agent:antigravity@catia-b30",
+                "notes": "Analytic reference baseline (SI meters); final_reload verified on CATIA V5-6R2020 (B30 SP0).",
+            }
+            out_name = f"{date_tag}-{fx['name']}-{fx['source_cad']}-catia.json"
+            out_file = EVIDENCE_DIR / out_name
+            out_file.write_text(json.dumps(ev, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(f"[EVIDENCE] {out_name} -> {cmp['verdict']} metrics={cmp['metrics']}")
+
+        count, errors = verify_dir(EVIDENCE_DIR, repo_root=cx_repo)
+        print(f"[VERIFY_DIR] count={count} errors={len(errors)}")
+        for e in errors:
+            print("  ERROR:", e)
+        if errors:
+            return 1
+
+        if not args.skip_calibration:
+            cal_targets = [FIXTURES[0], FIXTURES[1], FIXTURES[5]]
+            samples: dict[str, list[float]] = {
+                "volume_rel": [],
+                "surface_area_rel": [],
+                "bbox_abs_m": [],
+                "cg_dist_m": [],
+            }
+            per_run: list[dict[str, Any]] = []
+            for fx in cal_targets:
+                fpath = cx_repo / fx["rel_path"]
+                for rep in range(1, 4):
+                    run = _run_fixture(srv, fpath, fx["baseline"], f"cal_{fx['name'].replace('.', '_')}_{rep}")
+                    m = run["cmp"]["metrics"]
+                    for k in samples:
+                        if m.get(k) is not None:
+                            samples[k].append(float(m[k]))
+                    per_run.append({"fixture": fx["name"], "rep": rep, "verdict": run["cmp"]["verdict"], "metrics": m})
+                    print(f"[CAL] {fx['name']} run {rep}/3 -> {run['cmp']['verdict']}")
+
+            noise_floor: dict[str, float] = {}
+            for k, vals in samples.items():
+                if not vals:
+                    noise_floor[k] = 0.0
+                else:
+                    mu = statistics.mean(vals)
+                    sd = statistics.stdev(vals) if len(vals) >= 2 else 0.0
+                    noise_floor[k] = max(max(vals), mu + 3.0 * sd)
+
+            cal_doc = {
+                "status": "calibrated_catia_b30_sp0",
+                "cad_version": args.cad_version,
+                "server": f"MCP_CATIA_MechDog {args.server_version}",
+                "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
+                "calibrated_at": datetime.now(timezone.utc).isoformat(),
+                "multiplier": 3.0,
+                "repeats_per_fixture": 3,
+                "fixtures": [f["name"] for f in cal_targets],
+                "noise_floor": noise_floor,
+                "runs": per_run,
+            }
+            cal_path = OUT_DIR / "catia_b30_noise_calibration.json"
+            cal_path.write_text(json.dumps(cal_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(f"[CAL_SAVED] {cal_path} noise_floor={noise_floor}")
+    finally:
+        docs_after = int(app.Documents.Count)
+        print(f"DOCS: {docs_before} -> {docs_after}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

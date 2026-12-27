@@ -94,6 +94,7 @@ def compile_ir_to_plan(
         "extrude_direction_basis": graph.get("extrude_direction_basis"),
     }
     steps: list[dict[str, Any]] = []
+    mate_steps: list[dict[str, Any]] = []
     compat: list[dict[str, Any]] = []
     prev_type: str | None = None
     partial_used = False
@@ -115,9 +116,25 @@ def compile_ir_to_plan(
                 "expect": {},
             })
         lowered = fn(node, ctx)
-        steps.extend(lowered)
-        compat.append({"node_id": nid, "type": ntype, "status": "compiled", "step_count": len(lowered)})
+        if ntype == "mate":
+            mate_steps.extend(lowered)
+            stage_nums = sorted({int(s.get("mate_stage", 4)) for s in lowered})
+            compat.append({
+                "node_id": nid,
+                "type": ntype,
+                "status": "compiled",
+                "step_count": len(lowered),
+                "mate_stage": stage_nums[0] if stage_nums else 4,
+            })
+        else:
+            steps.extend(lowered)
+            compat.append({"node_id": nid, "type": ntype, "status": "compiled", "step_count": len(lowered)})
         prev_type = ntype
+
+    # Sort lowered mate steps stably across the 4 deterministic solving stages (CA-06).
+    if mate_steps:
+        mate_steps.sort(key=lambda s: int(s.get("mate_stage", 4)))
+        steps.extend(mate_steps)
 
     return CompiledPlan(
         ok=len(gate["errors"]) == 0 and (len(gate["gaps"]) == 0 or allow_partial),

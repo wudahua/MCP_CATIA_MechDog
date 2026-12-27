@@ -2,6 +2,82 @@
 
 All notable changes to this project are documented here.
 
+## [1.0.0] — 2026-12-27 · CrossCAD-IR `v1.2.0` Phase 4 GA (5-stage mates, 11/11 L3 evidence & B30 `3σ` calibration)
+
+A MAJOR GA release completing the entire **CrossCAD-IR Phase 0–4** integration
+roadmap (`CA-01` through `CA-10`) and syncing to frozen **`crosscad-ir@v1.2.0`**
+(PR #8, commit `8ed7937`, Profile 1.2.0 / 38 nodes).
+**`catia_server_info.crosscad.conformance_level`** is now **`L3`**, backed by
+**11** `crosscad-evidence/1` real-machine records (`dual_verified_plate` + all
+10 BR-03 `F1`–`F6` & `N1`–`N4`) all achieving **`PASS_CORE_STRICT`**
+(`verify_dir` `11/11, 0 errors`). Public tools: **172** (14 modules).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. All files `< 3,500` lines
+(`document.py`: 3,432).
+
+### CrossCAD-IR `v1.2.0` Sync
+
+* **`pyproject.toml`**: Bumps dependency pin from `@v1.1.2` to
+  `crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.2.0`.
+* **`catia_mcp/crosscad/profile_gate.py`**: Removes redundant temporary
+  `_scan_edge_index` loop (now built into `crosscad_ir.validate()`), aligns
+  deferred/unsupported node GAP codes to `codes/codes.json`
+  **`GAP_UNSUPPORTED_NODE_V1`**, and notes frozen `v1.2.0` `surface_cut.side` /
+  `var_fillet` Option A semantics.
+* **Offline 38-fixture sweep**: `12/12` core/assembly/BR-03 frame fixtures pass
+  L1 & L2 (`gaps=[]`), `surface_cut_var_fillet.json` passes L1 and reports
+  `GAP_UNSUPPORTED_NODE_V1` at L2, and `23/23` invalid fixtures rejected at L1.
+
+### Deterministic Assembly Mate Pipeline (`CA-06`)
+
+* **`catia_mcp/crosscad/lowering/assembly.py` & `compiler.py`**:
+  - Aligns with CrossCAD-IR schema `mate_type` enums (`coincident → coincidence`,
+    `distance → offset`, `lock → fix`, `coaxial → concentric`).
+  - Orders mates deterministically across stages: `0 = fix/lock`,
+    `1 = concentric/coaxial`, `2 = coincident/contact`,
+    `3 = distance/offset/parallel/perpendicular`, `4 = angle/tangent/other`.
+  - Normalizes `concentric` cylindrical face elements (`kind="face" → "axis"`).
+* **`catia_mcp/crosscad/executor.py`**:
+  - Executes assembly IR graphs (`catia_new_product`, component placement with
+    `$step_id.data.component` resolution, staged mate solving with `Status==0`
+    checks, and per-stage constraint rollback on failure).
+  - Fixes `save_path` persistence when `verify_mode="memory"`.
+  - **Live B30 SP0 verification (`docs: 0 -> 0`)**: `BLOCK + misplaced PIN`
+    (`50, 40, 60` mm) solved via stages `0 (m_fix) → 1 (m_coax) → 2 (m_contact)`
+    to exact **`[0.0, 0.0, 20.0]` mm** (`det=1.0`, `orthogonality_error=0.0`).
+
+### Multi-Feature Tight Bounding Box Fix
+
+* **`catia_mcp/crosscad/{executor,exporter}.py`**: On multi-feature solids
+  (SW-08 `F5`/`F6`), `catia_get_extreme_point` cites `tip_feature` (only the last
+  boss `[-10,-10,-25]..[10,10,-10]`) while `cross_checked_against_mesh` carries
+  the full solid STL bounds (`[-40,-30,-25]..[40,30,10]`). Takes the component-wise
+  outer hull so both curved single-feature extremes and planar multi-feature
+  solids report the exact bounding box.
+
+### L3 Conformance Evidence & B30 `3σ` Noise Calibration (`CA-10`)
+
+* **`scripts/crosscad_evidence.py`**: Live B30 SP0 runner comparing
+  `final_reload` measurements against exact closed-form SI analytic baselines.
+* **`benchmarks/crosscad_evidence/evidence/`**: **11** verified
+  `crosscad-evidence/1` records (`dual_verified_plate` + all 10 BR-03
+  `F1`–`F6` & `N1`–`N4`; `hand_authored` vs `solidworks` `source_cad` matching
+  CrossCAD-IR PR #7/#8; `crosscad_ir_package: "1.2.0"`),
+  **`11/11 PASS_CORE_STRICT`**, `crosscad_ir.evidence.verify_dir()`
+  **`count=11, errors=0`**.
+* **`benchmarks/crosscad_evidence/catia_b30_noise_calibration.json`**: 3 fixtures
+  × 3 `final_reload` runs (`9/9 PASS_CORE_STRICT`), empirical `3σ` noise floors:
+  - `volume_rel`: `8.28e-10` (limit `1e-4`)
+  - `surface_area_rel`: `5.23e-09` (limit `1e-4`)
+  - `bbox_abs_m`: `6.36e-18` m (limit `1e-5` m)
+  - `cg_dist_m`: `4.40e-08` m (limit `1e-5` m)
+* **`catia_mcp/tools/diagnostics.py`**: Bumps
+  `catia_server_info.crosscad.conformance_level` from `"L2"` to `"L3"`.
+
+### Tests
+
+* Added `tests/test_crosscad_phase4_assembly_and_evidence_2026_12_27.py` and
+  updated `tests/test_crosscad_phase1_and_constraints_2026_12_27.py` (`L2 -> L3`).
+
 ## [0.13.0] — 2026-12-27 · CrossCAD-IR Phase 3 (`CA-07`, `catia_export_ir` #172 & bit-exact B30 roundtrip)
 
 A MINOR release completing **CrossCAD-IR Phase 3**: adds the deterministic

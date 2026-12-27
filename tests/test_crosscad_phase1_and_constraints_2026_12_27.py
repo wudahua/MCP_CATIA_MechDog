@@ -256,6 +256,27 @@ def test_crosscad_compiler_and_profile_gate_and_adapter_cli(tmp_path: Path):
     assert r_sm["compiled"] is False
     assert any(g["code"] == "GAP_NO_SHEET_METAL_GEOMETRY" for g in r_sm["gaps"])
 
+    # Profile 1.2 frozen nodes (surface_cut, var_fillet) emit GAP_UNSUPPORTED_NODE_V1 (codes.json)
+    v12_graph = {
+        "schema_version": "crosscad-ir/1.2",
+        "units": "meters",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": [
+            {"id": "b1", "type": "box", "width": 0.04, "depth": 0.04, "height": 0.02},
+            {
+                "id": "vf1",
+                "type": "var_fillet",
+                "edges": [{"near": [0.02, 0.02, 0.01]}],
+                "start_radius": 0.001,
+                "end_radius": 0.002,
+            },
+        ],
+    }
+    r_v12 = evaluate_fixture(v12_graph, level="L2")
+    assert r_v12["accepted"] is True
+    assert r_v12["compiled"] is False
+    assert all(g["code"] == "GAP_UNSUPPORTED_NODE_V1" for g in r_v12["gaps"])
+
 
 def test_catia_inertia_to_baseline_and_server_info():
     b = catia_inertia_to_baseline(
@@ -273,7 +294,7 @@ def test_catia_inertia_to_baseline_and_server_info():
     res = diag._server_info_tool()
     assert res["ok"] is True
     cx = res["data"]["crosscad"]
-    assert cx["conformance_level"] == "L2"
+    assert cx["conformance_level"] == "L3"
     assert cx["extensions_namespace"] == "catia"
     assert "1.1" in cx["profiles_supported"]
-    assert cx["package_version"] == "1.1.2"
+    assert cx["package_version"] == "1.2.0"

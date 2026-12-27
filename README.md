@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.13.0
+# MCP_CATIA_MechDog 1.0.0
 
-![version](https://img.shields.io/badge/version-0.13.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.0.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.13.0**（2026-12-27 MINOR，公开工具 **172** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：完成 **`CrossCAD-IR`** 对接 **Phase 3（`CA-07` 反向导出）** — 新增第 172 个工具 **`catia_export_ir`**（基于 CATScript `TypeName` / `GetAbsoluteAxisData` / 2D 草图坐标与 `GetPointsOnCurve` 边中点锚点直接导出，不依赖会话记录、绝不输出拓扑索引；写入前强制经 `crosscad_ir.validate()` 自检，支持裸 `.ir.json` 与 `crosscad-package/1` 包输出），B30 SP0 往返验证（`execute_ir` → `export_ir` → 重建）达成 `PASS_CORE_STRICT` 且 `docs: 0 -> 0`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.13.0)
+当前正式版 **1.0.0 GA**（2026-12-27 MAJOR，公开工具 **172** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：完成 **`CrossCAD-IR@v1.2.0`** 对接 **Phase 0–4 全闭环（`CA-01`~`CA-10`）** — `catia_server_info.crosscad.conformance_level` 正式升至 **`L3`**（Profile 1.2.0 38 节点冻结，`GAP_UNSUPPORTED_NODE_V1` 对齐）；落地 5 级确定性装配配合管线（`0=fix/lock → 1=concentric/coaxial → 2=coincident/contact → 3=distance/offset/parallel/perpendicular → 4=angle/tangent` 含失败阶段回滚）、**11 份**通过 `crosscad_ir.evidence.verify_dir()` 零误差校验的 `crosscad-evidence/1` L3 实机证据（`dual_verified_plate` + 全部 10 件 BR-03 `F1`~`F6` / `N1`~`N4` **`11/11 PASS_CORE_STRICT`**），以及 B30 SP0 `3σ` 重复性噪声标定。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.0.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
