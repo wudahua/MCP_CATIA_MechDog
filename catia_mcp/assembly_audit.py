@@ -403,20 +403,122 @@ def _point_to_mesh_dist_sq(p: Vec3, tris: list[Tri], boxes: list[Box3]) -> float
     return best
 
 
+def _unique_vertices_in_box(tris: list[Tri], box: Box3, limit: int = 256) -> list[Vec3]:
+    seen: set[tuple[int, int, int]] = set()
+    out: list[Vec3] = []
+    for tri in tris:
+        for p in tri:
+            if not _point_inside_box(p, box, eps=-1e-5):
+                continue
+            key = (round(p[0] * 1000.0), round(p[1] * 1000.0), round(p[2] * 1000.0))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(p)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def _segment_triangle_pierce_depth(p0: Vec3, p1: Vec3, tri: Tri, eps: float = 1e-6) -> float:
+    """Normal-projected penetration depth for a segment piercing a triangle."""
+    a, b, c = tri
+    seg = _sub(p1, p0)
+    e1 = _sub(b, a)
+    e2 = _sub(c, a)
+    h = _cross(seg, e2)
+    det = _dot(e1, h)
+    if abs(det) < 1e-12:
+        return 0.0
+    inv_det = 1.0 / det
+    s = _sub(p0, a)
+    u = inv_det * _dot(s, h)
+    if u < eps or u > 1.0 - eps:
+        return 0.0
+    q = _cross(s, e1)
+    v = inv_det * _dot(seg, q)
+    if v < eps or u + v > 1.0 - eps:
+        return 0.0
+    t = inv_det * _dot(e2, q)
+    if not (eps < t < 1.0 - eps):
+        return 0.0
+    normal = _cross(e1, e2)
+    nlen = math.sqrt(_dot(normal, normal))
+    if nlen < 1e-12:
+        return 0.0
+    normal = _scale(normal, 1.0 / nlen)
+    d0 = abs(_dot(_sub(p0, a), normal))
+    d1 = abs(_dot(_sub(p1, a), normal))
+    return min(d0, d1)
+
+
+def _estimate_penetration_depth_mm(
+    tris_a: list[Tri],
+    boxes_a: list[Box3],
+    whole_a: Box3,
+    tris_b: list[Tri],
+    boxes_b: list[Box3],
+    whole_b: Box3,
+    cand_a: list[int],
+    cand_b: list[int],
+) -> float:
+    """Estimate max surface penetration depth (mm) between two interfering meshes."""
+    best = 0.0
+    # 1. Vertices & centroids of A inside closed mesh B -> distance to surface B.
+    sub_a = [tris_a[i] for i in cand_a] if cand_a else tris_a
+    pts_a = _unique_vertices_in_box(sub_a, whole_b) + _sample_centroids(sub_a, limit=64)
+    for pt in pts_a:
+        if _point_inside_box(pt, whole_b, eps=-1e-5) and point_in_closed_mesh(pt, tris_b):
+            d = math.sqrt(max(0.0, _point_to_mesh_dist_sq(pt, tris_b, boxes_b)))
+            if d > best:
+                best = d
+    # 2. Symmetrically, vertices & centroids of B inside closed mesh A.
+    sub_b = [tris_b[i] for i in cand_b] if cand_b else tris_b
+    pts_b = _unique_vertices_in_box(sub_b, whole_a) + _sample_centroids(sub_b, limit=64)
+    for pt in pts_b:
+        if _point_inside_box(pt, whole_a, eps=-1e-5) and point_in_closed_mesh(pt, tris_a):
+            d = math.sqrt(max(0.0, _point_to_mesh_dist_sq(pt, tris_a, boxes_a)))
+            if d > best:
+                best = d
+    if best > 1e-6:
+        return best
+    # 3. Fallback for thin crossed slabs with no vertex inside the opposing box.
+    for ia in cand_a:
+        ta, ba = tris_a[ia], boxes_a[ia]
+        ea = ((ta[0], ta[1]), (ta[1], ta[2]), (ta[2], ta[0]))
+        for ib in cand_b:
+            bb = boxes_b[ib]
+            if not _boxes_overlap(ba, bb, eps=1e-6):
+                continue
+            tb = tris_b[ib]
+            for p0, p1 in ea:
+                d = _segment_triangle_pierce_depth(p0, p1, tb)
+                if d > best:
+                    best = d
+            eb = ((tb[0], tb[1]), (tb[1], tb[2]), (tb[2], tb[0]))
+            for p0, p1 in eb:
+                d = _segment_triangle_pierce_depth(p0, p1, ta)
+                if d > best:
+                    best = d
+    return best
+
+
 def mesh_pair_clearance(
     raw_tris_a: Any,
     raw_tris_b: Any,
     *,
     touch_tol_mm: float = 0.05,
     clearance_threshold_mm: float = 1.0,
+    interference_tol_mm: float = 0.05,
 ) -> dict[str, Any]:
-    """Exact Stage 2 narrow-phase distance and penetration check for two meshes."""
+    """Exact Stage 2 narrow-phase distance, penetration depth, and fit check."""
     tris_a = _normalize_triangles(raw_tris_a)
     tris_b = _normalize_triangles(raw_tris_b)
     if not tris_a or not tris_b:
         return {
             "status": "unverified",
             "exact_clearance_mm": None,
+            "penetration_depth_mm": 0.0,
             "penetrating": False,
             "method": "mesh_exact",
             "triangles_checked": 0,
@@ -440,9 +542,25 @@ def mesh_pair_clearance(
                     continue
                 checked += 1
                 if _triangles_intersect(ta, tris_b[ib]):
+                    pen = _estimate_penetration_depth_mm(
+                        tris_a, boxes_a, whole_a,
+                        tris_b, boxes_b, whole_b,
+                        cand_a, cand_b,
+                    )
+                    if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
+                        return {
+                            "status": "nominal_fit",
+                            "exact_clearance_mm": 0.0,
+                            "penetration_depth_mm": round(pen, 4),
+                            "penetrating": False,
+                            "method": "mesh_exact",
+                            "reason": "nominal_fit_within_tol",
+                            "triangles_checked": checked,
+                        }
                     return {
                         "status": "true_interference",
                         "exact_clearance_mm": 0.0,
+                        "penetration_depth_mm": round(pen, 4),
                         "penetrating": True,
                         "method": "mesh_exact",
                         "reason": "triangle_crossing",
@@ -454,9 +572,25 @@ def mesh_pair_clearance(
             if not _point_inside_box(pt, whole_b):
                 continue
             if _point_to_mesh_dist_sq(pt, tris_b, boxes_b) > 1e-4 and point_in_closed_mesh(pt, tris_b):
+                pen = _estimate_penetration_depth_mm(
+                    tris_a, boxes_a, whole_a,
+                    tris_b, boxes_b, whole_b,
+                    cand_a, cand_b,
+                )
+                if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
+                    return {
+                        "status": "nominal_fit",
+                        "exact_clearance_mm": 0.0,
+                        "penetration_depth_mm": round(pen, 4),
+                        "penetrating": False,
+                        "method": "mesh_exact",
+                        "reason": "nominal_fit_within_tol",
+                        "triangles_checked": checked,
+                    }
                 return {
                     "status": "true_interference",
                     "exact_clearance_mm": 0.0,
+                    "penetration_depth_mm": round(pen, 4),
                     "penetrating": True,
                     "method": "mesh_exact",
                     "reason": "enclosed_a_in_b",
@@ -466,9 +600,25 @@ def mesh_pair_clearance(
             if not _point_inside_box(pt, whole_a):
                 continue
             if _point_to_mesh_dist_sq(pt, tris_a, boxes_a) > 1e-4 and point_in_closed_mesh(pt, tris_a):
+                pen = _estimate_penetration_depth_mm(
+                    tris_a, boxes_a, whole_a,
+                    tris_b, boxes_b, whole_b,
+                    cand_a, cand_b,
+                )
+                if interference_tol_mm > 0.0 and pen <= interference_tol_mm:
+                    return {
+                        "status": "nominal_fit",
+                        "exact_clearance_mm": 0.0,
+                        "penetration_depth_mm": round(pen, 4),
+                        "penetrating": False,
+                        "method": "mesh_exact",
+                        "reason": "nominal_fit_within_tol",
+                        "triangles_checked": checked,
+                    }
                 return {
                     "status": "true_interference",
                     "exact_clearance_mm": 0.0,
+                    "penetration_depth_mm": round(pen, 4),
                     "penetrating": True,
                     "method": "mesh_exact",
                     "reason": "enclosed_b_in_a",
@@ -506,6 +656,7 @@ def mesh_pair_clearance(
     return {
         "status": status,
         "exact_clearance_mm": round(min_dist, 4),
+        "penetration_depth_mm": 0.0,
         "penetrating": False,
         "method": "mesh_exact",
         "triangles_checked": checked,
@@ -527,17 +678,20 @@ def audit_assembly_records(
     *,
     clearance_threshold_mm: float = 1.0,
     touch_tol_mm: float = 0.05,
+    interference_tol_mm: float = 0.05,
     include_clearance: bool = True,
     verify_overlaps: bool = True,
     max_pairs: int = 500,
 ) -> dict[str, Any]:
-    """Compute BOM, totals/COG, Stage 1 AABB clearance, and optional Stage 2 mesh check."""
+    """Compute BOM, totals/COG, Sweep-and-Prune AABB clearance, and Stage 2 mesh check."""
     if not isinstance(components, list):
         raise ArgumentRejected("components must be a list of component records.")
     if clearance_threshold_mm < 0 or not math.isfinite(clearance_threshold_mm):
         raise ArgumentOutOfRange("clearance_threshold_mm must be >= 0.")
     if touch_tol_mm < 0 or not math.isfinite(touch_tol_mm):
         raise ArgumentOutOfRange("touch_tol_mm must be >= 0.")
+    if interference_tol_mm < 0 or not math.isfinite(interference_tol_mm):
+        raise ArgumentOutOfRange("interference_tol_mm must be >= 0.")
     if max_pairs < 1:
         raise ArgumentOutOfRange("max_pairs must be >= 1.")
 
@@ -645,23 +799,45 @@ def audit_assembly_records(
 
     overlaps = 0
     true_interferences = 0
+    nominal_fits = 0
     aabb_fp_eliminated = 0
     contacts = 0
     touching = 0
     near = 0
     clear = 0
     pairs_checked = 0
+    candidate_pairs_evaluated = 0
     pairs_truncated = False
     narrowphase_used = False
     issues: list[dict[str, Any]] = []
 
-    if include_clearance:
-        for i in range(len(bounded)):
-            for j in range(i + 1, len(bounded)):
-                if pairs_checked >= max_pairs:
+    if include_clearance and len(bounded) >= 2:
+        # 1D Sweep-and-Prune along the widest-spread axis to avoid O(N^2) work on large assemblies.
+        norm_boxes = [_normalize_box(b, "bbox") for _nm, b, _tr in bounded]
+        spreads = [
+            max(nb[1][ax] for nb in norm_boxes) - min(nb[0][ax] for nb in norm_boxes)
+            for ax in range(3)
+        ]
+        sweep_axis = max(range(3), key=lambda ax: spreads[ax])
+        order = sorted(range(len(bounded)), key=lambda idx: norm_boxes[idx][0][sweep_axis])
+        gap_cutoff = clearance_threshold_mm + touch_tol_mm
+        n_bounded = len(order)
+
+        for pos_i in range(n_bounded):
+            i = order[pos_i]
+            name_a, box_a, tris_a = bounded[i]
+            a_max_s = norm_boxes[i][1][sweep_axis]
+            for pos_j in range(pos_i + 1, n_bounded):
+                j = order[pos_j]
+                if norm_boxes[j][0][sweep_axis] > a_max_s + gap_cutoff:
+                    skipped_clear = n_bounded - pos_j
+                    clear += skipped_clear
+                    pairs_checked += skipped_clear
+                    break
+                if candidate_pairs_evaluated >= max_pairs:
                     pairs_truncated = True
                     break
-                name_a, box_a, tris_a = bounded[i]
+                candidate_pairs_evaluated += 1
                 name_b, box_b, tris_b = bounded[j]
                 res = aabb_pair_clearance(
                     box_a,
@@ -677,18 +853,25 @@ def audit_assembly_records(
                         tris_b,
                         touch_tol_mm=touch_tol_mm,
                         clearance_threshold_mm=clearance_threshold_mm,
+                        interference_tol_mm=interference_tol_mm,
                     )
                     if narrow["status"] != "unverified":
                         narrowphase_used = True
                         res["broadphase_status"] = broad_status
                         res["narrowphase_method"] = narrow["method"]
                         res["exact_clearance_mm"] = narrow["exact_clearance_mm"]
+                        res["penetration_depth_mm"] = narrow["penetration_depth_mm"]
                         res["penetrating"] = narrow["penetrating"]
                         ns = narrow["status"]
                         if ns == "true_interference":
                             res["status"] = "true_interference"
                             res["clearance_mm"] = 0.0
                             true_interferences += 1
+                            issues.append({"pair": [name_a, name_b], **res})
+                        elif ns == "nominal_fit":
+                            res["status"] = "nominal_fit"
+                            res["clearance_mm"] = 0.0
+                            nominal_fits += 1
                             issues.append({"pair": [name_a, name_b], **res})
                         elif ns == "contact":
                             res["status"] = "contact"
@@ -732,13 +915,17 @@ def audit_assembly_records(
             if pairs_truncated:
                 break
 
-    _rank = {"true_interference": 0, "overlap": 1, "contact": 2, "near": 3}
+    _rank = {"true_interference": 0, "overlap": 1, "nominal_fit": 2, "contact": 3, "near": 4}
     issues.sort(
         key=lambda item: (
             _rank.get(item["status"], 9),
-            -(item.get("overlap_volume_mm3") or 0.0)
-            if item["status"] == "overlap"
-            else (item.get("clearance_mm") or 0.0),
+            -(item.get("penetration_depth_mm") or 0.0)
+            if item["status"] in ("true_interference", "nominal_fit")
+            else (
+                -(item.get("overlap_volume_mm3") or 0.0)
+                if item["status"] == "overlap"
+                else (item.get("clearance_mm") or 0.0)
+            ),
         )
     )
 
@@ -750,6 +937,8 @@ def audit_assembly_records(
         verdict = "INCOMPLETE"
     elif near > 0:
         verdict = "NEAR_CLEARANCE"
+    elif nominal_fits > 0:
+        verdict = "NOMINAL_FIT"
     elif contacts > 0:
         verdict = "CONTACT"
     else:
@@ -761,11 +950,14 @@ def audit_assembly_records(
         "totals": totals,
         "clearance_summary": {
             "method": "two_stage_aabb_mesh" if narrowphase_used else "aabb_envelope",
+            "broadphase_algorithm": "sweep_and_prune",
             "included": bool(include_clearance),
             "verify_overlaps": bool(verify_overlaps),
             "pairs_checked": pairs_checked,
+            "candidate_pairs_evaluated": candidate_pairs_evaluated,
             "overlaps": overlaps,
             "true_interferences": true_interferences,
+            "nominal_fits": nominal_fits,
             "aabb_false_positives_eliminated": aabb_fp_eliminated,
             "contacts": contacts,
             "touching": touching,
@@ -775,6 +967,7 @@ def audit_assembly_records(
             "pairs_truncated": pairs_truncated,
             "clearance_threshold_mm": clearance_threshold_mm,
             "touch_tol_mm": touch_tol_mm,
+            "interference_tol_mm": interference_tol_mm,
         },
         "issues": issues,
     }
@@ -803,7 +996,9 @@ def render_assembly_audit_markdown(report: dict[str, Any]) -> str:
         f"- **Clearance Method**: `{cs.get('method', 'aabb_envelope')}`",
         (
             f"- **Summary**: pairs={cs.get('pairs_checked', 0)}, "
+            f"candidates={cs.get('candidate_pairs_evaluated', cs.get('pairs_checked', 0))}, "
             f"true_interferences={cs.get('true_interferences', 0)}, "
+            f"nominal_fits={cs.get('nominal_fits', 0)}, "
             f"unverified_overlaps={cs.get('overlaps', 0)}, "
             f"aabb_fp_eliminated={cs.get('aabb_false_positives_eliminated', 0)}, "
             f"contacts={cs.get('contacts', 0)}, near={cs.get('near', 0)}, clear={cs.get('clear', 0)}"
@@ -826,13 +1021,14 @@ def render_assembly_audit_markdown(report: dict[str, Any]) -> str:
         lines.append("No clearance or interference issues reported.")
     else:
         lines.extend([
-            "| Pair | Status | Broadphase | Clearance (mm) | Penetrating |",
-            "| --- | --- | --- | ---: | :---: |",
+            "| Pair | Status | Broadphase | Clearance (mm) | Penetration (mm) | Penetrating |",
+            "| --- | --- | --- | ---: | ---: | :---: |",
         ])
         for item in issues:
             pair = " vs ".join(str(x) for x in (item.get("pair") or []))
             lines.append(
                 f"| `{pair}` | `{item.get('status')}` | `{item.get('broadphase_status', item.get('status'))}` | "
-                f"{item.get('clearance_mm')} | {item.get('penetrating', False)} |"
+                f"{item.get('clearance_mm')} | {item.get('penetration_depth_mm', 0.0)} | "
+                f"{item.get('penetrating', False)} |"
             )
     return "\n".join(lines) + "\n"

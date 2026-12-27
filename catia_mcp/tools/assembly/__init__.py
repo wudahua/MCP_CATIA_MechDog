@@ -1063,7 +1063,19 @@ class AssemblyTools(
                             "description": (
                                 "Run Stage 2 exact triangle-mesh narrow-phase checks on "
                                 "AABB-overlapping / touching / near pairs to distinguish "
-                                "TRUE_INTERFERENCE from AABB-only false positives."
+                                "TRUE_INTERFERENCE from NOMINAL_FIT and AABB-only false positives."
+                            ),
+                        },
+                        "interference_tol_mm": {
+                            "type": "number",
+                            "default": 0.05,
+                            "minimum": 0,
+                            "description": (
+                                "Penetration depth tolerance (mm) for Stage 2 narrow-phase "
+                                "checks. Crossing meshes whose estimated penetration depth "
+                                "is <= this value are classified as 'nominal_fit' instead "
+                                "of 'true_interference' (absorbs STL chordal sagitta on "
+                                "same-diameter shaft/bore mates). Pass 0 for strict checking."
                             ),
                         },
                         "report_path": {

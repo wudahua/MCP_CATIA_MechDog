@@ -2,6 +2,72 @@
 
 All notable changes to this project are documented here.
 
+## [0.7.1] — 2026-12-27 · Assembly `NOMINAL_FIT` grading, 1D Sweep-and-Prune broadphase, live B30 visual gallery & 5-part 13-instance Five-Flower Mechanism showcase
+
+A PATCH release refining assembly narrow-phase interference grading with
+`NOMINAL_FIT` + `penetration_depth_mm` + `interference_tol_mm` (default
+`0.05 mm`), accelerating broadphase pair culling with 1D Sweep-and-Prune,
+adding a live colorized CATIA V5 B30 visual showcase gallery to both READMEs,
+and shipping a second full industrial mechanism E2E example (`5花开合机构`, 5
+parts / 13 instances). Public tools: **168** (14 modules). `bare_tools`: **0**.
+`scan_bare_raises`: **0**.
+
+### Assembly `NOMINAL_FIT` grading & 1D Sweep-and-Prune broadphase
+
+* **`catia_mcp/assembly_audit.py`**, **`catia_mcp/tools/assembly/audit.py`**,
+  **`catia_mcp/tools/assembly/__init__.py`**:
+  - Added `interference_tol_mm` (default `0.05`, minimum `0`) and
+    `penetration_depth_mm` estimation across both `triangle_crossing` and
+    `enclosed_*` narrow-phase branches (with inclusive boundary checks and
+    face-centroid sampling), grading chordal/sagitta micro-overlaps as
+    `nominal_fit` (`NOMINAL_FIT` verdict tier) instead of true deep clashes.
+  - Upgraded broadphase pair generation to **1D Sweep-and-Prune** along the
+    widest-spread axis (`broadphase_algorithm: "sweep_and_prune"`,
+    `candidate_pairs_evaluated`).
+  - Added `Penetration (mm)` column and `nominal_fits` count to
+    `render_assembly_audit_markdown()`.
+* Added **`tests/test_audit_nominal_fit_and_sap_2026_12_27.py`** covering
+  micro-overlap grading, strict `0.0` tolerance, coplanar `y/z` micro-overlap,
+  deep clashes, rotated coaxial cylinders, a 100-instance Sweep-and-Prune
+  stress test, and both zero-baseline AST gates.
+
+### Live CATIA V5 B30 visual showcase gallery & Cross Joint upgrade
+
+* Upgraded **`examples/05_universal_joint_full_assembly.py`** to use stable
+  edge fingerprints (`e["fingerprint"]`) for `P01 OP06` R3 fillets and added
+  `--colorize`, `--screenshot`, `--p01-screenshot`, and `--interference-tol`.
+  Re-verified live on B30 (`docs 0 -> 0`): `V=279,131.14 mm³` (`-0.0111%`),
+  COG error **`0.0000 mm`**, `pairs=171, candidates=53,
+  true_interferences=14, nominal_fits=10, aabb_fp_eliminated=17, contacts=4,
+  near=4, clear=139` (4 main `4.5519–4.5764 mm` `P03 vs P03` clashes surfaced
+  at the top; 10 coaxial micro-overlaps downgraded to `nominal_fit`).
+* Captured and visually inspected 3 live B30 renders under `docs/images/`
+  embedded in `README.md` and `README.en.md`:
+  - `docs/images/universal_joint_19inst_iso.jpg`
+  - `docs/images/five_flower_13inst_iso.jpg` (`1544×797`, geometry-only layout
+    with construction wireframes/sketches/planes hidden, `clean="solid_only"`)
+  - `docs/images/benchmark_p01_yoke_iso.jpg`
+
+### Second full industrial mechanism showcase (`examples/06_five_flower_mechanism_assembly.py`)
+
+* Rebuilds all 5 native parts (`P01`–`P05`) and places all 13 instances
+  (`I001`–`I013`) from `5花开合机构_跨软件三维建模自然语言说明 v1.2.txt`, with
+  `--colorize`, `--screenshot` (`clean="solid_only"`), `--interference-tol`,
+  `--report`, and `--json`.
+* Live CATIA V5 B30 verification (`docs 0 -> 0`):
+  - `P01`: `35.2517 mm³` (`-0.0003%`), `P02`: `79.5216 mm³` (`+0.0000%`),
+    `P03`: `884.6960 mm³` (`+0.0000%`), `P04`: `310.3600 mm³` (`-0.0000%`),
+    `P05`: `13.9473 mm³` (`+0.0002%`).
+  - **13-instance assembly**: `V=1,520.5726 mm³` (`-0.0000%`), COG
+    `(-0.0092, -0.1021, 0.4185) mm` (**`0.00534 mm` error**), audit
+    `pairs=78, candidates=68, true_interferences=6` (5× adjacent `FF_P01_Blade`
+    `0.1274 mm` + `P04 vs P03` `0.1114 mm`), `nominal_fits=15`
+    (`0.0003–0.0383 mm`), `aabb_fp_eliminated=30, contacts=11, near=15,
+    clear=31`.
+* Added `tests/test_five_flower_example_2026_12_27.py`, updated
+  `examples/README.md`, and wired `examples/06_five_flower_mechanism_assembly.py`
+  into `.github/workflows/ci.yml`.
+
 ## [0.7.0] — 2026-12-27 · Multi-provider LLM auto-evaluation driver & 6-part, 19-instance Cross Joint E2E showcase
 
 A MINOR release adding an end-to-end LLM auto-evaluation driver for the

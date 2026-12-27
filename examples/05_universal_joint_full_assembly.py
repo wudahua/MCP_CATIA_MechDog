@@ -143,7 +143,7 @@ def _build_p01_yoke(runner: Any) -> None:
     ]
     runner.call("catia_fillet", {"radius": 15.0, "edge_names": r15_edges})
 
-    # OP06: R3 fillet around the 2 outer loops + 2 slot loops via tangency propagation (seed 1 straight edge per loop)
+    # OP06: R3 fillet around both outer loops + slot loops via tangency propagation using locale/rebuild-safe fingerprints
     edges = runner.call("catia_list_edges", {"coords": True, "include_nls": False})["data"]["edges"]
     seed_specs = [
         (34.0, 17.0, -15.651),
@@ -151,16 +151,20 @@ def _build_p01_yoke(runner: Any) -> None:
         (-19.0, 17.0, -29.0),
         (19.0, -17.0, -29.0),
     ]
-    seeds: list[str] = []
+    seed_fps: list[str] = []
     for tx, ty, tz in seed_specs:
         hit = next(
-            (e["name"] for e in edges if math.dist(e["point_on_edge"], (tx, ty, tz)) < 2.0 and abs(e["point_on_edge"][1] - ty) < 0.2),
+            (e for e in edges if math.dist(e["point_on_edge"], (tx, ty, tz)) < 2.0 and abs(e["point_on_edge"][1] - ty) < 0.2),
             None,
         )
-        if hit and hit not in seeds:
-            seeds.append(hit)
-    for seed_name in seeds:
-        runner.call("catia_fillet", {"radius": 3.0, "edge_names": [seed_name], "propagation": "tangency", "allow_overcut": True}, check=False)
+        if hit and hit.get("fingerprint") and hit["fingerprint"] not in seed_fps:
+            seed_fps.append(hit["fingerprint"])
+    for fp in seed_fps:
+        runner.call(
+            "catia_fillet",
+            {"radius": 3.0, "edge_names": [fp], "propagation": "tangency", "allow_overcut": True},
+            check=False,
+        )
 
     # OP07: Ø19 center bore
     runner.call("catia_create_sketch", {"plane": "xy", "offset": 20.0})
@@ -186,7 +190,17 @@ def _build_p01_yoke(runner: Any) -> None:
     runner.call("catia_pocket", {"depth": 50.0, "symmetric": True})
 
 
-def run_showcase(*, report_path: Path | None = None, json_path: Path | None = None, save_dir: Path | None = None, keep_open: bool = False) -> int:
+def run_showcase(
+    *,
+    report_path: Path | None = None,
+    json_path: Path | None = None,
+    save_dir: Path | None = None,
+    keep_open: bool = False,
+    colorize: bool = False,
+    screenshot_path: Path | None = None,
+    p01_screenshot_path: Path | None = None,
+    interference_tol_mm: float = 0.05,
+) -> int:
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     if str(REPO_ROOT / "benchmarks") not in sys.path:
@@ -233,6 +247,14 @@ def run_showcase(*, report_path: Path | None = None, json_path: Path | None = No
             }
             print(f"[{pid}] V={iner['volume_mm3']:9.2f} (dV={dv:+.4f}%) | A={iner['area_mm2']:8.2f} (dA={da:+.4f}%)")
             assert abs(dv) <= 0.5 and abs(da) <= 0.5, f"{pid} out of tolerance: dV={dv}%, dA={da}%"
+            if pid == "P01" and p01_screenshot_path is not None:
+                p01_screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                runner.call("catia_set_view", {"view": "isometric"})
+                runner.call("catia_fit_all", {})
+                runner.call(
+                    "catia_screenshot",
+                    {"file_path": str(p01_screenshot_path.resolve()), "width": 1400, "height": 900, "clean": True},
+                )
             part_paths[pid] = str(out_file.resolve())
             _close_quiet(doc)
 
@@ -278,10 +300,24 @@ def run_showcase(*, report_path: Path | None = None, json_path: Path | None = No
         asm_dv = (tot_v - ASSEMBLY_GROUND_TRUTH["total_volume_mm3"]) / ASSEMBLY_GROUND_TRUTH["total_volume_mm3"] * 100.0
         asm_da = (tot_a - ASSEMBLY_GROUND_TRUTH["total_area_mm2"]) / ASSEMBLY_GROUND_TRUTH["total_area_mm2"] * 100.0
 
+        if colorize:
+            runner.call("catia_colorize_assembly", {"per_instance": False})
+        if screenshot_path is not None:
+            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            runner.call("catia_set_view", {"view": "isometric"})
+            runner.call("catia_fit_all", {})
+            runner.call(
+                "catia_screenshot",
+                {"file_path": str(screenshot_path.resolve()), "width": 1600, "height": 1000, "clean": True},
+            )
+
         # 5. Run two-stage narrow-phase audit & save report
         out_report = Path(report_path).resolve() if report_path else work_dir / "universal_joint_audit.md"
         t_aud = time.perf_counter()
-        audit = runner.call("catia_assembly_audit", {"verify_overlaps": True, "report_path": str(out_report)})["data"]
+        audit = runner.call(
+            "catia_assembly_audit",
+            {"verify_overlaps": True, "interference_tol_mm": interference_tol_mm, "report_path": str(out_report)},
+        )["data"]
         audit_s = time.perf_counter() - t_aud
         cs = audit["clearance_summary"]
         totals = audit["totals"]
@@ -337,6 +373,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", type=Path, default=None, help="Output JSON summary path")
     parser.add_argument("--save-dir", type=Path, default=None, help="Directory to retain built CATParts")
     parser.add_argument("--keep-open", action="store_true", help="Keep created documents open")
+    parser.add_argument("--colorize", action="store_true", help="Colorize assembly parts before screenshot")
+    parser.add_argument("--screenshot", type=Path, default=None, help="Save assembly isometric .jpg screenshot")
+    parser.add_argument("--p01-screenshot", type=Path, default=None, help="Save P01 fork yoke isometric .jpg screenshot")
+    parser.add_argument("--interference-tol", type=float, default=0.05, help="Penetration tolerance (mm) for NOMINAL_FIT")
     args = parser.parse_args(argv)
     if args.info:
         print(
@@ -344,7 +384,16 @@ def main(argv: list[str] | None = None) -> int:
             "7.248 deg working angle, SW GT V=279162.0 mm3, COG=(6.798, 53.155, 39.394) mm."
         )
         return 0
-    return run_showcase(report_path=args.report, json_path=args.json, save_dir=args.save_dir, keep_open=args.keep_open)
+    return run_showcase(
+        report_path=args.report,
+        json_path=args.json,
+        save_dir=args.save_dir,
+        keep_open=args.keep_open,
+        colorize=args.colorize,
+        screenshot_path=args.screenshot,
+        p01_screenshot_path=args.p01_screenshot,
+        interference_tol_mm=args.interference_tol,
+    )
 
 
 if __name__ == "__main__":

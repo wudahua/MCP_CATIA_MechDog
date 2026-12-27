@@ -245,6 +245,7 @@ class AssemblyAuditMixin:
 
         threshold = float(args.get("clearance_threshold_mm", 1.0))
         touch_tol = float(args.get("touch_tol_mm", 0.05))
+        interference_tol = float(args.get("interference_tol_mm", 0.05))
         include_clearance = bool(args.get("include_clearance", True))
         verify_overlaps = bool(args.get("verify_overlaps", True))
         bbox_method = str(args.get("bbox_method", "auto") or "auto").strip().lower()
@@ -261,6 +262,7 @@ class AssemblyAuditMixin:
                 literal_components,
                 clearance_threshold_mm=threshold,
                 touch_tol_mm=touch_tol,
+                interference_tol_mm=interference_tol,
                 include_clearance=include_clearance,
                 verify_overlaps=verify_overlaps,
                 max_pairs=max_pairs,
@@ -306,6 +308,7 @@ class AssemblyAuditMixin:
                 records,
                 clearance_threshold_mm=threshold,
                 touch_tol_mm=touch_tol,
+                interference_tol_mm=interference_tol,
                 include_clearance=include_clearance,
                 verify_overlaps=False,
                 max_pairs=max_pairs,
@@ -325,6 +328,7 @@ class AssemblyAuditMixin:
                         records,
                         clearance_threshold_mm=threshold,
                         touch_tol_mm=touch_tol,
+                        interference_tol_mm=interference_tol,
                         include_clearance=include_clearance,
                         verify_overlaps=True,
                         max_pairs=max_pairs,
@@ -347,6 +351,7 @@ class AssemblyAuditMixin:
             )
             + (
                 f" · {cs['true_interferences']} true interference(s), "
+                f"{cs.get('nominal_fits', 0)} nominal fit(s), "
                 f"{cs['overlaps']} overlap(s), "
                 f"{cs['aabb_false_positives_eliminated']} AABB FP eliminated, "
                 f"{cs['near']} near, {cs['contacts']} contact(s), {cs['clear']} clear"
