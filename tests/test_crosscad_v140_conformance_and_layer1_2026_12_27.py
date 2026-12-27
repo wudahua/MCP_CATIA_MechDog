@@ -390,3 +390,20 @@ def test_lower_circular_pattern_equal_spacing_semantics() -> None:
         {},
     )
     assert math.isclose(s_false_step[0]["args"]["angular_spacing"], 45.0, rel_tol=1e-9)
+
+
+def test_var_fillet_canonicalizes_edge_endpoints_lexicographically() -> None:
+    from catia_mcp.tools.part_design.dressup import _canonicalize_edge_endpoints
+
+    s, e, rev = _canonicalize_edge_endpoints([40.0, 30.0, 0.0], [40.0, 30.0, 16.0])
+    assert (s, e, rev) == ([40.0, 30.0, 0.0], [40.0, 30.0, 16.0], False)
+
+    s, e, rev = _canonicalize_edge_endpoints([40.0, 30.0, 16.0], [40.0, 30.0, 0.0])
+    assert (s, e, rev) == ([40.0, 30.0, 0.0], [40.0, 30.0, 16.0], True)
+
+    s, e, rev = _canonicalize_edge_endpoints([40.0, 30.0 + 1e-7, 16.0], [40.0, 30.0, 0.0])
+    assert (s, e, rev) == ([40.0, 30.0, 0.0], [40.0, 30.0 + 1e-7, 16.0], True)
+
+    s, e, rev = _canonicalize_edge_endpoints([40.0 + 1e-7, 30.0, 0.0], [40.0, 30.0, 16.0])
+    assert rev is False
+    assert s[2] == 0.0 and e[2] == 16.0

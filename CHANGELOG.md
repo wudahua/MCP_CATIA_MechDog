@@ -2,6 +2,43 @@
 
 All notable changes to this project are documented here.
 
+## [1.4.1] — 2026-12-28 · Canonical `var_fillet` Ratio Ordering, `equal_spacing=false` & SW Hand-off Replay
+
+A PATCH release aligning `catia_var_fillet` `ratio` ordering with CrossCAD-IR
+PR #16 (`spec/EXCHANGE_PROFILE.md §2.2.1` lexicographical `(x, y, z)` ascending
+endpoints), bundling the `circular_pattern.equal_spacing=false` fix and the
+`0.1 + 0.2` float-flake test fix, and adding a reusable cross-CAD hand-off
+replay driver (`scripts/crosscad_replay_handoff.py`) verified live on CATIA
+V5-6R2020 (B30 SP0) against both SolidWorks `handoff/solidworks/` packages.
+Public tools: **173** (`core`: **81**, Part Design: **33**). `bare_tools`:
+**0**. `scan_bare_raises`: **0**.
+
+### Fixed
+
+* **Canonical `var_fillet` ratio edge direction**
+  (`catia_mcp/tools/part_design/dressup.py`): added
+  `_canonicalize_edge_endpoints()` sorting non-closed edge endpoints
+  lexicographically by `(x, y, z)` ascending (tolerance `1e-6 mm = 1e-9 m`) and
+  automatically inverting interior `AddNewPointOnCurveFromPercent` ratios
+  (`1 - ratio`) when CATIA's native edge orientation is descending.
+* **CI test stability** (`tests/test_reported_issues_2026_10_28_v0334.py`):
+  already committed on `main` (`3e95edc`), rounding
+  `parts_ms + overhead_ms` to 0.1 ms to prevent `0.1 + 0.2 == 0.3` flakes.
+* **`circular_pattern.equal_spacing=false`**
+  (`catia_mcp/crosscad/lowering/pattern.py`): already committed on `main`
+  (`d2e7b5d`), passing `angle_deg` directly as `angular_spacing` when
+  `equal_spacing=false`.
+
+### Added
+
+* **Reusable external hand-off replay script**
+  (`scripts/crosscad_replay_handoff.py`): runs `catia_execute_ir` with
+  `verify_mode="final_reload"` on `handoff/<source_cad>/<pkg>/` packages,
+  compares via `crosscad_ir.baseline.compare()` (auto-handling
+  `solidworks_engineering` vs `physics` inertia product signs), records strict
+  `fixture_sha256` + `baseline_sha256`, and validates with
+  `crosscad_ir.evidence.verify_file()`.
+
 ## [1.4.0] — 2026-12-27 · Pure Layer-1 SI Assembly Lowering, PR #16 `region_anchors` Alignment & L0–L3 Conformance Gate
 
 A MINOR release eliminating CATIA Layer-0 leakage from portable assembly IRs

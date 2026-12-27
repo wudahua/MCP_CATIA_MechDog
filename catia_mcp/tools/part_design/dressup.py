@@ -33,6 +33,17 @@ from catia_mcp.topo_search import (
     topology_references,
 )
 from catia_mcp.update_errors import describe, failing_elements
+
+
+def _canonicalize_edge_endpoints(
+    c_start: list[float], c_end: list[float]
+) -> tuple[list[float], list[float], bool]:
+    """Order non-closed edge endpoints lexicographically (x, y, z) ascending (tol 1e-6 mm = 1e-9 m)."""
+    k_start = (round(float(c_start[0]), 6), round(float(c_start[1]), 6), round(float(c_start[2]), 6))
+    k_end = (round(float(c_end[0]), 6), round(float(c_end[1]), 6), round(float(c_end[2]), 6))
+    if k_start > k_end:
+        return list(c_end), list(c_start), True
+    return list(c_start), list(c_end), False
 from catia_mcp.tools.part_design.helpers import (
     _EDGE_ANCHOR_PROPERTIES,
     _SKETCH_BASES,
@@ -3226,6 +3237,7 @@ class PartDesignDressupMixin:
         curve_raw = app.SystemService.Evaluate(vb_helpers, 0, "vf_curve_pts", [spa.GetMeasurable(refs[0])])
         c_start = [float(curve_raw[0]), float(curve_raw[1]), float(curve_raw[2])]
         c_end = [float(curve_raw[6]), float(curve_raw[7]), float(curve_raw[8])]
+        canon_start, canon_end, native_reversed = _canonicalize_edge_endpoints(c_start, c_end)
 
         # Partition ratio-based endpoints vs interior points
         interior_cps: list[dict[str, Any]] = []
@@ -3274,8 +3286,8 @@ class PartDesignDressupMixin:
             cp_end = ordered[-1]
             interior_cps = ordered[1:-1]
             if v_entries:
-                v_start_ref, v_start_pt = min(v_entries, key=lambda ve: _dist3(ve[1], c_start))
-                v_end_ref, v_end_pt = min(v_entries, key=lambda ve: _dist3(ve[1], c_end))
+                v_start_ref, v_start_pt = min(v_entries, key=lambda ve: _dist3(ve[1], canon_start))
+                v_end_ref, v_end_pt = min(v_entries, key=lambda ve: _dist3(ve[1], canon_end))
                 vf.ImposedVertexRadius(v_start_ref).Value = float(cp_start["radius"])
                 applied_radii.append({"ratio": cp_start["ratio"], "radius_mm": cp_start["radius"], "point_mm": v_start_pt})
                 if v_end_ref is not v_start_ref or _dist3(v_end_pt, v_start_pt) > 1e-6:
@@ -3285,7 +3297,7 @@ class PartDesignDressupMixin:
             # Match each control point with 'point' to nearest imposed vertex; fall back to ratio endpoints.
             assigned: set[int] = set()
             for cp in control_points:
-                target_pt = cp["point"] if "point" in cp else (c_start if float(cp["ratio"]) <= 0.5 else c_end)
+                target_pt = cp["point"] if "point" in cp else (canon_start if float(cp["ratio"]) <= 0.5 else canon_end)
                 best_i = min(range(len(v_entries)), key=lambda i: _dist3(v_entries[i][1], target_pt))
                 if best_i in assigned:
                     interior_cps.append(cp)
@@ -3306,7 +3318,8 @@ class PartDesignDressupMixin:
             for cp in interior_cps:
                 try:
                     if "ratio" in cp:
-                        pt_feat = hsf.AddNewPointOnCurveFromPercent(refs[0], None, float(cp["ratio"]), False)
+                        native_ratio = (1.0 - float(cp["ratio"])) if native_reversed else float(cp["ratio"])
+                        pt_feat = hsf.AddNewPointOnCurveFromPercent(refs[0], None, native_ratio, False)
                     else:
                         px, py, pz = cp["point"]
                         pt_feat = hsf.AddNewPointCoord(px, py, pz)

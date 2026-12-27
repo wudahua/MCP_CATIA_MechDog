@@ -1,0 +1,32 @@
+{
+  "evidence_schema": "crosscad-evidence/1",
+  "fixture": "handoff/solidworks/sw_plate_with_hole_fillet/model.ir.json",
+  "fixture_sha256": "52b9caacbe6a3456029ccf4ad7eb85614ad098605e600e2dd2fefe52a70fbe25",
+  "link": {
+    "source_cad": "solidworks",
+    "target_cad": "catia"
+  },
+  "target": {
+    "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+    "server": "MCP_CATIA_MechDog 1.4.1",
+    "crosscad_ir_package": "1.2.0"
+  },
+  "level": "L3",
+  "verify_mode": "final_reload",
+  "transfer_tier": "feature",
+  "result": "PASS_CORE_STRICT",
+  "metrics": {
+    "volume_rel": 4.5149238913929356e-10,
+    "surface_area_rel": 2.8505554743446876e-09,
+    "bbox_abs_m": 0.0,
+    "cg_dist_m": 2.457609050998705e-08,
+    "principal_inertia_rel": 4.981927817630905e-07,
+    "principal_axis_deg": 1.596312017343685e-07
+  },
+  "baseline_sha256": "8e27bc1f0038cfc69aab5d90afc9db3e9ce61e6edb3aa1780609099bc68e4026",
+  "gaps": [],
+  "warnings": [],
+  "run_at": "2026-12-27T22:54:56.658409+00:00",
+  "operator": "agent:antigravity@catia-b30",
+  "notes": "final_reload replay against handoff/solidworks/sw_plate_with_hole_fillet/baseline.json on CATIA V5-6R2020 (B30 SP0); inertia product sign auto-converted by crosscad_ir.baseline.compare(); var_fillet ratio follows canonical (x,y,z) ascending endpoint ordering per spec/EXCHANGE_PROFILE.md §2.2.1."
+}
