@@ -1,0 +1,43 @@
+{
+  "fixture": "conformance/valid/core/surface_cut_var_fillet.json",
+  "fixture_sha256": "0d5144147336695ec01d667daba06ad6010a52f8849a7643a0c9b1ec3baccded",
+  "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+  "server": "MCP_CATIA_MechDog 1.1.0",
+  "crosscad_ir_package": "1.2.0",
+  "verify_mode": "final_reload",
+  "reloaded": true,
+  "actual_baseline": {
+    "source_cad": "catia",
+    "units": "meters",
+    "volume_m3": 7.19923008e-05,
+    "surface_area_m2": 0.01378928,
+    "center_of_mass_m": [
+      -4.2e-06,
+      -3.2000000000000003e-06,
+      0.0074998
+    ],
+    "inertia_com_kg_m2": {
+      "Ixx": 2.29431e-05,
+      "Iyy": 3.97378e-05,
+      "Izz": 5.99812e-05,
+      "Ixy": 9.0387e-09,
+      "Ixz": 6.12839e-10,
+      "Iyz": 4.57619e-10,
+      "inertia_product_sign": "physics"
+    },
+    "tight_bbox_m": {
+      "min": [
+        -0.04,
+        -0.03,
+        0.0
+      ],
+      "max": [
+        0.04,
+        0.03,
+        0.015
+      ]
+    }
+  },
+  "calibration_note": "Calibrated on B30 SP0: surface_cut.side=positive cuts away +normal and keeps -normal (keep=back, z in [0, 15] mm), matching blend.edges[0].near=[0.04, 0.03, 0.007] in the CrossCAD-IR fixture (note: spec/EXCHANGE_PROFILE.md:74 prose says keep +normal).",
+  "run_at": "2026-12-27T07:27:50.721616+00:00"
+}

@@ -1,0 +1,149 @@
+{
+  "schema_version": "crosscad-ir/1.1",
+  "units": "meters",
+  "source_cad": "catia",
+  "extrude_direction_basis": "sketch_frame",
+  "nodes": [
+    {
+      "id": "sk_base",
+      "type": "sketch",
+      "ref": {
+        "datum": "front"
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "rectangle",
+          "cx": 0.0,
+          "cy": 0.0,
+          "width": 0.1,
+          "height": 0.06
+        }
+      ]
+    },
+    {
+      "id": "pad_1",
+      "type": "extrude",
+      "sketch": "sk_base",
+      "operation": "boss",
+      "end": "blind",
+      "reversed": false,
+      "depth": 0.016
+    },
+    {
+      "id": "sk_boss",
+      "type": "sketch",
+      "ref": {
+        "datum": "front",
+        "offset": 0.016
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.016
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "rectangle",
+          "cx": 0.0,
+          "cy": 0.0,
+          "width": 0.05,
+          "height": 0.04
+        }
+      ]
+    },
+    {
+      "id": "pad_2",
+      "type": "extrude",
+      "sketch": "sk_boss",
+      "operation": "boss",
+      "end": "blind",
+      "reversed": false,
+      "depth": 0.012
+    },
+    {
+      "id": "sk_bore",
+      "type": "sketch",
+      "ref": {
+        "datum": "front",
+        "offset": 0.028
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.028
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "circle",
+          "cx": 0.0,
+          "cy": 0.0,
+          "radius": 0.008
+        }
+      ]
+    },
+    {
+      "id": "pkt_3",
+      "type": "extrude",
+      "sketch": "sk_bore",
+      "operation": "cut",
+      "end": "through_all",
+      "reversed": true
+    },
+    {
+      "id": "chamfer_4",
+      "type": "chamfer",
+      "distance": 0.002,
+      "edges": [
+        {
+          "near": [
+            0.025,
+            0.02,
+            0.022
+          ],
+          "length": 0.012
+        }
+      ]
+    }
+  ]
+}

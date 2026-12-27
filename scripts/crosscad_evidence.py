@@ -62,21 +62,59 @@ def _dual_plate_baseline() -> dict[str, Any]:
         + (math.pi / 2.0 - 2.0) * rf * h
         - 2.0 * a_corner
     )
+    rho = 1000.0
+    x0 = w * 0.5 - rf
+    y0 = d * 0.5 - rf
+    sp_u = rf**3 / 6.0
+    sp_u2 = (1.0 / 3.0 - math.pi / 16.0) * (rf**4)
+    sp_uv = (rf**4) / 8.0
+    sp_x2 = x0 * x0 * a_corner + 2.0 * x0 * sp_u + sp_u2
+    sp_y2 = y0 * y0 * a_corner + 2.0 * y0 * sp_u + sp_u2
+    sp_xy = x0 * y0 * a_corner + (x0 + y0) * sp_u + sp_uv
+    mx2 = (w**3 * d) / 12.0 - a_hole * (xh * xh + rh * rh / 4.0) - sp_x2
+    my2 = (w * d**3) / 12.0 - a_hole * (yh * yh + rh * rh / 4.0) - sp_y2
+    mxy = -a_hole * xh * yh - sp_xy
+    a_tot = vol / h
+    cx2 = mx2 - a_tot * cx * cx
+    cy2 = my2 - a_tot * cy * cy
+    cxy = mxy - a_tot * cx * cy
+    cz2_v = vol * h * h / 12.0
+    inertia_com = {
+        "Ixx": rho * (cy2 * h + cz2_v),
+        "Iyy": rho * (cx2 * h + cz2_v),
+        "Izz": rho * ((cx2 + cy2) * h),
+        "Ixy": -rho * (cxy * h),
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics",
+    }
     return {
         "units": "meters",
         "volume_m3": vol,
         "surface_area_m2": area,
         "center_of_mass_m": [cx, cy, cz],
+        "inertia_com_kg_m2": inertia_com,
         "tight_bbox_m": {"min": [-0.04, -0.03, 0.0], "max": [0.04, 0.03, 0.02]},
     }
 
 
 def _box_baseline(w: float, d: float, h: float, cx: float, cy: float, z0: float) -> dict[str, Any]:
+    vol = w * d * h
+    m = 1000.0 * vol
     return {
         "units": "meters",
-        "volume_m3": w * d * h,
+        "volume_m3": vol,
         "surface_area_m2": 2.0 * (w * d + w * h + d * h),
         "center_of_mass_m": [cx, cy, z0 + h * 0.5],
+        "inertia_com_kg_m2": {
+            "Ixx": m * (d * d + h * h) / 12.0,
+            "Iyy": m * (w * w + h * h) / 12.0,
+            "Izz": m * (w * w + d * d) / 12.0,
+            "Ixy": 0.0,
+            "Ixz": 0.0,
+            "Iyz": 0.0,
+            "inertia_product_sign": "physics",
+        },
         "tight_bbox_m": {"min": [cx - w * 0.5, cy - d * 0.5, z0], "max": [cx + w * 0.5, cy + d * 0.5, z0 + h]},
     }
 
@@ -86,13 +124,29 @@ def _backface_baseline() -> dict[str, Any]:
     v1 = 0.08 * 0.06 * 0.02
     v2 = 0.02 * 0.02 * 0.015
     vol = v1 + v2
+    m1 = 1000.0 * v1
+    m2 = 1000.0 * v2
     area = 2.0 * (0.08 * 0.06 + 0.08 * 0.02 + 0.06 * 0.02) + 4.0 * 0.02 * 0.015
     cz = (v1 * 0.0 + v2 * -0.0175) / vol
+    dz1 = 0.0 - cz
+    dz2 = -0.0175 - cz
+    inertia_com = {
+        "Ixx": m1 * ((0.06**2 + 0.02**2) / 12.0 + dz1 * dz1)
+        + m2 * ((0.02**2 + 0.015**2) / 12.0 + dz2 * dz2),
+        "Iyy": m1 * ((0.08**2 + 0.02**2) / 12.0 + dz1 * dz1)
+        + m2 * ((0.02**2 + 0.015**2) / 12.0 + dz2 * dz2),
+        "Izz": m1 * (0.08**2 + 0.06**2) / 12.0 + m2 * (0.02**2 + 0.02**2) / 12.0,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics",
+    }
     return {
         "units": "meters",
         "volume_m3": vol,
         "surface_area_m2": area,
         "center_of_mass_m": [0.0, 0.0, cz],
+        "inertia_com_kg_m2": inertia_com,
         "tight_bbox_m": {"min": [-0.04, -0.03, -0.025], "max": [0.04, 0.03, 0.01]},
     }
 
@@ -254,6 +308,9 @@ def main() -> int:
                 "volume_m3": actual.get("volume_m3"),
                 "surface_area_m2": actual.get("surface_area_m2"),
                 "cog_m": actual.get("center_of_mass_m"),
+                "inertia_com_kg_m2": actual.get("inertia_com_kg_m2"),
+                "principal_inertia_rel": (cmp.get("metrics") or {}).get("principal_inertia_rel"),
+                "principal_axis_deg": (cmp.get("metrics") or {}).get("principal_axis_deg"),
                 "bbox_min_m": bb.get("min"),
                 "bbox_max_m": bb.get("max"),
                 "warnings": warn_codes,

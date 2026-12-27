@@ -24,7 +24,7 @@ def test_export_ir_registration_and_no_session() -> None:
     srv = CATIAMCPServer(profile="full")
     all_names = list(srv._tool_router.keys())
     assert "catia_export_ir" in all_names
-    assert len(all_names) == 172
+    assert len(all_names) == 173
     assert len(srv.planner_tools.get_tool_definitions()) == 4
     assert "catia_export_ir" in PlannerTools.NO_SESSION
 

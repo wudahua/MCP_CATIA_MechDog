@@ -1,8 +1,8 @@
 {
-  "server": "MCP_CATIA_MechDog 1.0.1",
+  "server": "MCP_CATIA_MechDog 1.1.0",
   "cad_version": "CATIA V5-6R2020 (B30 SP0)",
   "crosscad_ir_package": "1.2.0",
-  "generated_at": "2026-12-27T07:01:48.405529+00:00",
+  "generated_at": "2026-12-27T07:31:55.513756+00:00",
   "records": [
     {
       "fixture": "dual_verified_plate",
@@ -15,6 +15,17 @@
         -1.2e-05,
         0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 3.19033e-05,
+        "Iyy": 5.3637e-05,
+        "Izz": 7.92475e-05,
+        "Ixy": 4.49475e-08,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 4.981927818485981e-07,
+      "principal_axis_deg": 1.59631200988926e-07,
       "bbox_min_m": [
         -0.04,
         -0.03,
@@ -38,6 +49,17 @@
         0.0,
         -0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.02,
@@ -61,6 +83,17 @@
         0.0,
         0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.02,
@@ -84,6 +117,17 @@
         0.0,
         0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.02,
@@ -107,6 +151,17 @@
         0.0,
         0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.02,
@@ -130,6 +185,17 @@
         0.0,
         -0.0010294000000000002
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 3.40419e-05,
+        "Iyy": 5.64419e-05,
+        "Izz": 8.04e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 1.4632718758185986e-07,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.04,
         -0.03,
@@ -153,6 +219,17 @@
         0.0,
         0.0
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 3.2e-05,
+        "Iyy": 5.44e-05,
+        "Izz": 8e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 1.694065894508601e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.04,
         -0.03,
@@ -179,6 +256,17 @@
         0.005,
         -0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.015,
@@ -202,6 +290,17 @@
         0.005,
         0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.015,
@@ -225,6 +324,17 @@
         0.005,
         -0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.015,
@@ -248,6 +358,17 @@
         -0.005,
         -0.01
       ],
+      "inertia_com_kg_m2": {
+        "Ixx": 8e-06,
+        "Iyy": 1.6e-05,
+        "Izz": 2.08e-05,
+        "Ixy": 0.0,
+        "Ixz": 0.0,
+        "Iyz": 0.0,
+        "inertia_product_sign": "physics"
+      },
+      "principal_inertia_rel": 3.257819027901156e-16,
+      "principal_axis_deg": 0.0,
       "bbox_min_m": [
         -0.02,
         -0.025,

@@ -1,0 +1,50 @@
+{
+  "server": "MCP_CATIA_MechDog 1.1.0",
+  "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+  "crosscad_ir_package": "1.2.0",
+  "generated_at": "2026-12-27T07:34:54.293579+00:00",
+  "packages": [
+    {
+      "name": "catia_plate_with_hole_fillet",
+      "package_dir": "benchmarks/crosscad_exports/catia_plate_with_hole_fillet",
+      "ir_sha256": "bcd37c3708e1e713f7c5bfa98f8a493dbad5b82e4485386656f6fc24121cd548",
+      "baseline_sha256": "cd4334f46161562d46aa383c37bdbbb777bb99e03fea1c335f38e91cb1a273fc",
+      "node_count": 5,
+      "export_gaps": [],
+      "has_inertia_com_kg_m2": true,
+      "has_tight_bbox_m": true,
+      "roundtrip_verdict": "PASS_CORE_STRICT",
+      "roundtrip_all_6_metrics": true,
+      "roundtrip_metrics": {
+        "volume_rel": 0.0,
+        "surface_area_rel": 0.0,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 0.0,
+        "principal_inertia_rel": 0.0,
+        "principal_axis_deg": 0.0
+      },
+      "reloaded": true
+    },
+    {
+      "name": "catia_stepped_flange_block",
+      "package_dir": "benchmarks/crosscad_exports/catia_stepped_flange_block",
+      "ir_sha256": "239f5cf3a01ef1ac87ab4a56a7b45d7a513edc8046d55e733a49b367cb104e54",
+      "baseline_sha256": "916e64b9974dcd10b39dfb5f89363b4f2bc199bcfbb8fdb53e4d02f18ac61a46",
+      "node_count": 7,
+      "export_gaps": [],
+      "has_inertia_com_kg_m2": true,
+      "has_tight_bbox_m": true,
+      "roundtrip_verdict": "PASS_CORE_STRICT",
+      "roundtrip_all_6_metrics": true,
+      "roundtrip_metrics": {
+        "volume_rel": 0.0,
+        "surface_area_rel": 0.0,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 0.0,
+        "principal_inertia_rel": 0.0,
+        "principal_axis_deg": 0.0
+      },
+      "reloaded": true
+    }
+  ]
+}

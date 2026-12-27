@@ -31,8 +31,8 @@ def lower_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
 
 def lower_chamfer(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
-    d1 = m_to_mm(float(node.get("distance", node.get("length1", 0.001))))
-    args: dict[str, Any] = {"length1": d1}
+    d1 = m_to_mm(float(node.get("distance", node.get("length", node.get("length1", 0.001)))))
+    args: dict[str, Any] = {"length": d1}
     if node.get("distance2") is not None or node.get("length2") is not None:
         args["length2"] = m_to_mm(float(node.get("distance2", node.get("length2"))))
     if node.get("angle") is not None:
@@ -53,3 +53,31 @@ def lower_shell(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any
         if pts:
             args["face_anchors"] = pts
     return [{"id": nid, "node_id": nid, "tool": "catia_shell", "args": args, "expect": {}}]
+
+
+def lower_var_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Profile 1.2 ``var_fillet`` (Option A) to ``catia_var_fillet``."""
+    nid = str(node["id"])
+    args: dict[str, Any] = {"anchor_tol": 1.0}
+    if isinstance(node.get("edges"), list):
+        pts = _anchor_points_mm(node["edges"])
+        if pts:
+            args["edge_anchors"] = pts
+    if isinstance(node.get("control_points"), list) and node["control_points"]:
+        cps: list[dict[str, Any]] = []
+        for cp in node["control_points"]:
+            if not isinstance(cp, dict):
+                continue
+            entry: dict[str, Any] = {"radius": m_to_mm(float(cp["radius"]))}
+            if cp.get("ratio") is not None:
+                entry["ratio"] = float(cp["ratio"])
+            elif isinstance(cp.get("point"), (list, tuple)) and len(cp["point"]) == 3:
+                entry["point"] = vec_m_to_mm(cp["point"])
+            cps.append(entry)
+        args["control_points"] = cps
+    else:
+        if node.get("start_radius") is not None:
+            args["start_radius"] = m_to_mm(float(node["start_radius"]))
+        if node.get("end_radius") is not None:
+            args["end_radius"] = m_to_mm(float(node["end_radius"]))
+    return [{"id": nid, "node_id": nid, "tool": "catia_var_fillet", "args": args, "expect": {}}]

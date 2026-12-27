@@ -2,6 +2,59 @@
 
 All notable changes to this project are documented here.
 
+## [1.1.0] — 2026-12-27 · Profile 1.2 (`catia_var_fillet` + Surface Cut), 6-Metric Inertia Tensor & CATIA Hand-Off Packages
+
+A MINOR release completing CrossCAD-IR Profile 1.2 lowering on live CATIA
+V5-6R2020 (B30 SP0), closing the last two `null` L3 evidence metrics
+(`principal_inertia_rel`, `principal_axis_deg`), and archiving two verified
+CATIA-native `crosscad-package/1` hand-off bundles for `catia -> creo` and
+`catia -> solidworks` testing. Public tools: **173** (`core`: **81**,
+Part Design: **33**). `bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Added
+
+* **Tool #173 `catia_var_fillet`** (`_schemas/part_design.py`, `part_design/dressup.py`,
+  `part_design/__init__.py`): wraps `ShapeFactory.AddNewEdgeFilletWithVaryingRadius`
+  with geometric `edge_anchors` (mm) and Option A radius spec (`start_radius`+`end_radius`
+  OR `control_points` with `ratio`/`point`), reading `GetPointsOnCurve` and `GetPoint`
+  so `ratio=0` always maps to the curve start and `ratio=1` to the curve end.
+  Supports interior control points via `AddNewPointOnCurveFromPercent` + `AddImposedVertex`.
+* **CrossCAD-IR Profile 1.2 lowering** (`catia_mcp/crosscad/lowering/surface.py`,
+  `lowering/dressup.py`, `compiler.py`, `profile_gate.py`): lowers `box`,
+  `surface_planar` (datum planes via `catia_gsd_plane_offset` / `catia_gsd_plane_3points`),
+  `surface_cut` (`catia_split_solid` with B30-calibrated `side="positive" -> keep="back"`,
+  `side="negative" -> keep="front"`, flipped when sketch normal opposes canonical plane),
+  and `var_fillet`. Offline sweep: **13/15** valid fixtures compile (`surface_revolve`
+  and `sweep` remain out of scope), **23/23** invalid rejected. Live B30 SP0
+  `conformance/valid/core/surface_cut_var_fillet.json` passed `final_reload`
+  (`V = 7.19923008e-05 m³`, `COG_z = 0.0074998 m`, exact `tight_bbox_m`, full
+  `inertia_com_kg_m2`, saved to `benchmarks/crosscad_evidence/catia_b30_surface_cut_var_fillet_probe.json`).
+* **6-metric principal inertia tensor baselines & L3 evidence refresh**
+  (`catia_mcp/crosscad/baseline.py`, `scripts/crosscad_evidence.py`): wires
+  `catia_get_inertia`'s `inertia_matrix_kg_m2` (`"inertia_product_sign": "physics"`,
+  uniform `1000 kg/m³`) into `inertia_com_kg_m2` and adds exact closed-form analytic
+  physics inertia tensors (including 2D corner spandrel subtraction on
+  `dual_verified_plate`). Refreshed all **11/11** L3 evidence JSONs to
+  `PASS_CORE_STRICT` with **all 6 metrics non-null** (`verify_dir count=11 errors=0`,
+  `principal_inertia_rel <= 4.98e-7`, `principal_axis_deg <= 1.60e-7°`).
+* **CATIA-native `crosscad-package/1` hand-off bundles**
+  (`scripts/export_catia_handoff_packages.py`, `benchmarks/crosscad_exports/`):
+  exports and independently `final_reload`-roundtrips `catia_plate_with_hole_fillet`
+  (5 nodes, 0 gaps) and `catia_stepped_flange_block` (7 nodes, 0 gaps) — both
+  **bit-exact `0.0` across all 6 metrics** (`PASS_CORE_STRICT`).
+* **New test suite** `tests/test_crosscad_v110_profile12_and_inertia_2026_12_27.py`.
+
+### Fixed
+
+* **`catia_mcp/tools/part_design/bodies_and_booleans.py`** (`_set_active_body`):
+  locale-independent fallback to `part.MainBody` when `"PartBody"` is requested on
+  non-English CATIA installs (e.g. `'零件几何体'` on Chinese V5-6R2020).
+* **`catia_mcp/crosscad/compiler.py`**: passes `{"name": "PartBody"}` on the
+  GSD -> Part Design `catia_set_active_body` reactivation guard (previously `{}`).
+* **`catia_mcp/crosscad/lowering/dressup.py`** (`lower_chamfer`): passes `"length"`
+  instead of `"length1"` to match `catia_chamfer`'s schema (caught live while
+  exporting `catia_stepped_flange_block`).
+
 ## [1.0.1] — 2026-12-27 · Fix `canonical_datum` outward-offset backface rule (SW-08 `F6`)
 
 A PATCH release fixing the genuine cross-CAD direction divergence caught

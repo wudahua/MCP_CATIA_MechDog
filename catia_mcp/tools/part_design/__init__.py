@@ -116,6 +116,8 @@ class PartDesignTools(
                     if accepted is not None:
                         return accepted
                     raise
+            case "catia_var_fillet":
+                return self._var_fillet(arguments)
             case "catia_chamfer":
                 try:
                     return self._chamfer(arguments)
@@ -169,7 +171,7 @@ class PartDesignTools(
             case "catia_list_bodies":
                 return self._list_bodies()
             case "catia_set_active_body":
-                return self._set_active_body(arguments["name"])
+                return self._set_active_body(arguments.get("name", "PartBody"))
             case "catia_set_visibility":
                 if arguments.get("kind"):
                     return self._set_visibility_kind(

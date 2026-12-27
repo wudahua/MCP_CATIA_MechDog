@@ -5,7 +5,12 @@ from __future__ import annotations
 
 from catia_mcp.crosscad.lowering.assembly import lower_component, lower_mate
 from catia_mcp.crosscad.lowering.combine import lower_combine
-from catia_mcp.crosscad.lowering.dressup import lower_chamfer, lower_fillet, lower_shell
+from catia_mcp.crosscad.lowering.dressup import (
+    lower_chamfer,
+    lower_fillet,
+    lower_shell,
+    lower_var_fillet,
+)
 from catia_mcp.crosscad.lowering.extrude import lower_extrude
 from catia_mcp.crosscad.lowering.hole import lower_hole
 from catia_mcp.crosscad.lowering.pattern import (
@@ -15,8 +20,14 @@ from catia_mcp.crosscad.lowering.pattern import (
 )
 from catia_mcp.crosscad.lowering.revolve import lower_revolve
 from catia_mcp.crosscad.lowering.sketch import lower_sketch
+from catia_mcp.crosscad.lowering.surface import (
+    lower_box,
+    lower_surface_cut,
+    lower_surface_planar,
+)
 
 __all__ = [
+    "lower_box",
     "lower_chamfer",
     "lower_circular_pattern",
     "lower_combine",
@@ -30,4 +41,7 @@ __all__ = [
     "lower_revolve",
     "lower_shell",
     "lower_sketch",
+    "lower_surface_cut",
+    "lower_surface_planar",
+    "lower_var_fillet",
 ]

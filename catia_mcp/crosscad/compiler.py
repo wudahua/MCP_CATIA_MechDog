@@ -8,6 +8,7 @@ from typing import Any
 
 from catia_mcp.crosscad.guards import needs_body_reactivation
 from catia_mcp.crosscad.lowering import (
+    lower_box,
     lower_chamfer,
     lower_circular_pattern,
     lower_combine,
@@ -21,21 +22,28 @@ from catia_mcp.crosscad.lowering import (
     lower_revolve,
     lower_shell,
     lower_sketch,
+    lower_surface_cut,
+    lower_surface_planar,
+    lower_var_fillet,
 )
 from catia_mcp.crosscad.profile_gate import check_catia_profile
 
 _LOWERERS = {
+    "box": lower_box,
     "sketch": lower_sketch,
     "extrude": lower_extrude,
     "revolve": lower_revolve,
     "hole": lower_hole,
     "fillet": lower_fillet,
+    "var_fillet": lower_var_fillet,
     "chamfer": lower_chamfer,
     "shell": lower_shell,
     "linear_pattern": lower_linear_pattern,
     "circular_pattern": lower_circular_pattern,
     "mirror": lower_mirror,
     "combine": lower_combine,
+    "surface_planar": lower_surface_planar,
+    "surface_cut": lower_surface_cut,
     "component": lower_component,
     "mate": lower_mate,
 }
@@ -113,7 +121,7 @@ def compile_ir_to_plan(
                 "id": f"{nid}_body_guard",
                 "node_id": nid,
                 "tool": "catia_set_active_body",
-                "args": {},
+                "args": {"name": "PartBody"},
                 "expect": {},
             })
         lowered = fn(node, ctx)

@@ -1359,6 +1359,11 @@ class PartDesignBodiesBooleansMixin:
             if str(candidate.Name) == name:
                 body = candidate
                 break
+        if body is None and str(name).strip().lower() == "partbody":
+            try:
+                body = part.MainBody
+            except Exception:  # noqa: BLE001
+                body = None
         if body is None:
             names = ", ".join(str(bodies.Item(i).Name) for i in range(1, bodies.Count + 1))
             raise ArgumentRejected(

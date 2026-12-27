@@ -122,7 +122,7 @@ def test_add_assembly_constraint_registration_and_opt_out(monkeypatch):
     srv = CATIAMCPServer(profile="full")
     all_names = list(srv._tool_router.keys())
     assert "catia_add_assembly_constraint" in all_names
-    assert len(all_names) == 172
+    assert len(all_names) == 173
     assert len(AssemblyTools(srv.connection).get_tool_definitions()) == 19
 
     tools = AssemblyTools(connection=None)
@@ -256,8 +256,9 @@ def test_crosscad_compiler_and_profile_gate_and_adapter_cli(tmp_path: Path):
     assert r_sm["compiled"] is False
     assert any(g["code"] == "GAP_NO_SHEET_METAL_GEOMETRY" for g in r_sm["gaps"])
 
-    # Profile 1.2 frozen nodes (surface_cut, var_fillet) emit GAP_UNSUPPORTED_NODE_V1 (codes.json)
-    v12_graph = {
+    # Profile 1.2 surface_cut/var_fillet/box are now supported in L2; test an
+    # unimplemented node type (sweep) for GAP_UNSUPPORTED_NODE_V1.
+    v12_supported_graph = {
         "schema_version": "crosscad-ir/1.2",
         "units": "meters",
         "extrude_direction_basis": "sketch_frame",
@@ -272,10 +273,25 @@ def test_crosscad_compiler_and_profile_gate_and_adapter_cli(tmp_path: Path):
             },
         ],
     }
-    r_v12 = evaluate_fixture(v12_graph, level="L2")
+    r_v12 = evaluate_fixture(v12_supported_graph, level="L2")
     assert r_v12["accepted"] is True
-    assert r_v12["compiled"] is False
-    assert all(g["code"] == "GAP_UNSUPPORTED_NODE_V1" for g in r_v12["gaps"])
+    assert r_v12["compiled"] is True
+    assert r_v12["gaps"] == []
+
+    gap_graph = {
+        "schema_version": "crosscad-ir/1.2",
+        "units": "meters",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": [
+            {"id": "sk1", "type": "sketch", "frame": {"origin": [0, 0, 0], "xdir": [1, 0, 0], "ydir": [0, 1, 0]}, "profile": [{"type": "circle", "center": [0, 0], "diameter": 0.01}]},
+            {"id": "sk2", "type": "sketch", "frame": {"origin": [0, 0, 0], "xdir": [1, 0, 0], "ydir": [0, 0, 1]}, "profile": [{"kind": "line", "start": [0, 0], "end": [0, 0.02]}]},
+            {"id": "sw1", "type": "sweep", "profile": "sk1", "path": "sk2"},
+        ],
+    }
+    r_gap = evaluate_fixture(gap_graph, level="L2")
+    assert r_gap["accepted"] is True
+    assert r_gap["compiled"] is False
+    assert all(g["code"] == "GAP_UNSUPPORTED_NODE_V1" for g in r_gap["gaps"])
 
 
 def test_catia_inertia_to_baseline_and_server_info():
@@ -290,7 +306,7 @@ def test_catia_inertia_to_baseline_and_server_info():
     assert compare_baselines(b, b)["verdict"] == "PASS_CORE_STRICT"
 
     diag = DiagnosticsTools(connection=None)
-    diag.tool_count = 172
+    diag.tool_count = 173
     res = diag._server_info_tool()
     assert res["ok"] is True
     cx = res["data"]["crosscad"]

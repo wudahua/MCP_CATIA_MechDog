@@ -3,11 +3,38 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from crosscad_ir import baseline as cx_baseline
 
 from catia_mcp.crosscad.units import vec_mm_to_m
+
+
+def _extract_physics_inertia_com(inertia_data: dict[str, Any]) -> dict[str, Any] | None:
+    mat = inertia_data.get("inertia_matrix_kg_m2")
+    if not isinstance(mat, (list, tuple)) or len(mat) != 3:
+        return None
+    rows: list[list[float]] = []
+    for row in mat:
+        if not isinstance(row, (list, tuple)) or len(row) < 3:
+            return None
+        try:
+            vals = [float(row[0]), float(row[1]), float(row[2])]
+        except (TypeError, ValueError):
+            return None
+        if not all(math.isfinite(v) for v in vals):
+            return None
+        rows.append(vals)
+    return {
+        "Ixx": rows[0][0],
+        "Iyy": rows[1][1],
+        "Izz": rows[2][2],
+        "Ixy": rows[0][1],
+        "Ixz": rows[0][2],
+        "Iyz": rows[1][2],
+        "inertia_product_sign": "physics",
+    }
 
 
 def catia_inertia_to_baseline(
@@ -34,6 +61,9 @@ def catia_inertia_to_baseline(
         "surface_area_m2": area_mm2 * 1e-6,
         "center_of_mass_m": vec_mm_to_m(cog_mm),
     }
+    inertia_com = _extract_physics_inertia_com(inertia_data)
+    if inertia_com is not None:
+        out["inertia_com_kg_m2"] = inertia_com
     if tight_bbox_mm and isinstance(tight_bbox_mm.get("min"), dict) and isinstance(tight_bbox_mm.get("max"), dict):
         mn = tight_bbox_mm["min"]
         mx = tight_bbox_mm["max"]

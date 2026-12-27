@@ -9,19 +9,23 @@ from crosscad_ir import validate as cx_validate
 
 CATIA_EXTENSION_NAMESPACE = "catia"
 
-#: Batch-1 solid & assembly nodes supported by the offline CATIA compiler (report §5.3 & §12.6).
+#: Solid, Profile 1.2 surface/var_fillet, and assembly nodes supported by the offline CATIA compiler.
 BATCH1_NODE_TYPES = frozenset({
+    "box",
     "sketch",
     "extrude",
     "revolve",
     "hole",
     "fillet",
+    "var_fillet",
     "chamfer",
     "shell",
     "linear_pattern",
     "circular_pattern",
     "mirror",
     "combine",
+    "surface_planar",
+    "surface_cut",
     "component",
     "mate",
 })
@@ -34,10 +38,8 @@ SHEET_METAL_NODE_TYPES = frozenset({
     "hem",
 })
 
-#: Known v1.2 frozen nodes (PR #8) explicitly reported as GAPs in Batch 1.
-#: When implemented in Batch 2/3, align surface_cut to side in {"positive", "negative"}
-#: and var_fillet to Option A (required edges, control_points XOR start_radius+end_radius).
-DEFERRED_V12_NODES = frozenset({"surface_cut", "var_fillet"})
+#: Kept exported for backward import compatibility; v1.2 nodes are now implemented.
+DEFERRED_V12_NODES: frozenset[str] = frozenset()
 
 
 def _issue(

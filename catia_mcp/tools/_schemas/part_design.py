@@ -957,6 +957,76 @@ def get_tool_definitions() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "catia_var_fillet",
+            "description": (
+                "Add a variable-radius edge fillet (AddNewEdgeFilletWithVaryingRadius) "
+                "to one or more anchored edges of the active solid body. Supply "
+                "edge_anchors (mm) plus either start_radius+end_radius OR control_points "
+                "([{radius, ratio|point}], at least 2 entries). Vertex ordering is "
+                "resolved against the curve endpoints via GetPointsOnCurve and GetPoint "
+                "so ratio=0 always maps to the curve start and ratio=1 to the curve end."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "edge_anchors": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "array",
+                            "items": {"type": "number"},
+                            "minItems": 3,
+                            "maxItems": 3,
+                        },
+                        "description": "List of [x, y, z] anchor coordinates in mm identifying edges.",
+                    },
+                    "anchor_tol": {
+                        "type": "number",
+                        "default": 1.0,
+                        "description": "Maximum distance (mm) allowed between an anchor and its edge.",
+                    },
+                    "start_radius": {
+                        "type": "number",
+                        "description": "Radius at curve start (ratio=0) in mm. Pair with end_radius.",
+                    },
+                    "end_radius": {
+                        "type": "number",
+                        "description": "Radius at curve end (ratio=1) in mm. Pair with start_radius.",
+                    },
+                    "control_points": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "radius": {"type": "number", "description": "Radius at control point in mm."},
+                                "ratio": {
+                                    "type": "number",
+                                    "minimum": 0.0,
+                                    "maximum": 1.0,
+                                    "description": "Normalized parameter along edge (0 = start, 1 = end).",
+                                },
+                                "point": {
+                                    "type": "array",
+                                    "items": {"type": "number"},
+                                    "minItems": 3,
+                                    "maxItems": 3,
+                                    "description": "3D point [x, y, z] in mm used to match the control vertex.",
+                                },
+                            },
+                            "required": ["radius"],
+                        },
+                        "description": "Variable-radius control points (use instead of start_radius/end_radius).",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Optional feature name in the PartBody tree.",
+                    },
+                },
+                "required": ["edge_anchors"],
+            },
+        },
+        {
             "name": "catia_chamfer",
             "description": (
                 "Add a chamfer (beveled edge) to one or more edges of the "

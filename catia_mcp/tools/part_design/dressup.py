@@ -3056,3 +3056,299 @@ class PartDesignDressupMixin:
                 + self._chamfer_readback(chamfer, length, length2, angle,
                                          before_volume, after_volume, [scope]))
 
+    def _var_fillet(self, args: dict[str, Any]) -> str:
+        """Create a variable-radius edge fillet via AddNewEdgeFilletWithVaryingRadius."""
+        raw_anchors = args.get("edge_anchors")
+        if not isinstance(raw_anchors, list) or not raw_anchors:
+            raise ArgumentRejected(
+                "catia_var_fillet requires a non-empty 'edge_anchors' list of [x, y, z] coordinates (mm).",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        anchors: list[list[float]] = []
+        for idx, pt in enumerate(raw_anchors):
+            if not isinstance(pt, (list, tuple)) or len(pt) != 3:
+                raise ArgumentRejected(
+                    f"edge_anchors[{idx}] must be [x, y, z] in mm; got {pt!r}.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                )
+            try:
+                anchors.append([float(pt[0]), float(pt[1]), float(pt[2])])
+            except (TypeError, ValueError) as exc:
+                raise ArgumentRejected(
+                    f"edge_anchors[{idx}] contains non-numeric value: {pt!r}.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                ) from exc
+
+        has_cps = args.get("control_points") is not None
+        has_start = args.get("start_radius") is not None
+        has_end = args.get("end_radius") is not None
+        if has_cps and (has_start or has_end):
+            raise ArgumentRejected(
+                "Provide either 'control_points' OR ('start_radius' and 'end_radius'), not both.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        if not has_cps and not (has_start and has_end):
+            raise ArgumentRejected(
+                "Provide 'control_points' (at least 2 entries) OR both 'start_radius' and 'end_radius'.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+
+        control_points: list[dict[str, Any]] = []
+        if has_cps:
+            raw_cps = args["control_points"]
+            if not isinstance(raw_cps, list) or len(raw_cps) < 2:
+                raise ArgumentRejected(
+                    "'control_points' must contain at least 2 entries.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                )
+            for idx, cp in enumerate(raw_cps):
+                if not isinstance(cp, dict) or cp.get("radius") is None:
+                    raise ArgumentRejected(
+                        f"control_points[{idx}] must be an object with positive 'radius'.",
+                        code="BAD_ARGUMENT",
+                        stage="validate",
+                    )
+                try:
+                    r_val = float(cp["radius"])
+                except (TypeError, ValueError) as exc:
+                    raise ArgumentRejected(
+                        f"control_points[{idx}].radius must be numeric.",
+                        code="BAD_ARGUMENT",
+                        stage="validate",
+                    ) from exc
+                if not (math.isfinite(r_val) and r_val > 0.0):
+                    raise ArgumentRejected(
+                        f"control_points[{idx}].radius must be > 0 mm; got {r_val}.",
+                        code="BAD_ARGUMENT",
+                        stage="validate",
+                    )
+                has_ratio = cp.get("ratio") is not None
+                has_pt = cp.get("point") is not None
+                if has_ratio == has_pt:
+                    raise ArgumentRejected(
+                        f"control_points[{idx}] must specify exactly one of 'ratio' or 'point'.",
+                        code="BAD_ARGUMENT",
+                        stage="validate",
+                    )
+                entry: dict[str, Any] = {"radius": r_val}
+                if has_ratio:
+                    try:
+                        ratio = float(cp["ratio"])
+                    except (TypeError, ValueError) as exc:
+                        raise ArgumentRejected(
+                            f"control_points[{idx}].ratio must be numeric.",
+                            code="BAD_ARGUMENT",
+                            stage="validate",
+                        ) from exc
+                    if not (math.isfinite(ratio) and 0.0 <= ratio <= 1.0):
+                        raise ArgumentRejected(
+                            f"control_points[{idx}].ratio must be within [0, 1]; got {ratio}.",
+                            code="BAD_ARGUMENT",
+                            stage="validate",
+                        )
+                    entry["ratio"] = ratio
+                else:
+                    p = cp["point"]
+                    if not isinstance(p, (list, tuple)) or len(p) != 3:
+                        raise ArgumentRejected(
+                            f"control_points[{idx}].point must be [x, y, z] in mm.",
+                            code="BAD_ARGUMENT",
+                            stage="validate",
+                        )
+                    entry["point"] = [float(p[0]), float(p[1]), float(p[2])]
+                control_points.append(entry)
+        else:
+            try:
+                r0 = float(args["start_radius"])
+                r1 = float(args["end_radius"])
+            except (TypeError, ValueError) as exc:
+                raise ArgumentRejected(
+                    "'start_radius' and 'end_radius' must be numeric values in mm.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                ) from exc
+            if not (math.isfinite(r0) and r0 > 0.0 and math.isfinite(r1) and r1 > 0.0):
+                raise ArgumentRejected(
+                    "'start_radius' and 'end_radius' must both be > 0 mm.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                )
+            control_points = [
+                {"radius": r0, "ratio": 0.0},
+                {"radius": r1, "ratio": 1.0},
+            ]
+
+        tol = float(args.get("anchor_tol", 1.0))
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        body = self._prepare_body(part)
+        sf = part.ShapeFactory
+        app = self.conn.app
+        spa = self._topo_measure(part)
+        if spa is None:
+            raise CodedError(
+                "SPAWorkbench is not available; cannot resolve edge anchors for variable fillet.",
+                code="UNSUPPORTED_CAPABILITY",
+                stage="validate",
+                modified=False,
+            )
+
+        labels, refs, _report, _missed = self._anchors_to_edges(body, anchors, tol)
+        before_volume = self._mass_probe(part, body)[0]
+
+        vb_helpers = (
+            "Public Function vf_get_point(m)\n"
+            "    Dim p(2)\n"
+            "    m.GetPoint p\n"
+            "    vf_get_point = p\n"
+            "End Function\n"
+            "Public Function vf_curve_pts(m)\n"
+            "    Dim p(8)\n"
+            "    m.GetPointsOnCurve p\n"
+            "    vf_curve_pts = p\n"
+            "End Function\n"
+        )
+
+        def _dist3(a: list[float], b: list[float]) -> float:
+            return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+
+        def _pt_of_ref(ref_obj: Any) -> list[float]:
+            raw = app.SystemService.Evaluate(vb_helpers, 0, "vf_get_point", [spa.GetMeasurable(ref_obj)])
+            return [float(raw[0]), float(raw[1]), float(raw[2])]
+
+        # Read start/end coordinates of the primary edge curve (ratio=0 -> pts[0:3], ratio=1 -> pts[6:9])
+        curve_raw = app.SystemService.Evaluate(vb_helpers, 0, "vf_curve_pts", [spa.GetMeasurable(refs[0])])
+        c_start = [float(curve_raw[0]), float(curve_raw[1]), float(curve_raw[2])]
+        c_end = [float(curve_raw[6]), float(curve_raw[7]), float(curve_raw[8])]
+
+        # Partition ratio-based endpoints vs interior points
+        interior_cps: list[dict[str, Any]] = []
+        r_init = control_points[0]["radius"]
+        vf = sf.AddNewEdgeFilletWithVaryingRadius(refs[0], 1, 1, r_init)
+        for extra_ref in refs[1:]:
+            try:
+                vf.AddObjectToFillet(extra_ref)
+            except Exception as exc:  # noqa: BLE001
+                self._remove_feature(part, vf, body)
+                raise CodedError(
+                    f"CATIA rejected additional edge for variable fillet: {exc}",
+                    code="FEATURE_REJECTED",
+                    stage="execute",
+                ) from exc
+
+        if args.get("name"):
+            try:
+                vf.Name = str(args["name"])
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            part.Update()
+        except Exception as exc:  # noqa: BLE001
+            self._remove_feature(part, vf, body)
+            raise CodedError(
+                f"CATIA rejected variable fillet during initial vertex population: {exc}",
+                code="FEATURE_REJECTED",
+                stage="execute",
+            ) from exc
+
+        # Match ImposedVertices against control points
+        imposed = vf.ImposedVertices
+        v_count = int(imposed.Count)
+        v_entries: list[tuple[Any, list[float]]] = []
+        for idx in range(1, v_count + 1):
+            vref = imposed.Item(idx)
+            v_entries.append((vref, _pt_of_ref(vref)))
+
+        applied_radii: list[dict[str, Any]] = []
+        all_ratio = all("ratio" in cp for cp in control_points)
+        if all_ratio:
+            ordered = sorted(control_points, key=lambda c: float(c["ratio"]))
+            cp_start = ordered[0]
+            cp_end = ordered[-1]
+            interior_cps = ordered[1:-1]
+            if v_entries:
+                v_start_ref, v_start_pt = min(v_entries, key=lambda ve: _dist3(ve[1], c_start))
+                v_end_ref, v_end_pt = min(v_entries, key=lambda ve: _dist3(ve[1], c_end))
+                vf.ImposedVertexRadius(v_start_ref).Value = float(cp_start["radius"])
+                applied_radii.append({"ratio": cp_start["ratio"], "radius_mm": cp_start["radius"], "point_mm": v_start_pt})
+                if v_end_ref is not v_start_ref or _dist3(v_end_pt, v_start_pt) > 1e-6:
+                    vf.ImposedVertexRadius(v_end_ref).Value = float(cp_end["radius"])
+                    applied_radii.append({"ratio": cp_end["ratio"], "radius_mm": cp_end["radius"], "point_mm": v_end_pt})
+        else:
+            # Match each control point with 'point' to nearest imposed vertex; fall back to ratio endpoints.
+            assigned: set[int] = set()
+            for cp in control_points:
+                target_pt = cp["point"] if "point" in cp else (c_start if float(cp["ratio"]) <= 0.5 else c_end)
+                best_i = min(range(len(v_entries)), key=lambda i: _dist3(v_entries[i][1], target_pt))
+                if best_i in assigned:
+                    interior_cps.append(cp)
+                    continue
+                assigned.add(best_i)
+                vref, vpt = v_entries[best_i]
+                vf.ImposedVertexRadius(vref).Value = float(cp["radius"])
+                applied_radii.append({"radius_mm": cp["radius"], "point_mm": vpt})
+
+        if interior_cps:
+            hsf = part.HybridShapeFactory
+            hb = None
+            try:
+                hb = part.HybridBodies.Item("VarFillet_Controls")
+            except Exception:  # noqa: BLE001
+                hb = part.HybridBodies.Add()
+                hb.Name = "VarFillet_Controls"
+            for cp in interior_cps:
+                try:
+                    if "ratio" in cp:
+                        pt_feat = hsf.AddNewPointOnCurveFromPercent(refs[0], None, float(cp["ratio"]), False)
+                    else:
+                        px, py, pz = cp["point"]
+                        pt_feat = hsf.AddNewPointCoord(px, py, pz)
+                    hb.AppendHybridShape(pt_feat)
+                    part.UpdateObject(pt_feat)
+                    pt_ref = part.CreateReferenceFromObject(pt_feat)
+                    vf.AddImposedVertex(pt_ref, float(cp["radius"]))
+                    applied_radii.append({"ratio": cp.get("ratio"), "radius_mm": cp["radius"]})
+                except Exception as exc:  # noqa: BLE001
+                    self._remove_feature(part, vf, body)
+                    raise CodedError(
+                        f"CATIA rejected interior variable-fillet control point {cp!r}: {exc}",
+                        code="FEATURE_REJECTED",
+                        stage="execute",
+                    ) from exc
+
+        update_error = self._try_update(part, vf)
+        self.conn.refresh_display()
+        self._clear_selection()
+        if update_error is not None:
+            gone = self._remove_feature(part, vf, body)
+            raise CodedError(
+                "CATIA rejected the variable fillet"
+                + (" and it was removed from the tree." if gone else " (could not remove dead feature).")
+                + f" Edges: {labels}. Original error: {update_error}",
+                code="FEATURE_REJECTED",
+                stage="execute",
+            ) from update_error
+
+        after_volume = self._mass_probe(part, body)[0]
+        delta = (after_volume - before_volume) if (before_volume is not None and after_volume is not None) else None
+        return success_result(
+            "catia_var_fillet",
+            f"Variable fillet created on {', '.join(labels)}. Feature: '{vf.Name}'",
+            data={
+                "feature": str(vf.Name),
+                "edges": labels,
+                "radii": applied_radii,
+                "before_volume_mm3": before_volume,
+                "after_volume_mm3": after_volume,
+                "delta_volume_mm3": delta,
+            },
+            modified=True,
+        )
+

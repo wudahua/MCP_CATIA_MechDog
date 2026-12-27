@@ -149,7 +149,7 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
         assert doc["verify_mode"] == "final_reload"
         assert doc["link"]["target_cad"] == "catia"
         assert doc["target"]["crosscad_ir_package"] == "1.2.0"
-        assert doc["target"]["server"] == "MCP_CATIA_MechDog 1.0.1"
+        assert doc["target"]["server"] == "MCP_CATIA_MechDog 1.1.0"
         assert doc["result"] == "PASS_CORE_STRICT"
         if "F6_backface_sw_canonical_revTrue" in f.name:
             assert "CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT" in doc["warnings"]
@@ -170,7 +170,7 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
 
 def test_server_info_reports_l3_conformance() -> None:
     diag = DiagnosticsTools(connection=None)
-    diag.tool_count = 172
+    diag.tool_count = 173
     res = diag._server_info_tool()
     assert res["ok"] is True
     assert res["data"]["crosscad"]["conformance_level"] == "L3"

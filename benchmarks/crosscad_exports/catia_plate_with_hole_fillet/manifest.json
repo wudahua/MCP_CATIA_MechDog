@@ -1,0 +1,9 @@
+{
+  "package_schema": "crosscad-package/1",
+  "schema_version": "crosscad-ir/1.1",
+  "source_cad": "catia",
+  "ir_file": "model.ir.json",
+  "baseline_file": "baseline.json",
+  "node_count": 5,
+  "gaps": []
+}
