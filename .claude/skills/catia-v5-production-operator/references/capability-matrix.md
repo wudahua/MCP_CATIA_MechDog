@@ -1,12 +1,12 @@
 # Baseline Capability Matrix
 
-> **MCP_CATIA_MechDog status update (2026-12-27, v0.6.1 · 168 tools / 14 modules)**:
+> **MCP_CATIA_MechDog status update (2026-12-27, v0.10.0 · 169 tools / 14 modules)**:
 > The table below preserves the original upstream baseline classifications. The
 > current `MCP_CATIA_MechDog` fork has superseded many of those limitations:
 >
 > - **Runtime & envelopes**: dedicated serialized STA worker; explicit
 >   session-health state machine (`disconnected`/`healthy`/`degraded`/`reconnecting`)
->   with COM disconnect handle clearing (`COM_DISCONNECTED`); **166/166** public
+>   with COM disconnect handle clearing (`COM_DISCONNECTED`); **169/169** public
 >   tools return unified `success_result` / `operation_result` envelopes (**0**
 >   bare tools, permanent zero-baseline AST guards); PID-scoped `#32770` dialog
 >   watchdog (`dialogs.py`) + subprocess isolation (`guard.py` for
@@ -129,7 +129,7 @@ If the active server provides a newer explicit capability contract, reclassify o
 **Implemented in `MCP_CATIA_MechDog` (v0.6.1)**:
 
 - dedicated serialized STA worker (`ThreadPoolExecutor(max_workers=1)`);
-- unified structured success/error result envelopes (**168/168**, 0 bare tools);
+- unified structured success/error result envelopes (**169/169**, 0 bare tools);
 - modal-dialog watchdog (`dialogs.py`) and subprocess isolation (`guard.py`);
 - sketch-on-reference / datum / offset / frame planes;
 - per-operation `volume_before_mm3`/`volume_after_mm3`/`delta_volume_mm3` and `FEATURE_NO_EFFECT` / `FILLET_OVERCUT` classification;

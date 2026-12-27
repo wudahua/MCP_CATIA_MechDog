@@ -2,6 +2,79 @@
 
 All notable changes to this project are documented here.
 
+## [0.10.0] — 2026-12-27 · Involute spur gear generator (`catia_sketch_gear` #169) & interference visual diagnosis
+
+A MINOR release adding pure-math involute spur gear generation (**tool #169**,
+Sketcher `19 -> 20`) and automatic Top-K red/blue interference visual diagnosis
+for `catia_assembly_audit` (100% read-only when omitted). Public tools: **169**
+(14 modules). `bare_tools`: **0**. `scan_bare_raises`: **0**. All files
+`< 3,500` lines (`document.py`: 3,432 lines).
+
+### New Pure-Math Involute Spur Gear Generator (`catia_sketch_gear`, tool #169)
+
+* **`catia_mcp/gear_math.py`**: Zero-COM pure-math module providing
+  `spur_gear_geometry(...)`, `center_distance_mm(...)`, `polygon_area_mm2(...)`,
+  and `involute_spur_gear_points(...)` generating strictly CCW,
+  non-self-intersecting closed involute spur gear contours with support for
+  `module_mm`, `teeth`, `pressure_angle_deg`, `profile_shift`, `backlash_mm`,
+  `rotation_deg`, `flank_samples`, `addendum_factor`, and `dedendum_factor`.
+* **`catia_mcp/tools/sketcher/` (`schemas.py`, `profiles.py`, `__init__.py`)**:
+  - Registers **`catia_sketch_gear`** (Sketcher `19 -> 20`) drawing the closed
+    gear loop plus optional concentric `bore_diameter_mm` (recording
+    `sweep_rad=2*pi` so `catia_close_sketch` computes exact perimeter cleanly)
+    and returning structured `success_result` geometry (`pitch_diameter_mm`,
+    `base_diameter_mm`, `tip_diameter_mm`, `root_diameter_mm`, `net_area_mm2`).
+  - Wraps invalid geometry exceptions cleanly as `ArgumentRejected`.
+* **`examples/09_involute_gear_pair_and_pump.py`**:
+  - Builds a Gear-Pump P07-spec meshing pair (`m=2.5, z=14, α=20°,
+    backlash=0.08 mm, Ø12 mm bore + 4×1.8 mm keyway, width=18 mm`), two
+    `Ø12×44 mm` shafts, and an `88×50×8 mm` baseplate at exact center distance
+    `a = 35.000 mm` with `180/14°` phasing rotation.
+  - Live CATIA V5-6R2020 (B30) verification (`docs: 0 -> 0`):
+    - Gear solid: `V = 14,390.15 mm³`, `D_p = 35.000`, `D_a = 40.000`,
+      `D_f = 28.750 mm`.
+    - 5-instance assembly: `V = 72,123.3042 mm³`, audit **`1.16s`**
+      (`cache={'hits': 3, 'misses': 0, 'cached_parts': 3}`).
+    - **`GP_Gear.1 vs GP_Gear.2`**: **zero interference** (`near`, measured
+      clearance **`0.0819 mm`** vs designed backlash `0.08 mm`!).
+    - Hero render captured & visually inspected:
+      `docs/images/involute_gear_pair_iso.jpg`.
+
+### Interference Visual Diagnosis (`interference_closeup_dir`)
+
+* **`catia_mcp/tools/assembly/` (`__init__.py`, `audit.py`) &
+  `catia_mcp/assembly_audit.py`**:
+  - Adds optional `interference_closeup_dir` and `interference_closeup_top_k`
+    (default `3`, range `1..10`) to `catia_assembly_audit`; omitting
+    `interference_closeup_dir` keeps `catia_assembly_audit` **100% read-only**.
+  - Recursively walks leaf components (supports both flat and nested
+    sub-assemblies), snapshots original `Show`/`NoShow` and RGB colors via
+    `catia_mcp.colours.read_rgb` (4-tuple safe on B30), isolates each Top-K
+    `true_interference` pair in red (`#E53935`) vs blue (`#1E88E5`), reframes
+    and captures a tree-free `1400×900` JPEG, and **always restores visibility
+    and RGB colors in `finally`**.
+  - `render_assembly_audit_markdown` emits `## Interference Visual Diagnosis`
+    with embedded Markdown images.
+  - Live B30 verification on the 6-part, 19-instance Cross Joint
+    (`docs: 0 -> 0`): isolated `UJ_P03_Shaft.2` (red) vs `UJ_P03_Shaft.4`
+    (blue) at **`4.5764 mm`** penetration, **`SHOW_MISMATCHES: []`**,
+    **`RGB_MISMATCHES: []`**, captured & visually inspected
+    `docs/images/interference_closeup_crossjoint.jpg`.
+
+### Tests, Docs & CI
+
+* Added `tests/test_gear_math_and_interference_vis_2026_12_27.py` (7 tests).
+* Updated tool counts (`168 -> 169`, Sketcher `19 -> 20`, Added `70 -> 71`,
+  outer Added table `44 -> 45`, spec subsection `30 -> 31`) across `README.md`,
+  `README.en.md`, `examples/README.md`, `.claude/skills/`, and existing
+  tool-count/profile tests (including `core` `77 -> 78` in
+  `tests/test_eval_agent_2026_12_27.py`).
+* Added `catia_mcp/gear_math.py` and `examples/09_involute_gear_pair_and_pump.py`
+  to `.github/workflows/ci.yml` ruff lint targets.
+* Offline verification: `compileall` OK, `tests/test_server.py`
+  **169/169 tools ready**, `pytest tests -q` **`3,187 passed`** (0 failures,
+  both zero-baseline AST gates green).
+
 ## [0.9.0] — 2026-12-27 · Namesake 21-part, 77-instance MechDog flagship & Feature Graph IR replayer
 
 A MINOR release delivering the repository's namesake flagship assembly —

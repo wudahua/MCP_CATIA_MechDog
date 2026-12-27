@@ -1,16 +1,16 @@
-# MCP_CATIA_MechDog 0.9.0
+# MCP_CATIA_MechDog 0.10.0
 
-![version](https://img.shields.io/badge/version-0.9.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.10.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.9.0**（2026-12-27 MINOR，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：打穿同名旗舰总装——**21 种零件 / 77 叶实例《小小机器狗》** [`examples/08_mechdog_assembly.py`](examples/08_mechdog_assembly.py)（基于可复用 Appendix R 特征图 IR 编译器 [`examples/mechdog_ir_replayer.py`](examples/mechdog_ir_replayer.py)，展开嵌套 `HC-SR04` 子装配后精确装配，总装 `V=593,060.35 mm³` / **`+0.5805%`**、`A=395,221.60 mm²` / **`+0.0849%`**、**`COG 误差仅 0.4245 mm`（Z 轴 `0.0007 mm`）**，2,926 对 BVH 审计消除 **`136` 处 AABB 假阳性**、预热后仅 **`17.93s`**，配齐无树纯净英雄图 [`docs/images/mechdog_77inst_iso.jpg`](docs/images/mechdog_77inst_iso.jpg)）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.9.0)
+当前正式版 **0.10.0**（2026-12-27 MINOR，公开工具 **169** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：新增纯数学零 COM 渐开线直齿轮生成器 **`catia_sketch_gear`**（第 169 个工具，Sketcher `19 → 20`）与啮合齿轮对实机范例 [`examples/09_involute_gear_pair_and_pump.py`](examples/09_involute_gear_pair_and_pump.py)（`m=2.5, z=14, a=35.000 mm`，齿间零干涉、`0.0819 mm` 间隙精准匹配 `0.08 mm` 设计侧隙）；同时为 `catia_assembly_audit` 新增 **`interference_closeup_dir`** 干涉对红蓝隔离视觉诊断（默认省略保持 100% 只读，启用时在 `finally` 中完整恢复显隐与颜色，并自动写入 Markdown 报告图文章节）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.10.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 
-**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **168 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
+**MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **169 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
 
-本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 168 个工具 = 上游 98 + 本 fork 增补 70（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解、跨重建面/边指纹解析、二阶段装配干涉体检等）。
+本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 169 个工具 = 上游 98 + 本 fork 增补 71（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解、纯数学渐开线齿轮生成、跨重建面/边指纹解析、二阶段装配干涉体检与红蓝视觉诊断等）。
 
 - **适合**：重复性参数化建模、按图纸/规格批量出零件、AI 驱动的「草图 → 实体/曲面 → 孔/圆角 → 装配 → 工程图」工作流、接管已有模型继续改、需要数值验收的自动化建模。
 - **不适合**：高度依赖手工交互的复杂自由曲面造型、需要 CATIA 专业模块完整封装的工作、没有真实 CATIA V5 与许可的「纯云端建模」。
@@ -44,6 +44,11 @@
 | <img src="docs/images/inline4_engine_29inst_iso.jpg" width="280" alt="直列四缸发动机 29 实例总装"> | <img src="docs/images/universal_joint_19inst_iso.jpg" width="280" alt="十字接头万向节 19 实例总装"> | <img src="docs/images/five_flower_13inst_iso.jpg" width="280" alt="5花开合机构 13 实例总装"> |
 | 589 mm 曲轴（`+0.0001%`）+ 4 活塞/12 环/4 连杆；`V=5,162,877.54 mm³`（`ΔV=-0.2701%`）；冷启动审计 **`11.01s`**（缓存 `6/6`） | 含 `7.248°` 工作摆角；`V=279,131.14 mm³`（`ΔV=-0.0111%`），质心误差 **`0.0000 mm`**；冷启动审计 **`6.81s`** | `V=1,520.5726 mm³`（`ΔV=-0.0000%`），质心误差 **`0.00534 mm`**；BVH 窄相 **`1.63s`**，消除 `30` 处 AABB 假阳性、`15` 配合 / `6` 真干涉 |
 
+| 渐开线直齿轮副（`catia_sketch_gear`） | 干涉对红蓝视觉诊断（`interference_closeup_dir`） |
+| :---: | :---: |
+| <img src="docs/images/involute_gear_pair_iso.jpg" width="420" alt="渐开线直齿轮副 5 实例啮合总装"> | <img src="docs/images/interference_closeup_crossjoint.jpg" width="420" alt="十字接头万向节 P03 干涉对红蓝隔离特写"> |
+| `m=2.5, z=14, α=20°, a=35.000 mm` + `4×1.8` 键槽；齿间**零干涉**、间隙 **`0.0819 mm`**（精准匹配 `0.08 mm` 设计侧隙）；审计 **`1.16s`**（缓存 `3/3`） | 自动隔离 Top-K 真干涉对（`UJ_P03_Shaft.2` 红 `#E53935` vs `UJ_P03_Shaft.4` 蓝 `#1E88E5`，穿透 `4.5764 mm`），截图后 `finally` 完整恢复显隐与颜色 |
+
 ---
 
 ## 能力一览
@@ -51,7 +56,7 @@
 | 模块 | 工具数 | 支持能力与代表工具 |
 | --- | ---: | --- |
 | Document | 12 | 新建 / 打开 / 保存 / 关闭 / 激活 / 列举、`catia_save_as_copy`；保存遇模态框自动重试 |
-| Sketcher | 19 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；`catia_sketch_edit` 重开草图、`catia_sketch_delete_element` 删单元素、`catia_sketch_copy` 轮廓复述、`catia_sketch_strokes` 整字绘制 |
+| Sketcher | 20 | 线、矩形、圆、椭圆、圆弧、轮廓、样条（含控制点 B 样条）、约束与尺寸；`catia_sketch_edit` 重开草图、`catia_sketch_delete_element` 删单元素、`catia_sketch_copy` 轮廓复述、`catia_sketch_strokes` 整字绘制、**`catia_sketch_gear`** 纯数学渐开线直齿轮 |
 | Part Design | 32 | 凸台、凹槽、旋转槽、旋转体、孔、圆角、倒角、阵列、镜像、抽壳、多截面实体、多体；`catia_resolve_face` / `catia_resolve_edge` 跨重建指纹解析；漏边返回 `PARTIAL_EDGES_FAILED` |
 | Generative Shape Design | 43 | 线框与曲面、提取、边界、缝合、曲面圆角、脊线、旋转/平移/环形阵列、法向与角度平面、旋转曲面与封闭、`catia_surface_engrave`、`catia_solid_tube`、`catia_gsd_splines`、`catia_solid_sweep_variable`、`catia_measure_deviation`、`catia_surface_probe`、**`catia_helix`**（螺旋线）、**`catia_sweep_cut`**（闭合轮廓沿导引线扫掠并布尔切除） |
 | Assembly | 18 | 新建、加件、列举、组件位姿读写（两种矩阵约定互报偏差与正交性）、`catia_relative_placement` 跨实例坐标换算、`catia_solve_alignment` 声明式几何对齐位姿求解、`catia_assembly_audit` BOM/总质量/重心/AABB 间隙体检、`catia_freeze_assembly` 位姿快照/回填、重命名/复制/替换；`catia_replace_component(file_path_map=...)` 一键修复断链 |

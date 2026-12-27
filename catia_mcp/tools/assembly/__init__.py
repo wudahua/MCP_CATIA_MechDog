@@ -1092,6 +1092,25 @@ class AssemblyTools(
                                 "atomically (part_number, quantity, volumes, masses, instances)."
                             ),
                         },
+                        "interference_closeup_dir": {
+                            "type": "string",
+                            "description": (
+                                "Optional directory to save Top-K tree-free red-vs-blue "
+                                "closeup screenshots isolating TRUE_INTERFERENCE pairs. "
+                                "Visibility and colors are restored afterwards. Omit to "
+                                "keep the audit 100% read-only."
+                            ),
+                        },
+                        "interference_closeup_top_k": {
+                            "type": "integer",
+                            "default": 3,
+                            "minimum": 1,
+                            "maximum": 10,
+                            "description": (
+                                "Maximum number of deepest TRUE_INTERFERENCE pairs to "
+                                "capture when interference_closeup_dir is supplied."
+                            ),
+                        },
                     },
                     "required": [],
                 },

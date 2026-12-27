@@ -46,6 +46,7 @@ python scripts/run_example.py examples/01_motor_flange.json --save out/flange.CA
 | [`06_five_flower_mechanism_assembly.py`](06_five_flower_mechanism_assembly.py) | Full 5-part, 13-instance Five-Flower Mechanism (`5花开合机构`) | Rebuilds `P01`–`P05` + places `I001`–`I013`, verifies SW volume `1,520.573 mm³`, COG `(-0.0092, -0.1021, 0.4132) mm`, and exports Sweep-and-Prune + BVH + `NOMINAL_FIT` narrow-phase audit report & BOM CSV |
 | [`07_inline4_engine_assembly.py`](07_inline4_engine_assembly.py) | Full 6-part, 29-instance Inline-4 Engine (`直列四缸发动机曲柄活塞机构`) | Rebuilds `P01`–`P06` + places `c1`–`c29` via column-major `transform_13` (`translation_unit="m"`), verifies SW total volume `5,176,860.96 mm³`, runs BVH-accelerated narrow-phase audit across 406 pairs, exports Markdown/BOM CSV/JSON, and captures tree-free render |
 | [`08_mechdog_assembly.py`](08_mechdog_assembly.py) + [`mechdog_ir_replayer.py`](mechdog_ir_replayer.py) | Namesake 21-part, 77-instance MechDog (`小小机器狗`) | Compiles Appendix R Feature Graph IR (`mechdog-txt-exact-ir/1.0`) for `P01`–`P21`, composes nested `A01` (`HC-SR04`, 14 inst) + `A02` (`AssemX`, 63 inst) row-major transforms into 77 leaves, verifies `V=589,637.217 mm³` & `COG=(-8.3702, -27.8193, 43.9873) mm`, runs 2,926-pair BVH audit, colorizes, and captures tree-free hero render |
+| [`09_involute_gear_pair_and_pump.py`](09_involute_gear_pair_and_pump.py) | Meshing involute spur gear pair (`catia_sketch_gear`) | Builds P07-spec gears (`m=2.5, z=14, α=20°, backlash=0.08 mm, Ø12 bore + 4×1.8 keyway`), 2× `Ø12×44` shafts, and baseplate at exact `a=35.000 mm`, runs BVH audit (`0` gear-to-gear interference, `0.0819 mm` clearance), colorizes, and captures tree-free render |
 
 ```powershell
 python examples/04_assembly_align_and_audit.py --info
@@ -58,4 +59,6 @@ python examples/07_inline4_engine_assembly.py --info
 python examples/07_inline4_engine_assembly.py --colorize --screenshot docs/images/inline4_engine_29inst_iso.jpg --report out/i4_audit.md --bom-csv out/i4_bom.csv --json out/i4_summary.json
 python examples/08_mechdog_assembly.py --info
 python examples/08_mechdog_assembly.py --save-dir out/mechdog_parts --reuse-parts --colorize --screenshot docs/images/mechdog_77inst_iso.jpg --report out/md_audit.md --bom-csv out/md_bom.csv --json out/md_summary.json
+python examples/09_involute_gear_pair_and_pump.py --info
+python examples/09_involute_gear_pair_and_pump.py --screenshot docs/images/involute_gear_pair_iso.jpg --report out/gp_audit.md --bom-csv out/gp_bom.csv --json out/gp_summary.json
 ```

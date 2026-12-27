@@ -184,6 +184,8 @@ class SketcherTools(
                     arguments.get("offset"))
             case "catia_text_strokes":
                 return self._draw_text(arguments)
+            case "catia_sketch_gear":
+                return self._draw_gear(arguments)
             case _:
                 raise ArgumentRejected(f"Unknown sketcher tool: {tool_name}")
 

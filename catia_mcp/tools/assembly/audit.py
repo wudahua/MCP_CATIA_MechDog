@@ -338,6 +338,198 @@ class AssemblyAuditMixin:
         os.replace(tmp, target)
         return str(target)
 
+    def _capture_interference_closeups(
+        self,
+        doc: Any,
+        product: Any,
+        report: dict[str, Any],
+        closeup_dir: str,
+        top_k: int = 3,
+    ) -> list[dict[str, Any]]:
+        """Isolate Top-K true-interference pairs in red/blue and capture tree-free closeups.
+
+        Always restores original Show/NoShow state and RGB colors in ``finally``.
+        """
+        issues = [
+            it
+            for it in (report.get("issues") or [])
+            if it.get("status") == "true_interference"
+        ]
+        issues.sort(key=lambda x: float(x.get("penetration_depth_mm") or 0.0), reverse=True)
+        selected = issues[: max(1, int(top_k))]
+        if not selected:
+            return []
+
+        from catia_mcp.colours import APPLY, read_rgb
+        from catia_mcp.tools.export import ExportTools
+
+        out_dir = Path(closeup_dir).expanduser().resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        sel = doc.Selection
+
+        # Recursively collect leaf components so both flat and nested sub-assemblies work.
+        all_leaves: list[tuple[str, str, Any]] = []
+        leaf_by_path: dict[str, int] = {}
+        leaf_by_name: dict[str, int] = {}
+
+        def _walk_leaves(parent: Any, prefix: str) -> None:
+            try:
+                children = parent.Products
+                count = int(children.Count)
+            except Exception:  # noqa: BLE001
+                return
+            for i in range(1, count + 1):
+                try:
+                    ch = children.Item(i)
+                    nm = str(getattr(ch, "Name", "") or "")
+                except Exception:  # noqa: BLE001
+                    continue
+                path_key = f"{prefix}/{nm}" if prefix else nm
+                try:
+                    sub_count = int(ch.Products.Count)
+                except Exception:  # noqa: BLE001
+                    sub_count = 0
+                if sub_count > 0:
+                    _walk_leaves(ch, path_key)
+                else:
+                    leaf_idx = len(all_leaves)
+                    all_leaves.append((path_key, nm, ch))
+                    if path_key:
+                        leaf_by_path[path_key] = leaf_idx
+                    if nm and nm not in leaf_by_name:
+                        leaf_by_name[nm] = leaf_idx
+
+        _walk_leaves(product, "")
+
+        # Snapshot original show state (0=show, 1=noshow) for every leaf component.
+        orig_show: dict[int, int] = {}
+        for idx, (_pk, _nm, ch) in enumerate(all_leaves):
+            try:
+                sel.Clear()
+                sel.Add(ch)
+                st = sel.VisProperties.GetShow()
+                if isinstance(st, (tuple, list)):
+                    code = int(st[-1]) if st else 0
+                else:
+                    code = int(st)
+                orig_show[idx] = code
+            except Exception:  # noqa: BLE001
+                orig_show[idx] = 0
+
+        def _resolve_leaf_idx(key: str) -> int | None:
+            if key in leaf_by_path:
+                return leaf_by_path[key]
+            return leaf_by_name.get(key)
+
+        # Snapshot original RGB color via read_rgb (4-tuple status+RGB safe on B30).
+        touched_indices: set[int] = set()
+        for it in selected:
+            for p in it.get("pair") or []:
+                li = _resolve_leaf_idx(str(p))
+                if li is not None:
+                    touched_indices.add(li)
+        orig_rgb: dict[int, tuple[int, int, int] | None] = {}
+        for li in touched_indices:
+            ch = all_leaves[li][2]
+            try:
+                sel.Clear()
+                sel.Add(ch)
+                orig_rgb[li] = read_rgb(sel)
+            except Exception:  # noqa: BLE001
+                orig_rgb[li] = None
+
+        exporter = ExportTools(self.conn)
+        captured: list[dict[str, Any]] = []
+        try:
+            app = getattr(self.conn, "app", None)
+            if app is not None and float(getattr(app, "Width", 1600)) < 1200:
+                try:
+                    app.Left = 0
+                    app.Top = 0
+                    app.Width = 1600
+                    app.Height = 960
+                except Exception:  # noqa: BLE001
+                    pass
+
+            for rank, item in enumerate(selected, start=1):
+                pair = [str(x) for x in (item.get("pair") or [])]
+                if len(pair) != 2:
+                    continue
+                name_a, name_b = pair
+                idx_a = _resolve_leaf_idx(name_a)
+                idx_b = _resolve_leaf_idx(name_b)
+                if idx_a is None or idx_b is None:
+                    continue
+                ch_a = all_leaves[idx_a][2]
+                ch_b = all_leaves[idx_b][2]
+                # Hide all non-pair leaves; show the colliding pair.
+                for idx, (_pk, _nm, ch) in enumerate(all_leaves):
+                    is_pair = idx == idx_a or idx == idx_b
+                    try:
+                        sel.Clear()
+                        sel.Add(ch)
+                        sel.VisProperties.SetShow(0 if is_pair else 1)
+                    except Exception:  # noqa: BLE001
+                        pass
+                # Highlight A red (#E53935), B blue (#1E88E5).
+                for ch, rgb in ((ch_a, (229, 57, 53)), (ch_b, (30, 136, 229))):
+                    try:
+                        sel.Clear()
+                        sel.Add(ch)
+                        sel.VisProperties.SetRealColor(rgb[0], rgb[1], rgb[2], APPLY)
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:
+                    sel.Clear()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    win = app.ActiveWindow if app is not None else None
+                    if win is not None:
+                        win.ActiveViewer.Reframe()
+                except Exception:  # noqa: BLE001
+                    pass
+                safe_a = "".join(c if c.isalnum() or c in "._-" else "_" for c in name_a)
+                safe_b = "".join(c if c.isalnum() or c in "._-" else "_" for c in name_b)
+                img_path = out_dir / f"interference_{rank}_{safe_a}_vs_{safe_b}.jpg"
+                exporter._screenshot(
+                    str(img_path),
+                    width=1400,
+                    height=900,
+                    clean="solid_only",
+                    hide_tree=True,
+                )
+                item["closeup_image"] = str(img_path)
+                captured.append({
+                    "rank": rank,
+                    "pair": [name_a, name_b],
+                    "penetration_depth_mm": item.get("penetration_depth_mm", 0.0),
+                    "image_path": str(img_path),
+                })
+        finally:
+            for idx, (_pk, _nm, ch) in enumerate(all_leaves):
+                try:
+                    sel.Clear()
+                    sel.Add(ch)
+                    sel.VisProperties.SetShow(orig_show.get(idx, 0))
+                except Exception:  # noqa: BLE001
+                    pass
+            for li, rgb in orig_rgb.items():
+                if rgb is None:
+                    continue
+                ch = all_leaves[li][2]
+                try:
+                    sel.Clear()
+                    sel.Add(ch)
+                    sel.VisProperties.SetRealColor(rgb[0], rgb[1], rgb[2], APPLY)
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                sel.Clear()
+            except Exception:  # noqa: BLE001
+                pass
+        return captured
+
     def _assembly_audit(self, args: dict[str, Any]) -> dict[str, Any]:
         """BOM, total volume/area/mass/COG, and two-stage clearance/interference audit."""
         from catia_mcp.assembly_audit import audit_assembly_records
@@ -351,6 +543,8 @@ class AssemblyAuditMixin:
         max_pairs = int(args.get("max_pairs", 500))
         report_path = args.get("report_path")
         bom_csv_path = args.get("bom_csv_path")
+        closeup_dir = args.get("interference_closeup_dir")
+        closeup_top_k = int(args.get("interference_closeup_top_k", 3) or 3)
         if bbox_method not in ("auto", "vertices", "mesh"):
             raise ArgumentRejected(
                 f"Invalid bbox_method {bbox_method!r}; choose auto, vertices, or mesh."
@@ -529,6 +723,11 @@ class AssemblyAuditMixin:
                 cs_meta["mesh_cache"] = mesh_cache_stats
             report["source"] = "live"
             report["document"] = str(getattr(doc, "Name", "") or getattr(product, "Name", ""))
+            if closeup_dir and report.get("clearance_summary", {}).get("true_interferences", 0) > 0:
+                closeups = self._capture_interference_closeups(
+                    doc, product, report, str(closeup_dir), top_k=closeup_top_k
+                )
+                report["clearance_summary"]["interference_closeups"] = closeups
 
         if report_path:
             report["report_file"] = self._write_audit_report(report, str(report_path))

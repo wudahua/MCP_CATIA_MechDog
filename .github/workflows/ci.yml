@@ -31,10 +31,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Lint (ruff fatal)
-        run: python -m ruff check --select=E9,F63,F7,F82 catia_mcp scripts/golden_suite.py scripts/run_example.py benchmarks/run_benchmark.py benchmarks/eval_agent.py examples/05_universal_joint_full_assembly.py examples/06_five_flower_mechanism_assembly.py examples/07_inline4_engine_assembly.py examples/mechdog_ir_replayer.py examples/08_mechdog_assembly.py
+        run: python -m ruff check --select=E9,F63,F7,F82 catia_mcp scripts/golden_suite.py scripts/run_example.py benchmarks/run_benchmark.py benchmarks/eval_agent.py examples/05_universal_joint_full_assembly.py examples/06_five_flower_mechanism_assembly.py examples/07_inline4_engine_assembly.py examples/mechdog_ir_replayer.py examples/08_mechdog_assembly.py examples/09_involute_gear_pair_and_pump.py
 
       - name: Lint (ruff modernized modules)
-        run: python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py scripts/run_example.py examples/04_assembly_align_and_audit.py examples/05_universal_joint_full_assembly.py examples/06_five_flower_mechanism_assembly.py examples/07_inline4_engine_assembly.py examples/mechdog_ir_replayer.py examples/08_mechdog_assembly.py benchmarks/run_benchmark.py benchmarks/eval_agent.py
+        run: python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py catia_mcp/gear_math.py scripts/run_example.py examples/04_assembly_align_and_audit.py examples/05_universal_joint_full_assembly.py examples/06_five_flower_mechanism_assembly.py examples/07_inline4_engine_assembly.py examples/mechdog_ir_replayer.py examples/08_mechdog_assembly.py examples/09_involute_gear_pair_and_pump.py benchmarks/run_benchmark.py benchmarks/eval_agent.py
 
       - name: Build wheel
         run: python -m pip wheel --no-deps --no-build-isolation -w dist_wheel .

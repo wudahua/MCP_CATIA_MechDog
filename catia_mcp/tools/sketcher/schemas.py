@@ -1444,4 +1444,33 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                 "required": ["text"],
             },
         },
+        {
+            "name": "catia_sketch_gear",
+            "description": (
+                "Draw a closed, strictly CCW involute spur gear profile in the "
+                "active 2D sketch using pure-math geometry (zero COM reads). "
+                "Supports module_mm, teeth, pressure_angle_deg, profile_shift, "
+                "backlash_mm, rotation_deg, flank_samples, and optional inner "
+                "bore_diameter_mm. Returns exact pitch/base/tip/root diameters "
+                "and cross-section area_mm2."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "module_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Gear module m in mm."},
+                    "teeth": {"type": "integer", "minimum": 5, "maximum": 300, "description": "Number of teeth z."},
+                    "pressure_angle_deg": {"type": "number", "default": 20.0, "minimum": 5, "maximum": 40, "description": "Standard pressure angle in degrees."},
+                    "profile_shift": {"type": "number", "default": 0.0, "minimum": -1.0, "maximum": 1.5, "description": "Profile shift coefficient x."},
+                    "backlash_mm": {"type": "number", "default": 0.0, "minimum": 0, "description": "Circular tooth-thickness backlash allowance in mm."},
+                    "cx": {"type": "number", "default": 0.0, "description": "Gear center H coordinate in mm."},
+                    "cy": {"type": "number", "default": 0.0, "description": "Gear center V coordinate in mm."},
+                    "rotation_deg": {"type": "number", "default": 0.0, "description": "Tooth-0 angular offset in degrees (CCW from +H)."},
+                    "flank_samples": {"type": "integer", "default": 5, "minimum": 2, "maximum": 32, "description": "Involute sample points per tooth flank."},
+                    "addendum_factor": {"type": "number", "default": 1.0, "exclusiveMinimum": 0, "description": "Addendum coefficient ha* (default 1.0)."},
+                    "dedendum_factor": {"type": "number", "default": 1.25, "exclusiveMinimum": 0, "description": "Dedendum coefficient hf* (default 1.25)."},
+                    "bore_diameter_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Optional concentric inner bore diameter in mm."},
+                },
+                "required": ["module_mm", "teeth"],
+            },
+        },
     ]

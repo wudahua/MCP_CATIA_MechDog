@@ -1296,6 +1296,17 @@ def render_assembly_audit_markdown(report: dict[str, Any]) -> str:
                 f"{item.get('clearance_mm')} | {item.get('penetration_depth_mm', 0.0)} | "
                 f"{item.get('penetrating', False)} |"
             )
+    closeup_items = [it for it in issues if it.get("closeup_image")]
+    if closeup_items:
+        lines.extend(["", "## Interference Visual Diagnosis", ""])
+        for item in closeup_items:
+            pair = " vs ".join(str(x) for x in (item.get("pair") or []))
+            img = str(item["closeup_image"])
+            depth = item.get("penetration_depth_mm", 0.0)
+            lines.append(f"### `{pair}` (penetration {depth} mm)")
+            lines.append("")
+            lines.append(f"![Interference {pair}]({img})")
+            lines.append("")
     return "\n".join(lines) + "\n"
 
 

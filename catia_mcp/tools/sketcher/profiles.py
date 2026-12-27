@@ -1132,3 +1132,81 @@ class SketcherProfilesMixin:
         return success_result(
             "catia_sketch_centered_rectangle", message,
             data={"center": [cx, cy], "width": width, "height": height})
+
+    def _draw_gear(self, args: dict[str, Any]) -> str:
+        """Draw a closed CCW involute spur gear contour (plus optional bore) in the active sketch."""
+        from catia_mcp.gear_math import involute_spur_gear_points
+
+        self._ensure_sketch_open()
+        module_mm = float(args["module_mm"])
+        teeth = int(args["teeth"])
+        pressure_angle_deg = float(args.get("pressure_angle_deg", 20.0))
+        profile_shift = float(args.get("profile_shift", 0.0))
+        backlash_mm = float(args.get("backlash_mm", 0.0))
+        cx = float(args.get("cx", 0.0))
+        cy = float(args.get("cy", 0.0))
+        rotation_deg = float(args.get("rotation_deg", 0.0))
+        flank_samples = int(args.get("flank_samples", 5))
+        addendum_factor = float(args.get("addendum_factor", 1.0))
+        dedendum_factor = float(args.get("dedendum_factor", 1.25))
+        bore_d = args.get("bore_diameter_mm")
+
+        try:
+            pts, geom = involute_spur_gear_points(
+                module_mm,
+                teeth,
+                pressure_angle_deg=pressure_angle_deg,
+                profile_shift=profile_shift,
+                backlash_mm=backlash_mm,
+                cx=cx,
+                cy=cy,
+                rotation_deg=rotation_deg,
+                flank_samples=flank_samples,
+                addendum_factor=addendum_factor,
+                dedendum_factor=dedendum_factor,
+            )
+        except ValueError as exc:
+            raise ArgumentRejected(str(exc), code="BAD_ARGUMENT", stage="validate") from exc
+        bore_r: float | None = None
+        if bore_d is not None:
+            bore_r = float(bore_d) * 0.5
+            if bore_r <= 0.0 or bore_r >= float(geom["root_radius_mm"]) - 0.1:
+                raise ArgumentRejected(
+                    f"bore_diameter_mm ({bore_d}) must be > 0 and leave material inside "
+                    f"root diameter {geom['root_diameter_mm']:.3f} mm."
+                )
+
+        factory = self._active_factory
+        n = len(pts)
+        for i in range(n):
+            a = pts[i]
+            b = pts[(i + 1) % n]
+            factory.CreateLine(a[0], a[1], b[0], b[1])
+            self._note_ends(a, b)
+            self._note_element("line", x1=a[0], y1=a[1], x2=b[0], y2=b[1])
+
+        net_area = float(geom["area_mm2"])
+        if bore_r is not None:
+            factory.CreateClosedCircle(cx, cy, bore_r)
+            self._note_element("circle", cx=cx, cy=cy, radius=bore_r,
+                               sweep_rad=2.0 * math.pi)
+            net_area -= math.pi * bore_r * bore_r
+
+        geom_out = {
+            k: v
+            for k, v in geom.items()
+            if k not in ("half_tooth_angle_rad", "inv_alpha_rad")
+        }
+        geom_out["center"] = [cx, cy]
+        geom_out["rotation_deg"] = rotation_deg
+        geom_out["flank_samples"] = flank_samples
+        geom_out["bore_diameter_mm"] = float(bore_d) if bore_d is not None else None
+        geom_out["net_area_mm2"] = round(net_area, 4)
+
+        msg = (
+            f"Involute spur gear drawn: m={module_mm}, z={teeth}, "
+            f"alpha={pressure_angle_deg} deg (pitch D={geom_out['pitch_diameter_mm']:.3f}, "
+            f"tip D={geom_out['tip_diameter_mm']:.3f}, root D={geom_out['root_diameter_mm']:.3f} mm, "
+            f"{n} segments, area={geom_out['net_area_mm2']:.2f} mm2)"
+        )
+        return success_result("catia_sketch_gear", msg, data=geom_out, modified=True)
