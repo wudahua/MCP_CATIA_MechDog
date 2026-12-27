@@ -57,10 +57,11 @@ def test_the_withdrawn_claim_is_gone_from_every_file_that_made_it() -> None:
 
 
 def test_each_file_says_what_is_left_instead() -> None:
-    """A withdrawal without a replacement leaves the reader with nothing."""
-    for name in ("diagnostics.py", "document.py"):
-        text = _source("catia_mcp", "tools", name).lower()
-        assert ("not established" in text) or ("withdrawn" in text), name
+    """diagnostics.py keeps withdrawn reading notes; document.py points to working tools (v1.1.1)."""
+    diag_text = _source("catia_mcp", "tools", "diagnostics.py").lower()
+    assert ("not established" in diag_text) or ("withdrawn" in diag_text), "diagnostics.py"
+    doc_text = _source("catia_mcp", "tools", "document.py")
+    assert "catia_add_assembly_constraint" in doc_text
 
 
 def test_the_probe_ships_the_negative_control_that_disproved_the_claim() -> None:

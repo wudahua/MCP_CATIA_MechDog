@@ -251,12 +251,18 @@ def test_profile_side_note_is_empty_without_a_record() -> None:
 
 
 # ── issue 1: a machine-readable constraints_available field ──────────────
-def test_capabilities_publish_constraints_available() -> None:
+def test_capabilities_publish_constraints_available(monkeypatch) -> None:
     from catia_mcp.tools.diagnostics import DiagnosticsTools
 
+    monkeypatch.delenv("CATIA_MCP_ASSEMBLY_CONSTRAINTS", raising=False)
     summary = DiagnosticsTools._capability_summary()
-    assert summary["constraints_available"] is False
-    assert summary["assembly_constraints"] is False
+    assert summary["constraints_available"] is True
+    assert summary["assembly_constraints"] is True
+
+    monkeypatch.setenv("CATIA_MCP_ASSEMBLY_CONSTRAINTS", "off")
+    off_summary = DiagnosticsTools._capability_summary()
+    assert off_summary["constraints_available"] is False
+    assert off_summary["assembly_constraints"] is False
 
 
 def test_both_component_transform_replies_carry_constraints_available() -> None:
@@ -264,4 +270,5 @@ def test_both_component_transform_replies_carry_constraints_available() -> None:
 
     src = (inspect.getsource(AssemblyTools._set_component_transform)
            + inspect.getsource(AssemblyTools._apply_placements))
-    assert src.count('"constraints_available": False') == 2
+    assert src.count('"constraints_available": constraints_ok') == 2
+    assert src.count("assembly_constraints_enabled()") >= 2

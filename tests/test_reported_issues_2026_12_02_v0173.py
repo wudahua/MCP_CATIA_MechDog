@@ -93,10 +93,13 @@ def test_both_modes_are_offered_and_a_third_is_refused():
 
 
 def test_the_tool_description_says_it_is_not_a_constraint():
+    """Updated in v1.1.1: describes pose snapshot accurately and points to Fix tools."""
     text = next(tool for tool in _asm().get_tool_definitions()
                 if tool["name"] == "catia_freeze_assembly")["description"]
-    assert "Fix constraint" in text and "NOT available" in text
-    assert "2026-12-03" in text, "the fourth round is the evidence"
+    assert "pose snapshot" in text.lower()
+    assert "without modifying" in text.lower()
+    assert "catia_fix_constraint" in text
+    assert "catia_add_assembly_constraint" in text
 
 
 def test_fix_constraint_points_at_the_pose_table():

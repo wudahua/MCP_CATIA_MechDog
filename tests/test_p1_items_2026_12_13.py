@@ -105,42 +105,48 @@ def test_the_census_calls_the_inference_by_name() -> None:
 
 
 # ── P0-1 suggestion 2: one call answers "can this machine constrain?" ─────
-def test_diagnose_publishes_a_constraint_predicate() -> None:
-    """Not only a prose block: a boolean a plan can branch on."""
+def test_diagnose_publishes_a_constraint_predicate(monkeypatch) -> None:
+    """Not only a prose block: a boolean a plan can branch on (updated v1.1.1)."""
     from catia_mcp.tools.diagnostics import DiagnosticsTools
 
+    monkeypatch.delenv("CATIA_MCP_ASSEMBLY_CONSTRAINTS", raising=False)
     summary = DiagnosticsTools._capability_summary()
-    assert summary["assembly_constraints"] is False
-    assert summary["fix_constraint"] is False
-    assert summary["parametric_assembly"] is False
-    assert summary["place_with"] == "catia_set_component_transform"
-    # The reason names the measurement, not just "unsupported".
-    assert "E_FAIL" in summary["assembly_constraints_because"]
+    assert summary["assembly_constraints"] is True
+    assert summary["fix_constraint"] is True
+    assert summary["parametric_assembly"] is True
+    assert "catia_add_assembly_constraint" in summary["place_with"]
+    assert "CreateReferenceFromName" in summary["assembly_constraints_because"]
+
+    monkeypatch.setenv("CATIA_MCP_ASSEMBLY_CONSTRAINTS", "off")
+    off = DiagnosticsTools._capability_summary()
+    assert off["assembly_constraints"] is False
+    assert off["fix_constraint"] is False
+    assert off["parametric_assembly"] is False
+    assert off["place_with"] == "catia_set_component_transform"
+    assert "CATIA_MCP_ASSEMBLY_CONSTRAINTS=off" in off["assembly_constraints_because"]
 
 
 def test_the_predicate_is_derived_from_the_ceilings() -> None:
-    """It cannot drift from the evidence because it reads the same list."""
+    """Single source of truth shared with assembly constraint tools (updated v1.1.1)."""
     import inspect
 
     from catia_mcp.tools.diagnostics import DiagnosticsTools
 
     body = inspect.getsource(DiagnosticsTools._capability_summary)
+    assert "assembly_constraints_enabled()" in body
     assert "_CAPABILITY_CEILINGS" in body
 
 
 def test_new_product_states_the_constraint_limit_in_its_schema() -> None:
-    """Planning a constrained assembly starts here, so the limit is here.
-
-    2026-12-13 report, P0-1 suggestion 1: it used to be only in the run-time
-    reply, and a caller who never opened a product never saw it.
-    """
+    """Planning a constrained assembly starts here, so the contract is here (updated v1.1.1)."""
     from catia_mcp.tools.document import DocumentTools
 
     for definition in DocumentTools(None).get_tool_definitions():
         if definition["name"] == "catia_new_product":
             description = definition["description"]
-            assert "UNAVAILABLE" in description
-            assert "PLACED, not constrained" in description
+            assert "UNAVAILABLE" not in description
+            assert "catia_add_assembly_constraint" in description
+            assert "B30" in description and "B32" in description
             return
     raise AssertionError("catia_new_product is not registered")
 

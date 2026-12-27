@@ -81,7 +81,10 @@ def test_partition_loops_separates_circles_and_closed_polylines():
 
 def test_flatten_assembly_leaves_expands_nested_hcsr04_to_77_leaves():
     if not md.DEFAULT_SPEC_PATH.is_file():
-        pytest.skip("Local MechDog spec file not present")
+        pytest.skip(
+            f"Optional external MechDog spec file not bundled in MIT repo "
+            f"(expected {md.DEFAULT_SPEC_PATH}; parser/replayer unit tests still run offline)"
+        )
     spec = md.parse_mechdog_spec()
     assert len(spec["parts"]) == 21
     leaves = md.flatten_assembly_leaves(spec)

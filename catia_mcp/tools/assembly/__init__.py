@@ -660,9 +660,9 @@ class AssemblyTools(
             {
                 "name": "catia_solve_alignment",
                 "description": (
-                    "Pure-math declarative geometric alignment pose solver — the "
-                    "practical replacement for assembly constraints on builds where "
-                    "AddMonoEltCst / AddBiEltCst return E_FAIL. Given a moving part's "
+                    "Pure-math declarative geometric alignment pose solver for fast "
+                    "offline/absolute placement or initial pre-positioning before "
+                    "adding parametric mates with catia_add_assembly_constraint. Given a moving part's "
                     "local anchor (source_origin, source_axis) and a target anchor "
                     "(target_origin, target_axis), computes the exact rigid pose "
                     "(rotation_rows, basis_rows, position_components, translation) "
@@ -898,19 +898,12 @@ class AssemblyTools(
                 "name": "catia_freeze_assembly",
                 "description": (
                     "Write every instance's pose to a JSON file (mode='capture'), or "
-                    "put the assembly back from one (mode='restore'). This is what "
-                    "'freeze the assembly' can mean on this build: a Fix constraint "
-                    "is NOT available - re-measured 2026-12-03 with force=true, "
-                    "AddMonoEltCst answers E_FAIL for all 14 type codes, the fourth "
-                    "round to do so - so nothing in the CATProduct is marked fixed. "
-                    "What the file gives you is the exact pose of every instance, "
-                    "captured in ONE call and restorable in ONE call through the same "
-                    "verified batch path catia_set_component_transform uses (each "
-                    "instance reports its read-back deviation). A human can still drag "
-                    "an instance in CATIA; the point is that the delivered pose is "
-                    "recoverable, and that the file is the spec table you can diff. "
-                    "The capture is also the input a re-publish needs after any edit "
-                    "that moves something by accident."
+                    "put the assembly back from one (mode='restore'). Captures and "
+                    "restores a recoverable, diffable pose snapshot without modifying "
+                    "CATIA constraints (each restored instance reports its read-back "
+                    "deviation). Use catia_fix_constraint or "
+                    "catia_add_assembly_constraint(mate_type='fix') when you also want "
+                    "parametric Fix constraints in the CATProduct tree."
                 ),
                 "inputSchema": {
                     "type": "object",

@@ -15,7 +15,6 @@ default is ``"auto"`` (execute directly).
 from __future__ import annotations
 
 import math
-import os
 from typing import Any
 
 from catia_mcp.assembly_refs import (
@@ -23,6 +22,7 @@ from catia_mcp.assembly_refs import (
     DIMENSIONAL_CONSTRAINTS,
     MONARY_CONSTRAINTS,
     ORIENTATION_CODES,
+    assembly_constraints_enabled,
     make_assembly_reference,
 )
 from catia_mcp.results import (
@@ -54,8 +54,7 @@ class AssemblyConstraintsMixin:
         """Refuse upfront only when ``CATIA_MCP_ASSEMBLY_CONSTRAINTS=off``."""
         if args.get("force"):
             return
-        mode = os.environ.get("CATIA_MCP_ASSEMBLY_CONSTRAINTS", "auto").strip().lower()
-        if mode != "off":
+        if assembly_constraints_enabled():
             return
         raise CodedError(
             f"{kind} constraint refused because CATIA_MCP_ASSEMBLY_CONSTRAINTS=off. "

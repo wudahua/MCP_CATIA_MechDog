@@ -2,6 +2,50 @@
 
 All notable changes to this project are documented here.
 
+## [1.1.1] — 2026-12-27 · Fix Stale Assembly Constraint Capability Contract, Chinese README Version Guard & Legacy Launcher Compat
+
+A PATCH release closing all findings from the two v1.1.0 external acceptance
+reviews (P0/P1 capability contract consistency, P2-1 Chinese README version &
+tool-count guard, P2-2 legacy `catia-mcp.exe` launcher delegation, P3-1/P3-2
+documentation & skip clarity), plus the 12th CrossCAD-IR L3 fixture
+(`surface_cut_var_fillet`). Public tools: **173** (`core`: **81**, Part Design:
+**33**). `bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Fixed
+
+* **P0/P1 — Single source of truth for assembly constraint availability**
+  (`catia_mcp/assembly_refs.py`, `tools/assembly/constraints.py`,
+  `tools/diagnostics.py`, `tools/assembly/placement.py`,
+  `tools/assembly/__init__.py`, `tools/assembly/components.py`,
+  `tools/document.py`): adds `assembly_constraints_enabled()` (True unless
+  `CATIA_MCP_ASSEMBLY_CONSTRAINTS=off`) and rewrites all stale pre-v0.11.0
+  "assembly constraints UNAVAILABLE" ceilings/descriptions/receipts so
+  `catia_diagnose.capabilities`, `catia_probe_assembly_constraints`
+  (`what_to_do_next` on `AVAILABLE`), `catia_new_product`,
+  `catia_set_component_transform` (`constraints_available`),
+  `catia_freeze_assembly`, `catia_solve_alignment`, and `FIXED_STATE_NOTE` all
+  agree with the live B30 SP0 & B32 SP6 reality (9 constraint types + nested
+  sub-assemblies via `Product.CreateReferenceFromName`).
+* **P2-1 — Chinese `README.md` version/tool-count drift & CI guard**
+  (`README.md`, `tests/test_readme_tool_counts.py`): updates title, badge,
+  intro version (`1.1.1`), tool count (`173`), Release link, and contradictory
+  assembly constraint sections; adds
+  `test_the_chinese_readme_states_the_package_version()` so CI prevents drift.
+* **P2-2 — Legacy `catia-mcp.exe` launcher delegation** (`catia_mcp/server.py`):
+  `catia_mcp.server.main()` now delegates `doctor`, `init`, `--doctor`, and
+  `--version` to `catia_mcp.cli.main()`, preventing `unrecognized arguments`
+  when an older locked `Scripts\catia-mcp.exe` still points to the legacy entry
+  point after an in-place `git pull` upgrade; documents upgrade steps in
+  `README.md`.
+* **P3-1 / P3-2 — Test count & skip clarity** (`README.md`,
+  `tests/test_mechdog_example_2026_12_27.py`): updates stale `3100`/`3106`
+  test counts to `3,200+` and clarifies the optional external MechDog spec skip
+  message.
+* **CrossCAD-IR 12th L3 evidence** (`scripts/crosscad_evidence.py`,
+  `benchmarks/crosscad_evidence/evidence/20261227-surface_cut_var_fillet-hand_authored-catia.json`):
+  adds `surface_cut_var_fillet` under Issue #11 Option A (`PASS_CORE_STRICT`,
+  6/6 metrics non-null; submitted in `CrossCAD-IR` PR #13).
+
 ## [1.1.0] — 2026-12-27 · Profile 1.2 (`catia_var_fillet` + Surface Cut), 6-Metric Inertia Tensor & CATIA Hand-Off Packages
 
 A MINOR release completing CrossCAD-IR Profile 1.2 lowering on live CATIA

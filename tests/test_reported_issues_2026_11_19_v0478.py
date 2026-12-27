@@ -139,25 +139,21 @@ def test_every_mate_tool_says_it_is_unavailable_before_the_call() -> None:
 
 
 def test_the_ceiling_entry_carries_the_evidence_not_just_the_verdict() -> None:
+    """Updated in v1.1.1: reflects verified CreateReferenceFromName route + limits."""
     entry = next(e for e in _CAPABILITY_CEILINGS
                  if e["member"].startswith("CATIAConstraints"))
-    assert entry["status"] == "UNSUPPORTED_ON_B30"
+    assert entry["status"] == "AVAILABLE_WITH_LIMIT"
     assert set(entry) == {"member", "status", "detail"}
-    for said in ("Selection.Item(1).Reference", "SKETCH", "GetWorkbenchId",
-                 "未知命令", "14 constraint type codes"):
+    for said in ("CreateReferenceFromName", "CatConstraintType", "B30", "B32", "E_FAIL"):
         assert said in entry["detail"], said
-    # 0.3.154: the box is NOT evidence of anything - StartCommand does not
-    # validate its argument here - so the entry has to withdraw the earlier
-    # reading instead of repeating it.
-    assert "withdrawn" in entry["detail"]
 
 
 def test_the_new_product_note_names_the_workbench_reading_and_the_sketch_control() -> None:
+    """Updated in v1.1.1: points to working constraint tools & absolute pose option."""
     note = DocumentTools._CONSTRAINT_CEILING
-    assert "NOT AVAILABLE" in note
-    for said in ("GetWorkbenchId", "SKETCH", "ReferenceProduct", "ApplyWorkMode",
-                 "StartWorkbench", "GenerateConstraints",
-                 "catia_set_component_transform", "NOT a parameterised assembly"):
+    assert "AVAILABLE" in note
+    for said in ("catia_add_assembly_constraint", "ReferenceProduct",
+                 "catia_probe_assembly_constraints", "catia_set_component_transform"):
         assert said in note, said
 
 

@@ -1050,21 +1050,13 @@ class AssemblyComponentsMixin:
         )
 
     FIXED_STATE_NOTE = (
-        "unknown - this build cannot read it. Probed on B30 2026-11-23: "
-        "Product.IsFixed, Product.Move.IsFixed, Product.IsInactive, "
-        "Product.IsRoot and Product.IsReference all raise. What DOES work is "
-        "the assembly's own default: the FIRST component inserted is fixed by "
-        "CATIA, every later one floats - and there is no call here that can "
-        "change that, because a fixed component is a constraint and "
-        "catia_fix_constraint refuses on this environment (AddMonoEltCst "
-        "E_FAIL on 14 codes). Measured again on B30 2026-12-12 for the 2026-12-11 "
-        "report's P2-1: Product.Connections('CATIAConstraints') raises "
-        "'方法 Connections 失败' as well, so the constraint collection that IS the "
-        "fix cannot even be reached - which is the same missing capability, and "
-        "means the default above is stated by CATIA's documentation and NOT "
-        "confirmed by this tool. `fixed_evidence` carries what can be read: the "
-        "first child's index and name. Put the instance that must be fixed "
-        "FIRST.")
+        "unknown - Product.IsFixed, Product.Move.IsFixed, Product.IsInactive, "
+        "Product.IsRoot and Product.IsReference raise on B30/B32, so the per-instance "
+        "fixed flag is not read here. Use catia_list_constraints to inspect "
+        "constraints via owner.ReferenceProduct.Connections('CATIAConstraints'), and "
+        "catia_fix_constraint / catia_add_assembly_constraint(mate_type='fix') to "
+        "create Fix constraints (verified on B30 SP0 & B32 SP6). `fixed_evidence` "
+        "carries the first child's index and name.")
 
     def _list_components(self, part_number: str | None = None,
                          names_only: bool = False,

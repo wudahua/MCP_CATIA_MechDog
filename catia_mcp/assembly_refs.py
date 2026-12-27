@@ -33,10 +33,16 @@ live B32 probes and three rounds of live B30 probes (2026-12-26 / 2026-12-27):
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
 from catia_mcp.results import ArgumentRejected, CodedError, ComponentNotFound
+
+
+def assembly_constraints_enabled() -> bool:
+    """Single source of truth: True unless ``CATIA_MCP_ASSEMBLY_CONSTRAINTS=off``."""
+    return os.environ.get("CATIA_MCP_ASSEMBLY_CONSTRAINTS", "auto").strip().lower() != "off"
 
 #: Verified CatConstraintType integer codes on CATIA V5-6R2020 B30 & R2022 B32.
 CONSTRAINT_TYPE_CODES: dict[str, int] = {

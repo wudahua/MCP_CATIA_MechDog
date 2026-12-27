@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.0.1
+# MCP_CATIA_MechDog 1.1.1
 
-![version](https://img.shields.io/badge/version-1.0.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.1.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.0.1**（2026-12-27 PATCH，公开工具 **172** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：修复 `CrossCAD-IR` PR #9 评审指出的 **`canonical_datum` 外偏移背面分叉规则**（`spec/UNITS_AND_FRAMES.md` §3，`SW-08 F6` 实测对齐 SW 2026 / Creo 10 为内埋 `9.6e-5 m³`、`COG_z = 0.0 m`，附告警 `["CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT", "zero_material_delta"]`）；同步重跑 B30 SP0 全部 **11/11** L3 证据（`verify_dir` 0 误差）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.0.1)
+当前正式版 **1.1.1**（2026-12-27 PATCH，公开工具 **173** / 14 组，`core`: **81**，全仓 **0 bare tools**、**零 >3,500 行单文件**）：统一装配约束能力契约（`catia_diagnose`、`catia_probe_assembly_constraints`、`catia_new_product`、`catia_set_component_transform`、`catia_freeze_assembly` 与 `catia_add_assembly_constraint` 共用单一事实源 `assembly_constraints_enabled()`），补齐旧启动器 `catia-mcp.exe` 子命令兼容委托与中文 README 版本门禁；延续 `v1.1.0` 的 `catia_var_fillet` (#173)、CrossCAD-IR Profile 1.2（`box`/`surface_planar`/`surface_cut`/`var_fillet`）、12/12 份 6 指标 L3 证据与 2 套 CATIA 交接包。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.1.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -25,7 +25,7 @@
 - **切多了会自己退回来**：圆角/倒角建完立刻读体积，与边长能支撑的解析预算比对，超过 3 倍就回滚、逐条点名并回 `FILLET_OVERCUT`；确实要切整条链才传 `allow_overcut=true`，回执里的 `chain_mm` 会说明它走了多长。
 - **草图可回改，删特征不丢草图**：`catia_sketch_edit` 重开已关闭的草图，`catia_sketch_delete_element` 删掉画错的一条，零件随之重建；`catia_delete_feature` 快照并重建被级联删除的草图；`catia_sketch_copy` 把轮廓复述到另一个平面，`catia_sketch_strokes` 一次画完整个字形轮廓。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一项测量失败，不会把失败写成成功；**装配约束已于 B30 SP0 / B32 SP6 实测彻底打通**（`CreateReferenceFromName` + 正确类型码），`catia_add_assembly_constraint` 支持 9 类约束与嵌套子装配，`catia_probe_assembly_constraints` 一次调用给出本机判定。
-- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；3100 个测试不需要 CATIA，`pytest` 在本机就能跑全绿。
+- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；**3,200+ 个离线测试**不需要 CATIA，`pytest` 在本机就能跑全绿。
 
 ---
 
@@ -186,7 +186,7 @@ $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
 `dry_run: true` 会静态拦截重复 ID、前向引用与非法根段；运行期缺失路径抛出 `UNRESOLVED_STEP_REFERENCE` 且不调用下游工具。
 
 ### 3. 纯数学几何对齐求解（`catia_solve_alignment`）
-针对 B30/B32 上 COM 装配约束不可用的限制，使用纯数学刚体求解器替代手算 3×3 旋转矩阵（支持 `mate` / `align` / `coaxial`、`offset_mm`、`spin_deg`、`flip`、`target_pose` 链式合成与可选 `apply_to_component` 直写）：
+使用纯数学刚体求解器快速计算 3×3 旋转矩阵（支持 `mate` / `align` / `coaxial`、`offset_mm`、`spin_deg`、`flip`、`target_pose` 链式合成与可选 `apply_to_component` 直写），既适合离线绝对摆位，也适合在用 `catia_add_assembly_constraint` 添加参数化配合前完成预定位：
 ```jsonc
 {
   "source_origin": [0, 0, 0],   "source_axis": [0, 0, 1],
@@ -253,7 +253,7 @@ $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
 
 - 并非所有参数组合与复杂几何都已实机覆盖；无效轮廓、基准或特征顺序由 CATIA 内核返回诊断，由 AI 规划修正。
 - 本机实机验收基线为 **V5-6R2020（B30 简体中文版）**；B32 有两条已知版本差异（见上）。
-- **装配约束 / 固定件在本机构建上不可用**：`AddMonoEltCst` 对 14 个类型码一律 E_FAIL、`AddBiEltCst` 同样失败（同一调用在草图上成功），`catia_probe_assembly_constraints` 一次调用即可判定（`ENVIRONMENT_LIMITED`），四个约束工具会在调用 CATIA 前直接拒答；替代路线是 `catia_set_component_transform` 纯位姿装配（`placements` 批量摆件），配合 `catia_relative_placement` 换算坐标、`catia_freeze_assembly` 做位姿快照/回填。
+- **装配约束已实测打通（B30 SP0 & B32 SP6）**：通过 `Product.CreateReferenceFromName` + 修正后的 `CatConstraintType` 码 + `owner.ReferenceProduct.Connections("CATIAConstraints")`，`catia_add_assembly_constraint` 支持 **9 类装配约束**与嵌套子装配（`catia_probe_assembly_constraints` 可在任意新环境一次实机判定；设置 `CATIA_MCP_ASSEMBLY_CONSTRAINTS=off` 可强制禁用）。仅当直接传递裸 `Product` 对象或旧错误类型码时才会返回 `E_FAIL`；B30/B32 在 `angle` 约束正负号上存在版本差异。需要纯位姿快速摆件时，仍可使用 `catia_set_component_transform` / `catia_solve_alignment` / `catia_freeze_assembly`。
 - **其他本机做不到的事**：特征方向不可改（`catia_edit_pad` 只改深度）、特征不可重排（`catia_reorder_feature` 拒绝并给替代方案）、包围盒没有精确解（网格是下界，精确极值用 `catia_get_extreme_point`）；实测依据见 [README.en.md 的 Known limits](README.en.md#known-limits)。
 - **钣金只有参数、没有几何**：没有壁、翻边、折弯、展开——Automation 层的 `SheetMetalFactory` 只提供参数创建接口。
 - **V5 草图里没有文字对象**：字形要转成轮廓（内置单线字体 `catia_text_strokes`，或 `catia_import_drawing` 导入 DXF/SVG 轮廓）。
@@ -263,6 +263,6 @@ $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
 
 ## 参与开发与许可证
 
-- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（3106 个测试，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
+- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（**3,200+ 个测试**，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。原地 `git pull` 升级后请先关闭 MCP 客户端再执行 `pip install -e . --no-deps`（避免运行中的 `catia-mcp.exe` 被占用导致半升级），或直接用 `python -m catia_mcp.cli` 作为客户端启动命令。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
 - **问题反馈**：欢迎在 [GitHub Issues](https://github.com/wudahua/MCP_CATIA_MechDog/issues) 提交使用反馈、环境适配日志或功能建议。
 - **许可证**：[MIT](LICENSE)。上游版权（Adam M'HAMDI、Ondřej Schiller、Chong Zhu）保留在 `LICENSE` 中；本 fork 的改动范围见 [FORK.md](FORK.md) 与 [CHANGELOG.md](CHANGELOG.md)。CATIA 软件与许可不包含在本项目中。

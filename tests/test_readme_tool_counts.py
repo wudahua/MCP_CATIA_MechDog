@@ -191,3 +191,22 @@ def test_the_chinese_entry_page_states_the_real_tool_count():
     assert sum(rows) == claimed, (
         f"the Chinese group table sums to {sum(rows)}, the header says {claimed}")
 
+
+def test_the_chinese_readme_states_the_package_version():
+    """Keep README.md title, badge, and intro version/tool count in lockstep with __version__."""
+    import catia_mcp
+
+    text = chinese_readme_text()
+    ver = catia_mcp.__version__
+    live = sum(live_counts().values())
+
+    first_line = text.splitlines()[0].strip()
+    assert first_line == f"# MCP_CATIA_MechDog {ver}", first_line
+    assert f"version-{ver}-" in text, f"README.md badge missing version-{ver}-"
+    intro = re.search(r"当前正式版 \*\*(\d+\.\d+\.\d+)\*\*", text)
+    assert intro and intro.group(1) == ver, f"README.md intro version mismatch: {intro}"
+    intro_tools = re.search(r"当前正式版 \*\*\d+\.\d+\.\d+\*\*[^\n]*?公开工具 \*\*(\d+)\*\*", text)
+    assert intro_tools and int(intro_tools.group(1)) == live, (
+        f"README.md intro tool count mismatch: {intro_tools} vs live {live}"
+    )
+

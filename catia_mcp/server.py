@@ -596,6 +596,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Delegate CLI subcommands and diagnostic flags even when an old venv's
+    # `Scripts\catia-mcp.exe` (locked during in-place upgrade) still points at
+    # `catia_mcp.server:main` instead of `catia_mcp.cli:main`.
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if (
+        (raw_args and raw_args[0] in ("doctor", "init"))
+        or "--doctor" in raw_args
+        or "--version" in raw_args
+    ):
+        from catia_mcp.cli import main as cli_main
+
+        cli_main(raw_args)
+        return
     # Announced here as well as in catia_mcp.cli, and once per process: an
     # installed `Scripts\catia-mcp.exe` from before 0.3.166 still points at this
     # function, and the whole value of the line is that it appears even then
@@ -607,7 +620,7 @@ def main(argv: list[str] | None = None) -> None:
         announce(__version__)
     except Exception:                     # noqa: BLE001 - never block a start
         pass
-    args = parse_args(argv)
+    args = parse_args(raw_args)
     if args.new_token:
         from catia_mcp.http_transport import new_token
 

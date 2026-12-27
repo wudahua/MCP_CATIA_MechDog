@@ -198,19 +198,14 @@ class DocumentTools:
                 "description": (
                     "Create a new empty Product (assembly) document in CATIA V5. "
                     "A Product is used to assemble multiple Parts together. "
-                    "READ THIS BEFORE PLANNING A CONSTRAINED ASSEMBLY: assembly "
-                    "constraints are UNAVAILABLE on this build. "
-                    "AddMonoEltCst answers E_FAIL for all 14 constraint codes "
-                    "on the product collection while the same call succeeds on "
-                    "a sketch, and Product.Connections('CATIAConstraints') "
-                    "raises, so the constraint collection cannot even be read "
-                    "(B30 2026-10-23 and 2026-11-19; re-confirmed on B32 SP6 "
-                    "2026-12-13). catia_fix_constraint / coincidence / offset / "
-                    "angle all refuse. An assembly here is PLACED, not "
-                    "constrained: write each instance's pose with "
-                    "catia_set_component_transform and accept that moving one "
-                    "instance does not move its neighbours. Plan the poses from "
-                    "a 13-tuple table, not from mates."
+                    "Parametric assembly constraints (9 types: fix, offset, "
+                    "coincidence, concentric, tangent, angle, parallel, perpendicular, "
+                    "contact) and nested sub-assemblies work via "
+                    "catia_add_assembly_constraint (verified on B30 SP0 & B32 SP6; "
+                    "use catia_probe_assembly_constraints to verify a new machine, or "
+                    "set CATIA_MCP_ASSEMBLY_CONSTRAINTS=off to opt out). "
+                    "catia_set_component_transform and catia_solve_alignment remain "
+                    "available for fast absolute placement or initial pre-positioning."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -1346,36 +1341,25 @@ class DocumentTools:
     #: constraint count staying at 0. GenerateConstraints does not exist on the
     #: type. So the answer is said up front instead of 8 calls later.
     _CONSTRAINT_CEILING = (
-        " ASSEMBLY CONSTRAINTS ARE NOT AVAILABLE IN THIS ENVIRONMENT, and this "
-        "is now measured to the point of knowing WHY it is not our arguments: on "
-        "V5-6R2020 B30 (2026-10-23, and twice on 2026-11-19) AddMonoEltCst "
-        "answers E_FAIL for all 14 constraint type codes, on the root product's "
-        "collection and a child's, in an assembly built in place and one built "
-        "from saved parts, with the element given as the component, its "
-        "ReferenceProduct, the root, and the Reference that "
-        "Selection.Item(1).Reference returns - while the SAME call, same code, "
-        "same Reference, SUCCEEDS ON A SKETCH in that session. The assembly "
-        "workbench is active (GetWorkbenchId() = 'Assembly'), StartWorkbench is a "
-        "no-op on this build, ApplyWorkMode(0/1/2) on the root and the child "
-        "changes nothing, and the UI command route cannot be read either "
-        "(StartCommand accepts any string here and opens the same '未知命令' box "
-        "for a name that cannot exist, measured 2026-11-20 - so an earlier "
-        "round's 'the commands are not registered' is withdrawn). WHICH LAYER "
-        "REFUSES IS NOT ESTABLISHED: a licence and a configuration both "
-        "remain possible and nothing this server can reach separates them. "
-        "Product.GenerateConstraints does not exist on this type. "
-        "WHAT TO DO INSTEAD: place components with catia_set_component_transform "
-        "from a table of transforms - one call sets many, and the reply reports "
-        "the residual it read back (a 24-instance quadcopter landed at 5e-7 mm, "
-        "and the 2026-11-19 report's 17 instances at 4.45e-10 mm). What you get "
-        "is absolute placement, NOT a parameterised assembly: the tree shows the "
-        "root as not fixed, and moving one part will not carry any other. "
-        "catia_fix_constraint and the three mate tools refuse with this same "
-        "explanation - do not plan around them."
+        " Assembly constraints are AVAILABLE via catia_add_assembly_constraint "
+        "(9 types: fix, offset, coincidence, concentric, tangent, angle, "
+        "parallel, perpendicular, contact; verified on B30 SP0 & B32 SP6 "
+        "including nested sub-assemblies via owner.ReferenceProduct.Connections). "
+        "Use catia_probe_assembly_constraints to verify a new machine, or "
+        "catia_set_component_transform / catia_solve_alignment for fast "
+        "absolute pose placement."
+    )
+
+    _CONSTRAINT_DISABLED_NOTE = (
+        " Assembly constraints are disabled in this process "
+        "(CATIA_MCP_ASSEMBLY_CONSTRAINTS=off). Use catia_set_component_transform "
+        "for absolute pose placement."
     )
 
     def _constraint_ceiling_note(self) -> str:
-        return self._CONSTRAINT_CEILING
+        from catia_mcp.assembly_refs import assembly_constraints_enabled
+
+        return self._CONSTRAINT_CEILING if assembly_constraints_enabled() else self._CONSTRAINT_DISABLED_NOTE
 
     def _open_document(self, file_path: str) -> str:
         # THE NAME IS CHECKED BEFORE THE CONNECTION, not after. Until 0.3.127 this

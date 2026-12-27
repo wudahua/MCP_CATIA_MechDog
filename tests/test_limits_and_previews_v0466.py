@@ -226,13 +226,12 @@ def test_frame_scaffolding_is_grouped_by_owning_sketch():
         "a pre-0.3.146 datum cannot be tied to a sketch and is counted apart")
 
 
-# ── P0-1: the constraint ceiling is stated up front ──────────────────────
+# ── P0-1: the constraint contract is stated up front (updated v1.1.1) ────
 def test_the_assembly_note_is_one_claim_with_evidence():
     from catia_mcp.tools.document import DocumentTools
 
     note = DocumentTools._CONSTRAINT_CEILING
-    assert "NOT AVAILABLE" in note
-    for route in ("ReferenceProduct", "ApplyWorkMode", "StartWorkbench",
-                  "GenerateConstraints"):
-        assert route in note, f"{route} was one of the routes tried"
+    assert "AVAILABLE" in note
+    assert "catia_add_assembly_constraint" in note
+    assert "B30" in note and "B32" in note
     assert "catia_set_component_transform" in note

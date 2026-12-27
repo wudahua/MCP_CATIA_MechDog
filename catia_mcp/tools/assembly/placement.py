@@ -7,6 +7,7 @@ import math
 import os
 from typing import Any
 
+from catia_mcp.assembly_refs import assembly_constraints_enabled
 from catia_mcp.colours import hex_of, is_default, read_rgb
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.results import (
@@ -586,26 +587,22 @@ class AssemblyPlacementMixin:
         if args.get("refresh", True):
             self.conn.refresh_display()
 
+        constraints_ok = assembly_constraints_enabled()
         report: dict[str, Any] = {
             "component": component.Name,
             "source": source,
-            # 0.3.190: the assembly this tool delivers is placed, not
-            # constrained. AddMonoEltCst answers E_FAIL on every route this
-            # server can reach (four measurement rounds, the last 2026-12-03),
-            # so a dragged instance does not carry its neighbours. Stated here,
-            # in every write reply, because the 2026-12-12 report had to
-            # discover it from a separate refusal and read the delivered
-            # assembly as parametric until then.
+            # This call writes an absolute placement only (it adds no mates).
             "parameterised": False,
             "parameterised_because": (
-                "assembly constraints are unavailable on this build: the write "
-                "is an absolute placement, and moving this instance will not "
+                "this call writes an absolute placement only; assembly constraints "
+                "ARE available via catia_add_assembly_constraint / catia_fix_constraint "
+                "(set CATIA_MCP_ASSEMBLY_CONSTRAINTS=off to disable)"
+                if constraints_ok
+                else "assembly constraints are disabled via CATIA_MCP_ASSEMBLY_CONSTRAINTS=off: "
+                "this write is an absolute placement, and moving this instance will not "
                 "move the parts mated to it"
             ),
-            # the machine-readable predicate the 2026-12-17 report (issue 1)
-            # asked for: false on this build, by the same measurement as
-            # catia_diagnose.capabilities.assembly_constraints
-            "constraints_available": False,
+            "constraints_available": constraints_ok,
             "requested": {
                 "position_components": [round(v, 9) for v in values],
                 "translation": [round(v, 6) for v in translation],
@@ -779,23 +776,23 @@ class AssemblyPlacementMixin:
             deviations = [r["max_deviation"] for r in placed
                           if isinstance(r.get("max_deviation"), (int, float))]
             worst = round(max(deviations), 12) if deviations else None
+        constraints_ok = assembly_constraints_enabled()
         reply: dict[str, Any] = {
             "count": len(results),
             "placed": len(placed),
             "failed": len(failed),
             "worst_max_deviation": worst,
-            # The single-component path carries this since 0.3.190; the batch
-            # did not, and the batch is how a table is actually applied (the
-            # 2026-12-12 report wrote all five instances through
-            # placements=[...]). A caller reading only the batch reply was told
-            # nothing about the delivery being placed rather than constrained.
             "parameterised": False,
             "parameterised_because": (
-                "assembly constraints are unavailable on this build: these are "
-                "absolute placements, and moving one instance will not move the "
+                "this call writes absolute placements only; assembly constraints "
+                "ARE available via catia_add_assembly_constraint / catia_fix_constraint "
+                "(set CATIA_MCP_ASSEMBLY_CONSTRAINTS=off to disable)"
+                if constraints_ok
+                else "assembly constraints are disabled via CATIA_MCP_ASSEMBLY_CONSTRAINTS=off: "
+                "these are absolute placements, and moving one instance will not move the "
                 "parts mated to it"
             ),
-            "constraints_available": False,
+            "constraints_available": constraints_ok,
         }
         if convention is not None:
             reply["rotation_convention"] = {
@@ -951,22 +948,12 @@ class AssemblyPlacementMixin:
         return table, placements
 
     def _freeze_assembly(self, args: dict[str, Any]) -> str:
-        """Capture every instance's pose to a file, or put them back from one.
+        """Capture every instance's pose to a JSON snapshot, or restore from one.
 
-        The 2026-12-02 report (F-12) asked for ``catia_fix_root`` /
-        ``catia_freeze_all`` so a delivered assembly could not be dragged apart.
-        A Fix constraint is not available on this build, and that is measured
-        rather than assumed - four rounds (2026-10-23, twice 2026-11-19,
-        2026-11-20, and today 2026-12-03 with ``force: true``): AddMonoEltCst
-        answers E_FAIL for all 14 type codes, while the same call on a sketch
-        works, so the assembly constraint collection is what refuses.
-
-        What is available is the POSE, and a pose table is what a "freeze" can be
-        in data: every instance's twelve numbers in one file, restorable in one
-        call through the verified batch path. It does not stop a human from
-        dragging an instance in CATIA - nothing on this surface does - but it
-        makes the delivered pose recoverable and diffable, which is the part a
-        downstream consumer can act on.
+        This operates on the pose table only and does not modify CATIA
+        constraints; use ``catia_fix_constraint`` or
+        ``catia_add_assembly_constraint(mate_type='fix')`` when you also want a
+        Fix constraint in the product tree.
         """
         mode = str(args.get("mode") or "capture").lower()
         if mode not in ("capture", "restore"):
@@ -1033,9 +1020,9 @@ class AssemblyPlacementMixin:
             f"Captured {count} instance pose(s) of '{document}' to '{path}' "
             f"(format {self.POSE_FORMAT}). Restore with "
             "catia_freeze_assembly(file_path=..., mode='restore'). "
-            "NOTHING IN THE CATIA MODEL WAS MARKED FIXED: a Fix constraint is not "
-            "available on this build (AddMonoEltCst answers E_FAIL, re-measured "
-            "2026-12-03), so this file is the freeze. Largest absolute position "
+            "Pose snapshot only (CATIA constraints were not modified; use "
+            "catia_fix_constraint or catia_add_assembly_constraint to add Fix "
+            "constraints in the tree). Largest absolute position "
             f"component written: {worst:.6f}.")
 
     def _restore_poses(self, path: str, args: dict[str, Any]) -> str:
@@ -1081,10 +1068,9 @@ class AssemblyPlacementMixin:
         if extra:
             data["instances_not_in_file"] = extra
         data["freeze_note"] = (
-            "A restore writes Poses, not constraints: this build cannot create a "
-            "Fix constraint (AddMonoEltCst E_FAIL, re-measured 2026-12-03), so the "
-            "assembly is 'frozen' only in that its pose is on disk and can be put "
-            "back in one call." + note
+            "A restore writes poses from the snapshot without adding or modifying "
+            "CATIA constraints; use catia_fix_constraint or "
+            "catia_add_assembly_constraint to add parametric Fix constraints." + note
             + (f" {len(missing)} instance(s) in the file are not in this document "
                "and were reported as failed by the batch." if missing else "")
         )

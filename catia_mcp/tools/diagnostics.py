@@ -19,6 +19,7 @@ import os
 import sys
 from typing import Any
 
+from catia_mcp.assembly_refs import assembly_constraints_enabled
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.results import ArgumentRejected, envelope_message, success_result
 
@@ -104,34 +105,20 @@ CEILING_STATUSES = frozenset({
 _CAPABILITY_CEILINGS: list[dict[str, Any]] = [
     {
         "member": "CATIAConstraints.AddMonoEltCst / AddBiEltCst (assembly)",
-        "status": "UNSUPPORTED_ON_B30",
+        "status": "AVAILABLE_WITH_LIMIT",
         "detail": (
-            "NO ASSEMBLY CONSTRAINT CAN BE CREATED THROUGH AUTOMATION ON THIS "
-            "BUILD, and the three measurement rounds that establish it are the "
-            "reason catia_fix_constraint, catia_coincidence_constraint, "
-            "catia_offset_constraint and catia_angle_constraint say so before the "
-            "call. Measured on "
-            "V5-6R2020 B30, 2026-10-23 and twice on 2026-11-19: E_FAIL for all "
-            "14 constraint type codes, on the root product's collection and on a "
-            "child's, in an assembly whose part was created in place AND in one "
-            "built from saved .CATPart files; element given as the component, its "
-            "ReferenceProduct, the root product, and the Reference returned by "
-            "Selection.Item(1).Reference. The control that makes those failures "
-            "mean something: in the same session, AddMonoEltCst(0, Reference) on "
-            "a SKETCH creates '固定的.1'. Not the workbench either - "
-            "Application.GetWorkbenchId() answers 'Assembly' with the document "
-            "active, StartWorkbench is a no-op (None for a name that does not "
-            "exist, and no id change even for 'Part Design'). The UI command "
-            "route cannot narrow it: StartCommand does not validate its argument "
-            "on this build - 'Update', 'Fix', 'CATAssembly.CreateFix' and the "
-            "nonsense name 'ZzzNoSuchCommand' all return None and all open a "
-            "'未知命令' box (measured 2026-11-20), so the box says nothing about "
-            "the command set. 0.3.152 read it as 'the commands are not "
-            "registered' and pointed at the licence; that is withdrawn, because "
-            "nothing measured here separates a licence from a configuration. "
-            "Use catia_set_component_transform: "
-            "absolute placement, not a parameterised assembly - no tool on this "
-            "surface can make it one."
+            "AVAILABLE via Product.CreateReferenceFromName(...) + corrected "
+            "CatConstraintType codes on owner.ReferenceProduct.Connections('CATIAConstraints') "
+            "(verified on CATIA V5-6R2020 B30 SP0 & V5-6R2022 B32 SP6 since v0.11.0 / v1.0.0). "
+            "All 9 constraint types work (fix, offset, coincidence, concentric via "
+            "Axis:(<cyl_face_nls>), tangent, angle, parallel, perpendicular, contact) "
+            "including nested sub-assemblies. Use catia_add_assembly_constraint (or "
+            "catia_fix_constraint / catia_coincidence_constraint / catia_offset_constraint / "
+            "catia_angle_constraint). Limits: passing raw Product objects or wrong type codes "
+            "still triggers E_FAIL (the cause of the 2026-10-23 / 2026-11-19 failures), "
+            "and B30/B32 use opposite-sign angle conventions. Set "
+            "CATIA_MCP_ASSEMBLY_CONSTRAINTS=off to opt out, or run "
+            "catia_probe_assembly_constraints to verify a new machine."
         ),
     },
     {
@@ -1785,18 +1772,12 @@ class DiagnosticsTools:
         elif control_ok:
             verdict = "ENVIRONMENT_LIMITED"
             conclusion = (
-                "ENVIRONMENT LIMITATION, NOT AN MCP DEFECT: the same "
+                "ENVIRONMENT LIMITATION ON THIS SESSION: the same "
                 "AddMonoEltCst(0, Reference) succeeds on a SKETCH in this session "
                 "and answers E_FAIL on the assembly's CATIAConstraints "
-                "collection. WHICH LAYER REFUSES IS NOT ESTABLISHED, and this "
-                "reply does not pretend otherwise: a licence and a CATIA "
-                "configuration are both still possible, and nothing this probe "
-                "can reach separates them - StartCommand does not validate its "
-                "argument here (the nonsense name in the control behaves exactly "
-                "like 'Fix'), SystemConfiguration exposes no licence list on this "
-                "build, and there is no nodelock file to read. Use "
-                "catia_set_component_transform for absolute placement; nothing in "
-                "this server can create a parameterised assembly on this machine.")
+                "collection. A licence restriction, configuration, or document "
+                "state may prevent constraints on this machine; use "
+                "catia_set_component_transform for absolute placement on this session.")
         else:
             verdict = "INCONCLUSIVE"
             conclusion = (
@@ -1818,6 +1799,31 @@ class DiagnosticsTools:
             documents_left_open = -1          # unreadable, not zero
         if documents_left_open < 0:
             documents_added = []
+        guidance = (
+            {
+                "what_to_do_next": [
+                    "Use catia_add_assembly_constraint for all 9 constraint types "
+                    "(fix, offset, coincidence, concentric, tangent, angle, "
+                    "parallel, perpendicular, contact) including nested sub-assemblies",
+                    "Use catia_fix_constraint / catia_coincidence_constraint / "
+                    "catia_offset_constraint / catia_angle_constraint for common mates",
+                    "Use catia_set_component_transform or catia_solve_alignment for "
+                    "optional initial rough placement before adding parametric mates",
+                ]
+            }
+            if verdict == "AVAILABLE"
+            else {
+                "what_to_do_instead": [
+                    "Place components with catia_set_component_transform "
+                    "(transform_13, or rotation_rows + translation) from a table "
+                    "of transforms",
+                    "Treat the result as absolute placement, not a parameterised "
+                    "assembly: moving one part will not carry any other",
+                    "If the licence or the CATIA configuration changes, run this "
+                    "probe again - it is the only thing that needs to change",
+                ]
+            }
+        )
         return {
             "ok": True,
             "code": "ASSEMBLY_CONSTRAINT_PROBE",
@@ -1857,15 +1863,7 @@ class DiagnosticsTools:
                     "in documents_added; close them before relying on the "
                     "document list"),
                 "documents_added": documents_added,
-                "what_to_do_instead": [
-                    "Place components with catia_set_component_transform "
-                    "(transform_13, or rotation_rows + translation) from a table "
-                    "of transforms",
-                    "Treat the result as absolute placement, not a parameterised "
-                    "assembly: moving one part will not carry any other",
-                    "If the licence or the CATIA configuration changes, run this "
-                    "probe again - it is the only thing that needs to change",
-                ],
+                **guidance,
             },
         }
 
@@ -2436,37 +2434,32 @@ class DiagnosticsTools:
     def _capability_summary(catia_release: Any = None) -> dict[str, Any]:
         """The three questions a plan asks before it starts, as booleans.
 
-        Derived from ``_CAPABILITY_CEILINGS``, which is where the measurement is
-        written out; a boolean here and a paragraph there cannot disagree
-        because the boolean is computed from the same list. A member is
-        available when its status is not one of the UNSUPPORTED_* words.
-
-        2026-12-13 report, P0-1 suggestion 2: the constraint refusal was only in
-        a long prose block, so each new user rediscovered it by calling a mate
-        tool and getting E_FAIL. One call to catia_diagnose now answers it.
+        Uses ``assembly_constraints_enabled()`` as the single source of truth
+        matching ``catia_add_assembly_constraint`` and
+        ``catia_probe_assembly_constraints`` (verified on B30 SP0 & B32 SP6).
         """
         members = [str(entry.get("member", "")) for entry in _CAPABILITY_CEILINGS]
         unsupported = [entry for entry in _CAPABILITY_CEILINGS
                        if str(entry.get("status", "")).startswith("UNSUPPORTED")]
-        constraint_members = [entry for entry in unsupported
-                              if "Constraint" in str(entry.get("member", ""))
-                              or "AddMonoEltCst" in str(entry.get("member", ""))
-                              or "AddBiEltCst" in str(entry.get("member", ""))]
-        constraints_available = not constraint_members
+        constraints_available = assembly_constraints_enabled()
         return {
-            # the same fact under the name the 2026-12-17 report asked for
             "constraints_available": constraints_available,
             "assembly_constraints": constraints_available,
             "assembly_constraints_because": (
-                "available" if constraints_available else
-                "AddMonoEltCst answers E_FAIL on every route measured "
-                "(B30 2026-10-23, twice 2026-11-19; B32 SP6 2026-12-13) and "
-                "Product.Connections('CATIAConstraints') raises, so the "
-                "collection cannot be read either. An assembly here is placed, "
-                "not constrained."),
+                "available via Product.CreateReferenceFromName + corrected "
+                "CatConstraintType codes on owner.ReferenceProduct.Connections('CATIAConstraints') "
+                "(verified on B30 SP0 & B32 SP6: 9 constraint types + nested sub-assemblies; "
+                "run catia_probe_assembly_constraints to verify live on this session)"
+                if constraints_available
+                else "disabled via CATIA_MCP_ASSEMBLY_CONSTRAINTS=off"
+            ),
             "fix_constraint": constraints_available,
             "parametric_assembly": constraints_available,
-            "place_with": "catia_set_component_transform",
+            "place_with": (
+                "catia_add_assembly_constraint (parametric) or catia_set_component_transform (absolute pose)"
+                if constraints_available
+                else "catia_set_component_transform"
+            ),
             "unsupported_members": sorted({str(entry.get("member", ""))
                                            for entry in unsupported
                                            if entry.get("member")}),
