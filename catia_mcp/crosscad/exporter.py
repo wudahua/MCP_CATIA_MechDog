@@ -55,7 +55,47 @@ _VB_EXPORT_HELPERS = (
     "    h.GetOrigin o\n"
     "    cx_hole_origin = o\n"
     "End Function\n"
+    "Public Function cx_hole_dir(h)\n"
+    "    Dim d(2)\n"
+    "    h.GetDirection d\n"
+    "    cx_hole_dir = d\n"
+    "End Function\n"
+    "Public Function cx_rp_d1(rp)\n"
+    "    Dim d(2)\n"
+    "    rp.GetFirstDirection d\n"
+    "    cx_rp_d1 = d\n"
+    "End Function\n"
+    "Public Function cx_rp_d2(rp)\n"
+    "    Dim d(2)\n"
+    "    rp.GetSecondDirection d\n"
+    "    cx_rp_d2 = d\n"
+    "End Function\n"
+    "Public Function cx_dir(m)\n"
+    "    Dim d(2)\n"
+    "    m.GetDirection d\n"
+    "    cx_dir = d\n"
+    "End Function\n"
+    "Public Function cx_plane_info(m)\n"
+    "    Dim p(8)\n"
+    "    m.GetPlane p\n"
+    "    cx_plane_info = p\n"
+    "End Function\n"
 )
+
+_AXIS_TO_DATUM_PAIR = {
+    "x": ["front", "top"],
+    "y": ["front", "right"],
+    "z": ["top", "right"],
+}
+
+
+def _vec_to_cardinal_axis(vec: list[float] | tuple[float, ...], *, allow_neg: bool = False) -> str:
+    if len(vec) >= 3:
+        pairs = ((float(vec[0]), "x"), (float(vec[1]), "y"), (float(vec[2]), "z"))
+        val, name = max(pairs, key=lambda p: abs(p[0]))
+        if abs(val) > 0.5:
+            return f"-{name}" if (allow_neg and val < 0.0) else name
+    return "x"
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,27}$")
 _DATUM_PLANES = (
@@ -315,6 +355,7 @@ def export_part_to_ir(
     warnings: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     used_ids: set[str] = set()
+    catia_name_to_node_id: dict[str, str] = {}
     used_ext = False
 
     for i in range(1, int(shapes.Count) + 1):
@@ -383,6 +424,7 @@ def export_part_to_ir(
                 dim_mm = float(fl.Dimension.Value)
                 ext_node["depth"] = _round_m(mm_to_m(dim_mm * (2.0 if is_sym else 1.0)))
             nodes.append(ext_node)
+            catia_name_to_node_id[sh_name] = ext_id
 
         elif vb_type == "ConstRadEdgeFillet":
             radius_mm = float(sh.Radius.Value)
@@ -466,6 +508,13 @@ def export_part_to_ir(
                     })
                     continue
                 angle_deg = float(sh.FirstAngle.Value)
+                axis_label = "horizontal"
+                try:
+                    ra_name = str(getattr(sh.RevoluteAxis, "DisplayName", "") or "").lower()
+                    if any(tok in ra_name for tok in ("纵向", "vert", "v dir", "vdirection")):
+                        axis_label = "vertical"
+                except Exception:  # noqa: BLE001
+                    pass
                 sk_id = _slug_id(sk_name, "sk", i, used_ids)
                 nodes.append({
                     "id": sk_id,
@@ -481,8 +530,9 @@ def export_part_to_ir(
                     "sketch": sk_id,
                     "operation": "boss" if vb_type == "Shaft" else "cut",
                     "angle": round(deg_to_rad(angle_deg), 9) if angle_deg > 0 else round(2.0 * math.pi, 9),
-                    "axis": "horizontal",
+                    "axis": axis_label,
                 })
+                catia_name_to_node_id[sh_name] = rid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "REVOLVE_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
@@ -490,20 +540,27 @@ def export_part_to_ir(
             try:
                 diam_mm = float(sh.Diameter.Value)
                 origin_mm = [float(x) for x in _vb_eval(app, "cx_hole_origin", [sh])]
+                try:
+                    h_dir = [round(float(x), 9) for x in _norm([float(x) for x in _vb_eval(app, "cx_hole_dir", [sh])])]
+                except Exception:  # noqa: BLE001
+                    h_dir = [0.0, 0.0, -1.0]
                 bl = sh.BottomLimit
                 limit_mode = int(bl.LimitMode)
-                end = "through_all" if limit_mode == 2 else "blind"
+                is_through = limit_mode == 2
                 hid = _slug_id(sh_name, "hole", i, used_ids)
                 hnode: dict[str, Any] = {
                     "id": hid,
                     "type": "hole",
                     "diameter": _round_m(mm_to_m(diam_mm)),
-                    "position": _round_vec_m(origin_mm),
-                    "end": end,
+                    "point": _round_vec_m(origin_mm),
+                    "axis": h_dir,
                 }
-                if end == "blind":
+                if is_through:
+                    hnode["through"] = True
+                else:
                     hnode["depth"] = _round_m(mm_to_m(float(bl.Dimension.Value)))
                 nodes.append(hnode)
+                catia_name_to_node_id[sh_name] = hid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "HOLE_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
@@ -551,13 +608,21 @@ def export_part_to_ir(
                 rep1 = sh.FirstDirectionRepartition
                 count1 = int(rep1.InstancesCount.Value)
                 spacing1_mm = float(rep1.Spacing.Value)
+                item_name = str(sh.ItemToCopy.Name)
+                feat_ref = catia_name_to_node_id.get(item_name, item_name)
+                try:
+                    d1_vec = [float(x) for x in _vb_eval(app, "cx_rp_d1", [sh])]
+                    d1 = _vec_to_cardinal_axis(d1_vec, allow_neg=True)
+                except Exception:  # noqa: BLE001
+                    d1 = "x"
                 pid = _slug_id(sh_name, "lpat", i, used_ids)
                 pnode: dict[str, Any] = {
                     "id": pid,
                     "type": "linear_pattern",
+                    "feature": feat_ref,
+                    "direction": d1,
                     "count": count1,
                     "spacing": _round_m(mm_to_m(spacing1_mm)),
-                    "source": str(sh.ItemToCopy.Name),
                 }
                 try:
                     rep2 = sh.SecondDirectionRepartition
@@ -565,9 +630,15 @@ def export_part_to_ir(
                     if count2 > 1:
                         pnode["count2"] = count2
                         pnode["spacing2"] = _round_m(mm_to_m(float(rep2.Spacing.Value)))
+                        try:
+                            d2_vec = [float(x) for x in _vb_eval(app, "cx_rp_d2", [sh])]
+                            pnode["direction2"] = _vec_to_cardinal_axis(d2_vec, allow_neg=True)
+                        except Exception:  # noqa: BLE001
+                            pass
                 except Exception:  # noqa: BLE001
                     pass
                 nodes.append(pnode)
+                catia_name_to_node_id[sh_name] = pid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "RECT_PATTERN_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
@@ -576,25 +647,59 @@ def export_part_to_ir(
                 arep = sh.AngularRepartition
                 count = int(arep.InstancesCount.Value)
                 step_deg = float(arep.AngularSpacing.Value)
+                item_name = str(sh.ItemToCopy.Name)
+                feat_ref = catia_name_to_node_id.get(item_name, item_name)
+                ax_key = "z"
+                try:
+                    hb = part.HybridBodies.Item("PatternAxis")
+                    for j in range(1, int(hb.HybridShapes.Count) + 1):
+                        hs = hb.HybridShapes.Item(j)
+                        hs_name = str(getattr(hs, "Name", "")).upper()
+                        if "PATTERN_AXIS" in hs_name or "PATTERNAXIS" in hs_name:
+                            dvec = [float(x) for x in _vb_eval(app, "cx_dir", [spa.GetMeasurable(part.CreateReferenceFromObject(hs))])]
+                            ax_key = _vec_to_cardinal_axis(dvec, allow_neg=False)
+                except Exception:  # noqa: BLE001
+                    pass
+                total_deg = step_deg * count if abs(step_deg * count - 360.0) <= 1e-3 else step_deg * max(1, count - 1)
                 pid = _slug_id(sh_name, "cpat", i, used_ids)
                 nodes.append({
                     "id": pid,
                     "type": "circular_pattern",
+                    "feature": feat_ref,
+                    "axis": {"datums": _AXIS_TO_DATUM_PAIR.get(ax_key, ["top", "right"])},
                     "count": count,
-                    "angle_deg": round(step_deg * count if step_deg > 0 else 360.0, 6),
-                    "source": str(sh.ItemToCopy.Name),
+                    "angle_deg": round(min(360.0, max(1e-6, total_deg)), 6),
                 })
+                catia_name_to_node_id[sh_name] = pid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "CIRC_PATTERN_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
         elif vb_type == "Mirror":
             try:
+                plane_datum = "right"
+                try:
+                    mp = sh.MirroringPlane
+                    pinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [spa.GetMeasurable(mp)])]
+                    if len(pinfo) >= 9:
+                        pn = _norm(_cross(pinfo[3:6], pinfo[6:9]))
+                        ax = _vec_to_cardinal_axis(pn, allow_neg=False)
+                        plane_datum = {"x": "right", "y": "top", "z": "front"}.get(ax, "right")
+                except Exception:  # noqa: BLE001
+                    mp_name = str(getattr(sh.MirroringPlane, "DisplayName", "") or "").lower()
+                    if "xy" in mp_name:
+                        plane_datum = "front"
+                    elif "zx" in mp_name or "xz" in mp_name:
+                        plane_datum = "top"
                 mid = _slug_id(sh_name, "mirror", i, used_ids)
-                nodes.append({
+                earlier_ids = list(catia_name_to_node_id.values())
+                mirror_node: dict[str, Any] = {
                     "id": mid,
                     "type": "mirror",
-                    "plane": str(sh.MirroringElement.Name),
-                })
+                    "plane": plane_datum,
+                    "features": [earlier_ids[-1]] if earlier_ids else [],
+                }
+                nodes.append(mirror_node)
+                catia_name_to_node_id[sh_name] = mid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "MIRROR_READ_FAILED", "feature": sh_name, "message": str(exc)})
 

@@ -1,8 +1,8 @@
 {
-  "server": "MCP_CATIA_MechDog 1.2.0",
+  "server": "MCP_CATIA_MechDog 1.3.0",
   "cad_version": "CATIA V5-6R2020 (B30 SP0)",
   "crosscad_ir_package": "1.2.0",
-  "generated_at": "2026-12-27T12:08:33.576838+00:00",
+  "generated_at": "2026-12-27T12:37:20.851898+00:00",
   "packages": [
     {
       "name": "catia_plate_with_hole_fillet",
@@ -52,6 +52,27 @@
       "ir_sha256": "633f569407f2751965591877ff2806790733dba04423bb72d3ee6aec1394ada1",
       "baseline_sha256": "91bc9ef3cafd8ff9a7d6edaf43d2ab337b1da868691511735849af8bd43837ce",
       "node_count": 3,
+      "export_gaps": [],
+      "has_inertia_com_kg_m2": true,
+      "has_tight_bbox_m": true,
+      "roundtrip_verdict": "PASS_CORE_STRICT",
+      "roundtrip_all_6_metrics": true,
+      "roundtrip_metrics": {
+        "volume_rel": 0.0,
+        "surface_area_rel": 0.0,
+        "bbox_abs_m": 0.0,
+        "cg_dist_m": 0.0,
+        "principal_inertia_rel": 0.0,
+        "principal_axis_deg": 0.0
+      },
+      "reloaded": true
+    },
+    {
+      "name": "catia_bolt_circle_flange",
+      "package_dir": "benchmarks/crosscad_exports/catia_bolt_circle_flange",
+      "ir_sha256": "3f84273eb33fc262ab4dfb0ff2b12ca0ecac56bde863cc9884e8de0ea6cca243",
+      "baseline_sha256": "af7d2289a7037f347f0a77d400c6064905a2319c4af5297d49bb400765f6c51a",
+      "node_count": 4,
       "export_gaps": [],
       "has_inertia_com_kg_m2": true,
       "has_tight_bbox_m": true,

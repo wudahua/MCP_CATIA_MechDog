@@ -117,6 +117,27 @@ def _build_block_with_var_fillet(srv: CATIAMCPServer) -> None:
     )
 
 
+def _build_bolt_circle_flange(srv: CATIAMCPServer) -> None:
+    """Ø60x10 mm flange + Ø6 mm through-all bolt hole + 4x90 deg circular pattern."""
+    _call(srv, "catia_new_part", {"name": "catia_bolt_circle_flange", "defer_save": True})
+    _call(srv, "catia_create_sketch", {"plane": "xy", "name": "sk_disc"})
+    _call(srv, "catia_sketch_circle", {"cx": 0.0, "cy": 0.0, "radius": 30.0})
+    _call(srv, "catia_close_sketch", {})
+    _call(srv, "catia_pad", {"sketch_name": "sk_disc", "height": 10.0, "direction": "normal", "auto_flip": False})
+    _call(
+        srv,
+        "catia_create_sketch",
+        {
+            "plane": {"type": "frame", "origin": [0.0, 0.0, 10.0], "u": [1.0, 0.0, 0.0], "v": [0.0, 1.0, 0.0]},
+            "name": "sk_bolt",
+        },
+    )
+    _call(srv, "catia_sketch_circle", {"cx": 20.0, "cy": 0.0, "radius": 3.0})
+    _call(srv, "catia_close_sketch", {})
+    _call(srv, "catia_hole", {"sketch_name": "sk_bolt", "diameter": 6.0, "through_all": True})
+    _call(srv, "catia_circ_pattern", {"axis": "z", "count": 4, "angular_spacing": 90.0})
+
+
 def main() -> int:
     EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     srv = CATIAMCPServer(profile="full")
@@ -128,6 +149,7 @@ def main() -> int:
         ("catia_plate_with_hole_fillet", _build_plate_with_hole_fillet),
         ("catia_stepped_flange_block", _build_stepped_flange_block),
         ("catia_block_with_var_fillet", _build_block_with_var_fillet),
+        ("catia_bolt_circle_flange", _build_bolt_circle_flange),
     ]
     summary_items: list[dict[str, Any]] = []
 
@@ -208,7 +230,7 @@ def main() -> int:
         summary_path.write_text(
             json.dumps(
                 {
-                    "server": "MCP_CATIA_MechDog 1.2.0",
+                    "server": "MCP_CATIA_MechDog 1.3.0",
                     "cad_version": "CATIA V5-6R2020 (B30 SP0)",
                     "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
                     "generated_at": datetime.now(timezone.utc).isoformat(),

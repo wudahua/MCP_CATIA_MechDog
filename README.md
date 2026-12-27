@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.2.0
+# MCP_CATIA_MechDog 1.3.0
 
-![version](https://img.shields.io/badge/version-1.2.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.3.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.2.0**（2026-12-27 MINOR，公开工具 **173** / 14 组，`core`: **81**，全仓 **0 bare tools**、**全仓零 >1,500 行工具实现文件**）：拆分最后 1 个单文件 `document.py` 为 `document/` 子包；实现 CrossCAD-IR 官方 L0 **`15/15`（100%）** 有效夹具全覆盖（补齐 `sweep`、`surface_revolve` 与 `box` 显式 `ref.datum`）；扩充 `catia_export_ir` 支持 `Shaft`/`Groove`/`Hole`/`VarRadEdgeFillet`/`RectPattern`/`CircPattern`/`Mirror`；发布第 3 套零件交接包（`catia_block_with_var_fillet`）与三方首个跨 CAD **装配级** `crosscad-package/1` 交接包（`catia_block_pin_assembly`）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.2.0)
+当前正式版 **1.3.0**（2026-12-27 MINOR，公开工具 **173** / 14 组，`core`: **81**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：`catia_execute_ir` 原生支持**纯 `.ir.json` 装配包一键总装与 `final_reload` 校验**（自动递归构建子零件 `.CATPart`、按 `.CATProduct → .CATPart` 顺序安全关闭）；完成 `Shaft`/`Groove`/`Hole`/`RectPattern`/`CircPattern`/`Mirror` 全 6 类新导出特征 B30 真机往返扫雷（修复阵列/镜像下沉参数名、节点 ID 映射与 COM 读取）；新增第 4 套零件交接包 `catia_bolt_circle_flange`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.3.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

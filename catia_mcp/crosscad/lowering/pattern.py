@@ -5,39 +5,95 @@ from __future__ import annotations
 
 from typing import Any
 
-from catia_mcp.crosscad.units import m_to_mm
+from catia_mcp.crosscad.units import m_to_mm, vec_m_to_mm
+
+_DATUM_TO_PLANE = {
+    "front": "xy",
+    "top": "zx",
+    "right": "yz",
+    "xy": "xy",
+    "yz": "yz",
+    "zx": "zx",
+}
+
+_DATUM_PAIR_TO_AXIS = {
+    frozenset(("front", "top")): "x",
+    frozenset(("front", "right")): "y",
+    frozenset(("top", "right")): "z",
+}
+
+
+def _resolve_circ_axis(raw_axis: Any) -> str:
+    if isinstance(raw_axis, str):
+        val = raw_axis.strip().lower()
+        if val in ("x", "y", "z"):
+            return val
+    elif isinstance(raw_axis, dict):
+        datums = raw_axis.get("datums")
+        if isinstance(datums, (list, tuple)) and len(datums) >= 2:
+            key = frozenset(str(d).strip().lower() for d in datums[:2])
+            if key in _DATUM_PAIR_TO_AXIS:
+                return _DATUM_PAIR_TO_AXIS[key]
+    return "z"
 
 
 def lower_linear_pattern(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
     args: dict[str, Any] = {
-        "count1": int(node.get("count1", node.get("count", 2))),
-        "spacing1": m_to_mm(float(node.get("spacing1", node.get("spacing", 0.01)))),
+        "dir1_count": int(node.get("count1", node.get("count", 2))),
+        "dir1_spacing": m_to_mm(float(node.get("spacing1", node.get("spacing", 0.01)))),
     }
+    raw_dir = str(node.get("direction", "x")).strip().lower()
+    if raw_dir.startswith("-"):
+        args["dir1_axis"] = raw_dir[1:] if raw_dir[1:] in ("x", "y", "z") else "x"
+        args["reverse_dir1"] = True
+    elif raw_dir in ("x", "y", "z"):
+        args["dir1_axis"] = raw_dir
+    if node.get("reverse_dir1") is not None:
+        args["reverse_dir1"] = bool(node["reverse_dir1"])
     if node.get("count2") is not None:
-        args["count2"] = int(node["count2"])
+        args["dir2_count"] = int(node["count2"])
     if node.get("spacing2") is not None:
-        args["spacing2"] = m_to_mm(float(node["spacing2"]))
+        args["dir2_spacing"] = m_to_mm(float(node["spacing2"]))
+    if node.get("direction2") is not None:
+        d2 = str(node["direction2"]).strip().lower()
+        if d2.startswith("-"):
+            args["dir2_axis"] = d2[1:] if d2[1:] in ("x", "y", "z") else "y"
+            args["reverse_dir2"] = True
+        elif d2 in ("x", "y", "z"):
+            args["dir2_axis"] = d2
     if node.get("feature") is not None:
-        args["feature_name"] = f"${node['feature']}.data.feature_name"
+        args["feature_name"] = f"$node.{node['feature']}"
     return [{"id": nid, "node_id": nid, "tool": "catia_rect_pattern", "args": args, "expect": {"check_bbox_span": True}}]
 
 
 def lower_circular_pattern(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
+    count = int(node.get("count", 2))
+    angle_deg = float(node.get("angle_deg", 360.0))
     args: dict[str, Any] = {
-        "count": int(node.get("count", 2)),
-        "angle": float(node.get("angle_deg", 360.0)),
+        "count": count,
+        "axis": _resolve_circ_axis(node.get("axis")),
+        "reverse": True,
     }
+    if abs(angle_deg - 360.0) <= 1e-6:
+        args["angular_spacing"] = angle_deg / max(1, count)
+    else:
+        args["angular_spacing"] = angle_deg / max(1, count - 1)
+    if isinstance(node.get("center"), (list, tuple)) and len(node["center"]) == 3:
+        args["center"] = vec_m_to_mm(node["center"])
     if node.get("feature") is not None:
-        args["feature_name"] = f"${node['feature']}.data.feature_name"
+        args["feature_name"] = f"$node.{node['feature']}"
     return [{"id": nid, "node_id": nid, "tool": "catia_circ_pattern", "args": args, "expect": {}}]
 
 
 def lower_mirror(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
-    plane = str(node.get("plane", "yz"))
-    args: dict[str, Any] = {"plane": plane}
-    if node.get("feature") is not None:
-        args["feature_name"] = f"${node['feature']}.data.feature_name"
-    return [{"id": nid, "node_id": nid, "tool": "catia_mirror", "args": args, "expect": {}}]
+    raw_plane = node.get("plane", "right")
+    if isinstance(raw_plane, dict):
+        plane_key = str(raw_plane.get("datum") or "right").strip().lower()
+    else:
+        plane_key = str(raw_plane).strip().lower()
+    plane = _DATUM_TO_PLANE.get(plane_key, "yz")
+    # catia_mirror mirrors the whole body (refuses feature_name with MIRROR_SEED_UNSUPPORTED).
+    return [{"id": nid, "node_id": nid, "tool": "catia_mirror", "args": {"plane": plane}, "expect": {}}]

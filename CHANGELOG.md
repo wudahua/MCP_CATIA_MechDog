@@ -2,6 +2,61 @@
 
 All notable changes to this project are documented here.
 
+## [1.3.0] — 2026-12-27 · One-Shot Pure-IR Assembly Execution & Live Full-Feature Exporter Roundtrip Verification
+
+A MINOR release enabling single-call pure-IR assembly execution with
+`final_reload` verification in `catia_execute_ir`, verifying and fixing all 6
+newly added `catia_export_ir` feature types live on CATIA V5-6R2020 (B30 SP0),
+and archiving a 4th rich part hand-off bundle (`catia_bolt_circle_flange`).
+Public tools: **173** (`core`: **81**, Part Design: **33**). `bare_tools`:
+**0**. `scan_bare_raises`: **0**.
+
+### Added
+
+* **One-shot pure-IR assembly execution (2A)**
+  (`catia_mcp/crosscad/executor.py`): when an assembly IR's
+  `component.source.path` points to `.ir.json` child files (relative or
+  absolute), `catia_execute_ir` recursively builds and caches each unique child
+  `.CATPart` into a temporary directory, solves the 5-stage mate pipeline,
+  supports `verify_mode="final_reload"` (save → close `.CATProduct` BEFORE
+  child `.CATPart`s → reopen → read back `solved_poses_mm` &
+  `constraints_count`), and cleans up temporary files/docs cleanly. Live B30
+  SP0 test on `catia_block_pin_assembly/assembly.ir.json`: `ok=True`,
+  `built_parts=2`, `saved_file_reloaded_and_verified=True`,
+  `BLOCK.1=[0,0,0]`, `PIN.1=[0,0,20.0]`, `constraints_count=3`,
+  `DOCS: 0 -> 0`.
+* **4th part hand-off bundle (`catia_bolt_circle_flange`)**
+  (`scripts/export_catia_handoff_packages.py`, `benchmarks/crosscad_exports/`):
+  Ø60×10 mm flange + Ø6 mm through-all hole + 4×90° circular pattern (4 nodes,
+  0 gaps), archived alongside `catia_plate_with_hole_fillet`,
+  `catia_stepped_flange_block`, and `catia_block_with_var_fillet` — all **4/4
+  bit-exact `0.0` across all 6 metrics** (`PASS_CORE_STRICT`).
+* **New test suite**
+  `tests/test_v130_assembly_ir_and_exporter_roundtrip_2026_12_27.py`.
+
+### Fixed
+
+* **Live B30 SP0 full-feature exporter & lowerer sweep (2B)**
+  (`catia_mcp/crosscad/lowering/pattern.py`, `exporter.py`, `executor.py`):
+  * `lower_linear_pattern`: fixed tool args (`dir1_count`, `dir1_spacing`,
+    `dir1_axis`, optional `reverse_dir1`/`dir2_*`, `$node.<id>` feature refs).
+  * `lower_circular_pattern`: fixed tool args (`count`, `angular_spacing`,
+    `axis` mapped from `axis.datums`, `reverse=True` for right-hand CCW,
+    `$node.<id>` feature refs).
+  * `lower_mirror`: maps canonical datum (`front`/`top`/`right` → `xy`/`zx`/
+    `yz`) and omits `feature_name` (avoids `MIRROR_SEED_UNSUPPORTED`).
+  * `executor.py`: adds `_resolve_node_refs` to resolve `$node.<id>` refs in
+    part execution plans.
+  * `exporter.py`: updated from live B30 COM probes — `Shaft`/`Groove`
+    Chinese/English `RevoluteAxis.DisplayName` detection (`纵向` → `vertical`),
+    `Hole` (`GetOrigin` + `GetDirection` + `through`), `RectPattern`
+    (`GetFirstDirection`/`GetSecondDirection`), `CircPattern` (reads
+    `PatternAxis` hybrid shape direction), and `Mirror` (`GetPlane` normal +
+    earlier feature node-ID reference instead of `"MainBody"`).
+  * Live B30 SP0 roundtrip results: `hole_rect_pattern` (**6/6 `0.0`**),
+    `circ_pattern` (**6/6 `0.0`**), `mirror_yz` (**6/6 `0.0`**),
+    `shaft_groove` (**5/5 `0.0`**, `bbox_abs_m: None`).
+
 ## [1.2.0] — 2026-12-27 · `document/` Subpackage Split, 15/15 CrossCAD-IR L0 Coverage, Expanded Exporter & First Assembly Hand-Off Bundle
 
 A MINOR release eliminating the last >3,000-line single file (`document.py`),
