@@ -1,0 +1,32 @@
+{
+  "evidence_schema": "crosscad-evidence/1",
+  "fixture": "handoff/solidworks/sw_bolt_circle_surface_cut_flange/model.ir.json",
+  "fixture_sha256": "54ebbb979039da92d3a38687c07746568290dbb13a3922e2f4db4fbdfa610bd1",
+  "link": {
+    "source_cad": "solidworks",
+    "target_cad": "catia"
+  },
+  "target": {
+    "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+    "server": "MCP_CATIA_MechDog 1.4.2",
+    "crosscad_ir_package": "1.2.0"
+  },
+  "level": "L3",
+  "verify_mode": "final_reload",
+  "transfer_tier": "feature",
+  "result": "PASS_CORE_STRICT",
+  "metrics": {
+    "volume_rel": 9.95301015954079e-10,
+    "surface_area_rel": 4.266268422252135e-09,
+    "bbox_abs_m": 1.7763570000000002e-18,
+    "cg_dist_m": 1.0282319614158808e-18,
+    "principal_inertia_rel": 2.321477514432438e-06,
+    "principal_axis_deg": 0.0
+  },
+  "baseline_sha256": "b819a9282d5e5ab07a1753f00f7a3ae54dda997f590fc87f41ad364087d01cf1",
+  "gaps": [],
+  "warnings": [],
+  "run_at": "2026-12-27T23:34:29.269103+00:00",
+  "operator": "agent:antigravity@catia-b30",
+  "notes": "final_reload replay against handoff/solidworks/sw_bolt_circle_surface_cut_flange/baseline.json on CATIA V5-6R2020 (B30 SP0); inertia product sign auto-converted by crosscad_ir.baseline.compare(); var_fillet ratio follows canonical (x,y,z) ascending endpoint ordering per spec/EXCHANGE_PROFILE.md §2.2.1."
+}

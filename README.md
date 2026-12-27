@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.4.1
+# MCP_CATIA_MechDog 1.4.2
 
-![version](https://img.shields.io/badge/version-1.4.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.4.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.4.1**（2026-12-28 PATCH，公开工具 **173** / 14 组，`core`: **81**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：按 CrossCAD-IR `spec/EXCHANGE_PROFILE.md §2.2.1` 统一 **`var_fillet` `ratio` 边端点字典序 `(x, y, z)` 升序约定**（自动对降序原生边翻转 `ratio`）；补充 `circular_pattern.equal_spacing=false` 支持与可复用外部交接包回放脚本 `scripts/crosscad_replay_handoff.py`；修复 `test_reported_issues_2026_10_28_v0334.py` 浮点偶发抖动；在 B30 SP0 完成 SW 原生交接包 2/2 实机 `final_reload` 复测（`solidworks -> catia` **4/4 `PASS_CORE_STRICT`**）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.4.1)
+当前正式版 **1.4.2**（2026-12-28 PATCH，公开工具 **173** / 14 组，`core`: **81**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：新增 **`lower_revolve` 对 2D 轴线字典 `{x1, y1, x2, y2}` 的完整映射**（原点竖直/水平轴直通，偏心/倾斜轴经草图坐标架换算为世界 3D `axis_point` + `axis_vector`），并在 B30 SP0 完成 SolidWorks PR #23 新增两套原生交接包实机 `final_reload` 复测（`sw_revolved_flanged_shaft`、`sw_bolt_circle_surface_cut_flange`，`solidworks -> catia` **6/6 `PASS_CORE_STRICT`**）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.4.2)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

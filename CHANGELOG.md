@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here.
 
+## [1.4.2] — 2026-12-28 · 2D `revolve.axis` Line-Dict Lowering & SW PR #23 Hand-off Replay
+
+A PATCH release teaching `lower_revolve` to resolve CrossCAD-IR 2D line-dict
+`revolve.axis` specifications (`{x1, y1, x2, y2}`), verified live on CATIA
+V5-6R2020 (B30 SP0) against both newly added SolidWorks hand-off packages from
+CrossCAD-IR PR #23 (`sw_revolved_flanged_shaft` and
+`sw_bolt_circle_surface_cut_flange`).
+Public tools: **173** (`core`: **81**, Part Design: **33**). `bare_tools`:
+**0**. `scan_bare_raises`: **0**.
+
+### Fixed
+
+* **2D line-dict `revolve.axis` lowering**
+  (`catia_mcp/crosscad/lowering/revolve.py`): maps on-origin vertical/horizontal
+  `{x1, y1, x2, y2}` axis dicts to `"vertical"` / `"horizontal"` and projects
+  off-origin or tilted 2D axes through the referenced `sketch.frame` into world
+  3D `axis_point` (mm) + unit `axis_vector` args accepted by `catia_shaft` /
+  `catia_groove`. Added unit coverage in
+  `tests/test_crosscad_v140_conformance_and_layer1_2026_12_27.py`.
+
 ## [1.4.1] — 2026-12-28 · Canonical `var_fillet` Ratio Ordering, `equal_spacing=false` & SW Hand-off Replay
 
 A PATCH release aligning `catia_var_fillet` `ratio` ordering with CrossCAD-IR

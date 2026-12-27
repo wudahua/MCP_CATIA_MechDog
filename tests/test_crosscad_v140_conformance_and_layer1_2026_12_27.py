@@ -407,3 +407,58 @@ def test_var_fillet_canonicalizes_edge_endpoints_lexicographically() -> None:
     s, e, rev = _canonicalize_edge_endpoints([40.0 + 1e-7, 30.0, 0.0], [40.0, 30.0, 16.0])
     assert rev is False
     assert s[2] == 0.0 and e[2] == 16.0
+
+
+def test_lower_revolve_supports_2d_axis_dict() -> None:
+    from catia_mcp.crosscad.lowering.revolve import lower_revolve
+
+    v_steps = lower_revolve(
+        {
+            "id": "rev_v",
+            "type": "revolve",
+            "sketch": "sk1",
+            "operation": "boss",
+            "angle": 2.0 * math.pi,
+            "axis": {"x1": 0.0, "y1": 0.0, "x2": 0.0, "y2": 0.05},
+        },
+        {},
+    )
+    assert v_steps[0]["args"]["axis"] == "vertical"
+    assert "axis_point" not in v_steps[0]["args"]
+
+    h_steps = lower_revolve(
+        {
+            "id": "rev_h",
+            "type": "revolve",
+            "sketch": "sk1",
+            "operation": "boss",
+            "angle": math.pi,
+            "axis": {"x1": 0.0, "y1": 0.0, "x2": 0.05, "y2": 0.0},
+        },
+        {},
+    )
+    assert h_steps[0]["args"]["axis"] == "horizontal"
+    assert math.isclose(h_steps[0]["args"]["angle"], 180.0, rel_tol=1e-9)
+
+    off_steps = lower_revolve(
+        {
+            "id": "rev_off",
+            "type": "revolve",
+            "sketch": "sk_xz",
+            "operation": "boss",
+            "angle": 2.0 * math.pi,
+            "axis": {"x1": 0.01, "y1": 0.0, "x2": 0.01, "y2": 0.05},
+        },
+        {
+            "sketch_frames": {
+                "sk_xz": {
+                    "origin": [0.0, 0.0, 0.0],
+                    "xdir": [1.0, 0.0, 0.0],
+                    "ydir": [0.0, 0.0, 1.0],
+                }
+            }
+        },
+    )
+    assert "axis" not in off_steps[0]["args"]
+    assert off_steps[0]["args"]["axis_point"] == [10.0, 0.0, 0.0]
+    assert off_steps[0]["args"]["axis_vector"] == [0.0, 0.0, 1.0]
