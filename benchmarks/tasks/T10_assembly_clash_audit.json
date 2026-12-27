@@ -1,0 +1,55 @@
+{
+  "id": "T10",
+  "title": "十字块与阶梯轴对齐改模及缓存干涉审计 (P02 + P03)",
+  "tier": "L4",
+  "category": "assembly_align_clash",
+  "source": {
+    "file": "十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt",
+    "part": "P02 十字块 + P03 阶梯实心轴（对齐 → 改模移入干涉 → 缓存复判）",
+    "notes": "验证 catia_solve_alignment 对齐求解、会话级 STL 网格缓存命中以及 Markdown 审计报告导出。"
+  },
+  "prompt_zh": "请构建包含十字块（P02）与阶梯实心轴（P03）的装配体，分步完成对齐与缓存干涉审计：【第1步 无干涉对齐】使用 `catia_solve_alignment` 将 P03 的 X 轴对齐至 P02 的 +Y 孔轴，并向外偏置 2.0 mm（使 P03 位于 Y>9.5 mm 区域、与 P02 完全分离），执行 `catia_assembly_audit(verify_overlaps=True)` 确认 `verdict == CLEAR`。【第2步 移入干涉】移动 P03 至 (15, 0, 7.5) 使其侵入 P02 实体壁，执行窄相审计检出 `TRUE_INTERFERENCE` 并填充会话 STL 缓存。【第3步 微调复判与报告】微调 P03 至 (14, 0, 7.5)，再次执行 `catia_assembly_audit(verify_overlaps=True, report_path=...)` 确认命中会话 STL 缓存（`mesh_cache.hits >= 2`）、准确检出 `verdict == TRUE_INTERFERENCE`（`true_interferences >= 1`）并导出 Markdown 报告。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_rectangle",
+    "catia_sketch_circle",
+    "catia_chamfer",
+    "catia_fillet",
+    "catia_pocket",
+    "catia_save_document",
+    "catia_set_part_number",
+    "catia_new_product",
+    "catia_add_component",
+    "catia_list_components",
+    "catia_solve_alignment",
+    "catia_set_component_transform",
+    "catia_assembly_audit"
+  ],
+  "assembly_only_tools": [
+    "catia_new_product",
+    "catia_add_component",
+    "catia_list_components",
+    "catia_solve_alignment",
+    "catia_set_component_transform",
+    "catia_assembly_audit"
+  ],
+  "ground_truth": {
+    "assembly_two_pass": {
+      "pass1_verdict": "CLEAR",
+      "pass2_verdict": "TRUE_INTERFERENCE",
+      "pass2_min_true_interferences": 1,
+      "pass2_min_cache_hits": 2,
+      "report_required": true
+    },
+    "topology_note": "两轮窄相审计间仅改变组件刚体变换，不重建几何，命中 session audit_mesh_cache。"
+  },
+  "reference_solution": {
+    "runner": "t10_assembly_clash_audit"
+  }
+}

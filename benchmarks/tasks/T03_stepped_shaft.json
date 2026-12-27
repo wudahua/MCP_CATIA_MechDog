@@ -1,0 +1,54 @@
+{
+  "id": "T03",
+  "title": "阶梯实心轴 (P03)",
+  "tier": "L1",
+  "category": "single_part_basic",
+  "source": {
+    "file": "十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt",
+    "part": "P03 阶梯实心轴 (Part3.SLDPRT)",
+    "notes": "Ø12×33 + Ø14×7 实心轴，仅 X=0 端外圆 R1 圆角（不能误选 X=-33）。"
+  },
+  "prompt_zh": "请新建一个 CATIA 零件，建模一根两级阶梯实心轴：以 X 轴为轴线，X∈[-33, 0] mm 段直径 Ø12 mm，X∈[-40, -33] mm 段直径 Ø14 mm（总长 40 mm，无中心孔）；仅在 X=0 端面的 Ø12 外圆棱边施加 R1 mm 圆角（X=-33 台阶棱边保持尖角）。完成后核对体积约 4801.99 mm³、表面积约 1843.20 mm²、包围盒 X[-40,0] Y[-7,7] Z[-7,7]。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_circle",
+    "catia_fillet"
+  ],
+  "ground_truth": {
+    "volume_mm3": 4801.99,
+    "volume_tolerance_pct": 0.5,
+    "area_mm2": 1843.2,
+    "area_tolerance_pct": 0.5,
+    "bbox_mm": {
+      "x": [
+        -40.0,
+        0.0
+      ],
+      "y": [
+        -7.0,
+        7.0
+      ],
+      "z": [
+        -7.0,
+        7.0
+      ]
+    },
+    "sw_topology": {
+      "bodies": 1,
+      "faces": 6,
+      "edges": 5,
+      "vertices": 0
+    },
+    "expected_faces": 6,
+    "topology_note": "3 平面 + 2 圆柱面 + 1 圆角环面 = 6 面。"
+  },
+  "reference_solution": {
+    "runner": "t03_stepped_shaft"
+  }
+}

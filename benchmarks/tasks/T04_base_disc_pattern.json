@@ -1,0 +1,61 @@
+{
+  "id": "T04",
+  "title": "基座圆盘与五重销阵列 (P02)",
+  "tier": "L2",
+  "category": "multi_feature_pattern",
+  "source": {
+    "file": "5花开合机构_跨软件三维建模自然语言说明 v1.2.txt",
+    "part": "P02 零件2——基座圆盘",
+    "notes": "Ø15.5×1 圆盘 + 5×Ø1×1 圆周阵列销（首个圆心 (-0.997, 6.676)）+ Ø12 贯穿中心孔。"
+  },
+  "prompt_zh": "请新建一个 CATIA 零件，建模 5 花开合机构的基座圆盘：在 XY 平面 (Z=0) 画 Ø15.5 mm (r=7.75) 圆，沿 +Z 拉伸 1.0 mm 至 Z=1；在 Z=1 平面画圆心 (-0.997, 6.676)、直径 Ø1.0 mm (r=0.5) 的销圆，沿 +Z 拉伸 1.0 mm 至 Z=2；绕过原点的 Z 轴将该销做 5 实例等距圆周阵列（360°，间隔 72°）；最后在盘中心画 Ø12.0 mm (r=6.0) 圆并贯穿切除全部厚度。核对体积 79.5216 mm³、表面积 253.2909 mm²、质心 (0, 0, 0.5494) mm。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_circle",
+    "catia_circ_pattern",
+    "catia_pocket"
+  ],
+  "ground_truth": {
+    "volume_mm3": 79.521564,
+    "volume_tolerance_pct": 0.5,
+    "area_mm2": 253.290908,
+    "area_tolerance_pct": 0.5,
+    "cog_mm": [
+      0.0,
+      0.0,
+      0.549383
+    ],
+    "cog_tolerance_mm": 0.15,
+    "bbox_mm": {
+      "x": [
+        -7.75,
+        7.75
+      ],
+      "y": [
+        -7.75,
+        7.75
+      ],
+      "z": [
+        0.0,
+        2.0
+      ]
+    },
+    "sw_topology": {
+      "bodies": 1,
+      "faces": 14,
+      "edges": 14,
+      "vertices": 0
+    },
+    "expected_faces": 14,
+    "topology_note": "7 平面 + 7 圆柱面 = 14 面。"
+  },
+  "reference_solution": {
+    "runner": "t04_base_disc_pattern"
+  }
+}

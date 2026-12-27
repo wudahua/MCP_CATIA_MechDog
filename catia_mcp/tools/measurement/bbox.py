@@ -57,7 +57,7 @@ from catia_mcp.tools.measurement.mesh_analysis import (
     _hide_other_bodies, _in_region, _interpolate_bins, _prominent_maxima,
     _read_show, _region_bounds, _restore_visibility, _seam_hint, _set_members,
     _set_tree, _shape_profile, _stl_extent, _stl_scan, _stl_triangles,
-    _type_name, _write_show,
+    _type_name, _write_show, warm_audit_mesh_cache,
 )
 
 
@@ -2494,6 +2494,7 @@ class MeasurementBBoxMixin:
                         # clean when it started.
                         _mesh_cache_put(identity, (lo, hi, cloud, seen),
                                         want_cloud=limit is not None)
+                        warm_audit_mesh_cache(self.conn, full, path)
                         self._mesh_last_cache = "kept"
                     elif identity is not None:
                         self._mesh_last_cache = "unsaved"
@@ -2740,6 +2741,7 @@ class MeasurementBBoxMixin:
                 pass
         if identity is not None:
             _mesh_cache_put(identity, result, want_cloud=limit is not None)
+            warm_audit_mesh_cache(self.conn, full, path)
         return result
 
     @staticmethod

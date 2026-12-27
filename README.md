@@ -1,10 +1,10 @@
-# MCP_CATIA_MechDog 0.6.1
+# MCP_CATIA_MechDog 0.6.2
 
-![version](https://img.shields.io/badge/version-0.6.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.6.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.6.1**（2026-12-27 PATCH，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：完成快速增强包并彻底收口 `sketcher/` 子包化——将全仓最后一个超长文件 `sketcher/__init__.py`（5,828L）拆分为 6 个内聚模块；为 `catia_assembly_audit` 二阶段精确干涉检测增加会话级 STL 网格缓存（按路径/`mtime_ns`/`size` 索引，脏文档自动旁路，反复调位姿复检提速 5–10×）；打通 `@<alias>` 语义面别名复用（`catia_resolve_face` / `shell` / `draft` / `thickness` / `catia_create_sketch`）；补齐多件装配 E2E 示例 [`examples/04_assembly_align_and_audit.py`](examples/04_assembly_align_and_audit.py)；正式带入 `e96d378` 的 `batch_positions` 导入修复。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.6.1)
+当前正式版 **0.6.2**（2026-12-27 PATCH，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：新增基于 32 份真实 TXT 规范提炼的 **10 题阶梯 CATIA AI 建模实战评测集**（[`benchmarks/`](benchmarks/)，实机 B30 `10/10 PASS`、平均 ΔV `0.0007%`）；为 `catia_assembly_audit` 增加冷启动 STL 网格缓存预热（`_assembly_box` 与 Stage 2 共享缓存，避免重复导出）；将 `catia_close_sketch` 默认返回对齐为标准 `operation_result` 信封（`structured=true` 默认，传 `structured=false` 保留纯文本）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.6.2)
 
-> **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`。
+> **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
 > 让 AI 客户端通过 MCP，直接在 CATIA V5 里建**原生可编辑的实体特征**——不是导出死网格，也不是脚本录屏；每一个切断都量过体积，量不到就明说 `UNVERIFIED`。
 

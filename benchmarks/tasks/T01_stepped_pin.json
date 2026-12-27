@@ -1,0 +1,59 @@
+{
+  "id": "T01",
+  "title": "台阶销 (P05)",
+  "tier": "L1",
+  "category": "single_part_basic",
+  "source": {
+    "file": "十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt",
+    "part": "P05 台阶销 (Part5.SLDPRT)",
+    "notes": "实心台阶销，Ø6×10 + Ø12×2，无圆角/倒角/孔。"
+  },
+  "prompt_zh": "请新建一个 CATIA 零件，建模一根实心台阶销：以 X 轴为回转轴，零件沿 -X 方向延伸至 X∈[-12, 0] mm；其中 X∈[-10, 0] 段为 Ø6 mm 圆柱杆，X∈[-12, -10] 段为 Ø12 mm 圆柱头，所有棱边均为尖角（无圆角、无倒角、无内孔）。完成后测量体积、表面积、质心、包围盒和拓扑面数，核对理论体积 508.938 mm³、表面积 490.088 mm²。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_circle"
+  ],
+  "ground_truth": {
+    "volume_mm3": 508.938,
+    "volume_tolerance_pct": 0.5,
+    "area_mm2": 490.088,
+    "area_tolerance_pct": 0.5,
+    "cog_mm": [
+      -7.6667,
+      0.0,
+      0.0
+    ],
+    "cog_tolerance_mm": 0.2,
+    "bbox_mm": {
+      "x": [
+        -12.0,
+        0.0
+      ],
+      "y": [
+        -6.0,
+        6.0
+      ],
+      "z": [
+        -6.0,
+        6.0
+      ]
+    },
+    "sw_topology": {
+      "bodies": 1,
+      "faces": 5,
+      "edges": 4,
+      "vertices": 0
+    },
+    "expected_faces": 5,
+    "topology_note": "SolidWorks 与 CATIA 整圆台阶销均为 5 面（3 平面 + 2 圆柱面）。"
+  },
+  "reference_solution": {
+    "runner": "t01_stepped_pin"
+  }
+}

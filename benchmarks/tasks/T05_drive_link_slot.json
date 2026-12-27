@@ -1,0 +1,61 @@
+{
+  "id": "T05",
+  "title": "驱动片与复合腰形槽 (P05)",
+  "tier": "L2",
+  "category": "multi_feature_profile",
+  "source": {
+    "file": "5花开合机构_跨软件三维建模自然语言说明 v1.2.txt",
+    "part": "P05 零件5——驱动片",
+    "notes": "10×2×1 长圆腰形板 + 2×Ø1×1 定位销 + 6.26×1.124 腰形通槽。"
+  },
+  "prompt_zh": "请新建一个 CATIA 零件，建模 5 花开合机构的驱动片：在 XY 平面 (Z=0) 绘制圆心距 8 mm（圆心位于 (±4, 0)）、端弧半径 R1 mm（总长 10×总宽 2 mm）的长圆腰形闭合轮廓，沿 +Z 拉伸 1.0 mm 至 Z=1；在 Z=1 平面以 (±4, 0) 为圆心画两个 Ø1.0 mm (r=0.5) 圆，沿 +Z 拉伸 1.0 mm 至 Z=2 成双销；再在 Z=1 平面绘制圆心距 5.136 mm（圆心位于 (±2.568, 0)）、端弧半径 R0.562 mm（总跨距 6.26×1.124 mm）的长圆轮廓，沿 -Z 贯穿切除 1.0 mm 成腰形通槽。核对体积 13.9473 mm³、表面积 67.1225 mm²、质心 (0, 0, 0.6126) mm。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_profile",
+    "catia_sketch_circle",
+    "catia_pocket"
+  ],
+  "ground_truth": {
+    "volume_mm3": 13.947272,
+    "volume_tolerance_pct": 0.5,
+    "area_mm2": 67.122472,
+    "area_tolerance_pct": 0.5,
+    "cog_mm": [
+      0.0,
+      0.0,
+      0.612624
+    ],
+    "cog_tolerance_mm": 0.15,
+    "bbox_mm": {
+      "x": [
+        -5.0,
+        5.0
+      ],
+      "y": [
+        -1.0,
+        1.0
+      ],
+      "z": [
+        0.0,
+        2.0
+      ]
+    },
+    "sw_topology": {
+      "bodies": 1,
+      "faces": 14,
+      "edges": 28,
+      "vertices": 16
+    },
+    "expected_faces": 14,
+    "topology_note": "8 平面 + 6 圆柱面 = 14 面。"
+  },
+  "reference_solution": {
+    "runner": "t05_drive_link_slot"
+  }
+}

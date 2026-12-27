@@ -1,0 +1,62 @@
+{
+  "id": "T07",
+  "title": "十字块与三向正交通孔 (P02)",
+  "tier": "L3",
+  "category": "complex_cuts_chamfer",
+  "source": {
+    "file": "十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt",
+    "part": "P02 十字块 (Part 02.SLDPRT)",
+    "notes": "25.4×15×18.682 长方体 + 4× 5×5/45° 倒角 + X/Y/Z 三向 Ø12 贯穿孔（经典 x=9.341 盲孔陷阱）。"
+  },
+  "prompt_zh": "请新建一个 CATIA 零件，建模十字接头万向节的十字块：在 XZ 平面画宽 25.4 mm (X∈[-12.7, 12.7]) × 高 18.682 mm (Z∈[-9.341, 9.341]) 的矩形，向 Y 两侧对称拉伸总厚 15.0 mm (Y∈[-7.5, 7.5])；对 4 条平行于 Y 轴的角棱（X=±12.7, Z=±9.341）施加 5.0×5.0 mm (45°) 倒角；再分别沿 Y、Z、X 三个正交轴穿过原点各切一个 Ø12.0 mm 的完全贯穿通孔（注意避免盲孔，三孔在中心相交成连通空腔）。核对体积约 2155.12 mm³、表面积约 2267.02 mm²、包围盒 X[-12.7,12.7] Y[-7.5,7.5] Z[-9.341,9.341]。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_rectangle",
+    "catia_sketch_circle",
+    "catia_chamfer",
+    "catia_pocket"
+  ],
+  "ground_truth": {
+    "volume_mm3": 2155.12,
+    "volume_tolerance_pct": 0.5,
+    "area_mm2": 2267.02,
+    "area_tolerance_pct": 0.5,
+    "cog_mm": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "cog_tolerance_mm": 0.15,
+    "bbox_mm": {
+      "x": [
+        -12.7,
+        12.7
+      ],
+      "y": [
+        -7.5,
+        7.5
+      ],
+      "z": [
+        -9.341,
+        9.341
+      ]
+    },
+    "sw_topology": {
+      "bodies": 1,
+      "faces": 18,
+      "edges": 52,
+      "vertices": 32
+    },
+    "expected_faces": 18,
+    "topology_note": "10 外平面 + 2×4? 实际 2 端面 + 4 倒角 + 4 侧平面 + 6 个 Ø12 圆柱面 = 16~18 面（以 B30 实测记录）。"
+  },
+  "reference_solution": {
+    "runner": "t07_cross_block"
+  }
+}

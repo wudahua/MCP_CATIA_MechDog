@@ -131,7 +131,7 @@ def test_a_text_sketch_is_not_warned_about_loose_ends():
     tools = _Sketcher()
     _text_sketch(tools)
 
-    message = tools._close_sketch()
+    message = tools._close_sketch(structured=False)
 
     assert "WARNING: the profile is not closed" not in message
     # The fact is still stated - as what the sketch was built to be.

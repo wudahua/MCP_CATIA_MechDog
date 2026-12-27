@@ -1,0 +1,59 @@
+{
+  "id": "T09",
+  "title": "轴-销子装配定位与窄相假阳性消除 (P06-1 + 4×P05)",
+  "tier": "L4",
+  "category": "assembly_pose_audit",
+  "source": {
+    "file": "十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt",
+    "part": "§8 子装配 I018 (P06-1) + I010/I015/I016/I017 (4×P05)",
+    "notes": "按源 TXT §8 实测矩阵放置 1 根大轴与 4 根台阶销，窄相审计需消除全部 4 处 AABB 假阳性。"
+  },
+  "prompt_zh": "请构建十字接头万向节的轴-销子装配（1 个 P06 大轴体基础件 + 4 个 P05 台阶销实例），严格按照《十字接头万向节》§8 实例表写入位姿变换（注意 p' = O + X·px + Y·py + Z·pz，即旋转矩阵各列为局部 X/Y/Z 轴）：I018 (P06-1) 原点 (4.1936, 54.9683, 208.6938)；I010/I015/I016/I017 (4×P05) 分别位于 Z=88.6938 平面四周、径向插入 P06 环形槽中（杆径 Ø6 贴槽宽 6 mm，杆端 r=7.0 mm 距槽底 r=6.5 mm 留 0.5 mm 间隙）。完成后运行 `catia_assembly_audit(verify_overlaps=True)`，确认 5 个实例、2 种唯一零件、总体积约 42784.45 mm³、无真实干涉（verdict=CLEAR）且消除 4 处 AABB 假阳性。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_circle",
+    "catia_sketch_rectangle",
+    "catia_pocket",
+    "catia_groove",
+    "catia_save_document",
+    "catia_set_part_number",
+    "catia_new_product",
+    "catia_add_component",
+    "catia_list_components",
+    "catia_set_component_transform",
+    "catia_assembly_audit"
+  ],
+  "assembly_only_tools": [
+    "catia_new_product",
+    "catia_add_component",
+    "catia_list_components",
+    "catia_set_component_transform",
+    "catia_assembly_audit"
+  ],
+  "ground_truth": {
+    "assembly": {
+      "instance_count": 5,
+      "unique_parts": 2,
+      "total_volume_mm3": 42784.45,
+      "volume_tolerance_pct": 0.5,
+      "allowed_verdicts": [
+        "CLEAR",
+        "CONTACT",
+        "NEAR_CLEARANCE"
+      ],
+      "expected_verdict": "NEAR_CLEARANCE",
+      "min_aabb_fp_eliminated": 4,
+      "max_true_interferences": 0
+    },
+    "topology_note": "4 个 P05 台阶销全部落在 P06 包围盒内的环槽区，阶段 1 AABB 必然告警，阶段 2 窄相三角网格判定消除假阳性。"
+  },
+  "reference_solution": {
+    "runner": "t09_subassembly_poses_audit"
+  }
+}

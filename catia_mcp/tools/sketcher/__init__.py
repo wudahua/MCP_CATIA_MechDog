@@ -99,7 +99,7 @@ class SketcherTools(
                     arguments.get("name")
                 )
             case "catia_close_sketch":
-                return self._close_sketch(bool(arguments.get("structured", False)),
+                return self._close_sketch(bool(arguments.get("structured", True)),
                                           arguments.get("purpose"),
                                           arguments.get("sketch_name"))
             case "catia_sketch_line":

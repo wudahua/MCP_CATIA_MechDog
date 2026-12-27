@@ -831,7 +831,7 @@ class SketcherLifecycleMixin:
                     found = candidate
         return found, available
 
-    def _close_sketch(self, structured: bool = False,
+    def _close_sketch(self, structured: bool = True,
                       purpose: str | None = None,
                       sketch_name: str | None = None) -> str | dict[str, Any]:
         # Validated before CATIA is touched, so a typo cannot close a sketch the

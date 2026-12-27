@@ -1,0 +1,60 @@
+{
+  "id": "T02",
+  "title": "衬套 (P04)",
+  "tier": "L1",
+  "category": "single_part_basic",
+  "source": {
+    "file": "十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt",
+    "part": "P04 衬套 (Part4.SLDPRT)",
+    "notes": "空心圆筒 Ø30/Ø20 长 30，两端外圆 R1 圆角，内孔保持尖角。"
+  },
+  "prompt_zh": "请新建一个 CATIA 零件，建模一个空心衬套：以 Y 轴为中心轴线、原点位于轴线中点；外径 Ø30 mm、内孔 Ø20 mm，沿 Y 两侧对称拉伸总长 30 mm（Y∈[-15, 15]）；对两端面外圆（r=15 mm，Y=±15）各施加 R1 mm 圆角，内孔两端保持尖角（不得倒角或圆角）。完成后核对体积约 11741.10 mm³、表面积约 5415.99 mm²、包围盒 ±15 mm 立方。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_circle",
+    "catia_fillet"
+  ],
+  "ground_truth": {
+    "volume_mm3": 11741.1,
+    "volume_tolerance_pct": 0.5,
+    "area_mm2": 5415.99,
+    "area_tolerance_pct": 0.5,
+    "cog_mm": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "cog_tolerance_mm": 0.2,
+    "bbox_mm": {
+      "x": [
+        -15.0,
+        15.0
+      ],
+      "y": [
+        -15.0,
+        15.0
+      ],
+      "z": [
+        -15.0,
+        15.0
+      ]
+    },
+    "sw_topology": {
+      "bodies": 1,
+      "faces": 6,
+      "edges": 6,
+      "vertices": 0
+    },
+    "expected_faces": 6,
+    "topology_note": "2 端面环 + 1 外圆柱 + 1 内圆柱 + 2 圆角环面 = 6 面。"
+  },
+  "reference_solution": {
+    "runner": "t02_bushing"
+  }
+}

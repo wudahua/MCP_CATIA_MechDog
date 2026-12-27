@@ -140,7 +140,7 @@ def test_an_intentionally_open_profile_is_reported_but_not_nagged_about():
 
 def test_structured_off_is_the_same_sentence_as_before():
     tools = _tools(_open_square(0.0002))
-    text = tools._close_sketch()
+    text = tools._close_sketch(structured=False)
 
     assert isinstance(text, str)
     assert "Sketch '草图.1' closed." in text
@@ -157,7 +157,7 @@ def test_structured_on_carries_the_same_sentence_plus_the_data():
     assert payload["code"] == "SKETCH_CLOSED"
     assert payload["tool"] == "catia_close_sketch"
     # The message is the reply a caller already knows, character for character.
-    plain = _tools(_open_square(0.0002))._close_sketch()
+    plain = _tools(_open_square(0.0002))._close_sketch(structured=False)
     assert payload["message"] == plain
     assert payload["data"]["sketch"] == "草图.1"
     assert payload["data"]["breaks"]["closed"] is False
@@ -188,12 +188,10 @@ def test_the_argument_is_optional_and_boolean_in_the_schema():
 
 
 def test_execute_passes_the_flag_through():
-    # A separate instance per call: closing a sketch clears the handle, which is
-    # the correct behaviour and would make the second call a precondition error.
+    # Default is structured=True since 0.6.2; structured=False returns legacy str.
     assert isinstance(
-        _tools(_open_square(0.0002)).execute("catia_close_sketch", {}), str)
-    payload = _tools(_open_square(0.0002)).execute(
-        "catia_close_sketch", {"structured": True})
+        _tools(_open_square(0.0002)).execute("catia_close_sketch", {"structured": False}), str)
+    payload = _tools(_open_square(0.0002)).execute("catia_close_sketch", {})
     assert isinstance(payload, dict)
     assert payload["data"]["breaks"]["closed"] is False
 

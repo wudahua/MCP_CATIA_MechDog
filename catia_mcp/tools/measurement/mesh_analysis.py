@@ -76,6 +76,57 @@ def _stl_triangles(path: str, cap: int) -> list[tuple[tuple[float, float, float]
     return out
 
 
+def warm_audit_mesh_cache(
+    conn: Any,
+    full_path: str,
+    stl_path: str,
+    *,
+    max_triangles: int = 4000,
+) -> bool:
+    """Pre-warm ``conn.audit_mesh_cache`` from an STL just exported for ``full_path``.
+
+    Uses the exact ``(normcase_abs_path, mtime_ns, size_bytes, max_triangles)``
+    key that ``catia_assembly_audit`` looks up in Stage 2 narrow-phase checks,
+    so a cold assembly audit only exports each distinct saved part once.
+    """
+    if conn is None or not full_path or not stl_path:
+        return False
+    if not (os.path.isfile(full_path) and os.path.isfile(stl_path)):
+        return False
+    try:
+        if os.path.getsize(stl_path) < 128:
+            return False
+        st = os.stat(full_path)
+    except OSError:
+        return False
+    session_cache = getattr(conn, "audit_mesh_cache", None)
+    if not isinstance(session_cache, dict):
+        session_cache = {}
+        try:
+            conn.audit_mesh_cache = session_cache
+        except Exception:  # noqa: BLE001
+            return False
+    disk_key = (
+        os.path.normcase(os.path.abspath(full_path)),
+        int(st.st_mtime_ns),
+        int(st.st_size),
+        int(max_triangles),
+    )
+    if disk_key in session_cache:
+        return False
+    try:
+        tris = _stl_triangles(stl_path, cap=max_triangles)
+    except Exception:  # noqa: BLE001
+        return False
+    if not tris:
+        return False
+    if len(session_cache) >= 64:
+        oldest = next(iter(session_cache))
+        session_cache.pop(oldest, None)
+    session_cache[disk_key] = tris
+    return True
+
+
 def _region_bounds(region: Any) -> dict[str, tuple[float, float]] | None:
     """Validate a ``region`` filter: ``{'r': [lo, hi], 'z': [...], 'theta_deg': [...]}``.
 

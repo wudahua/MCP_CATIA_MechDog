@@ -1,0 +1,66 @@
+{
+  "id": "T08",
+  "title": "大轴体 + 语义面增厚改模与 STEP 导出 (P06)",
+  "tier": "L3",
+  "category": "complex_modify_export",
+  "source": {
+    "file": "十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt",
+    "part": "P06 大轴体 (Part6.SLDPRT) + v0.6.x @alias 改模与导出",
+    "notes": "三段轴 + 环形槽 + 扁平槽口；Stage 2 通过 catia_resolve_face 绑定 @boss_end 对 X=-130 端面增厚 +2mm 并导出 STEP。"
+  },
+  "prompt_zh": "请新建一个 CATIA 零件，完成两阶段任务：【阶段1 建模】以 X 轴为回转轴，零件向 -X 延伸至 X∈[-130, 0] mm：X∈[-100, 0] 为 Ø20 mm 轴身，X∈[-110, -100] 为 Ø25 mm 法兰，X∈[-130, -110] 为 Ø19 mm 凸台；在 Ø19 凸台段开一道环形槽（X∈[-123, -117]，槽底直径 Ø13 mm）；在 Ø20 轴身段开一条轴向平面槽口（X∈[-20, 0]，槽底平面 Y=+7 mm，宽 6 mm 即 Z∈[-3, 3]），全部棱边为尖角。核对基础体积约 40748.70 mm³、表面积约 9532.33 mm²。【阶段2 改模与导出】使用语义面解析（`catia_resolve_face` + `alias='boss_end'`）定位 X=-130 处 Ø19 端面，调用 `catia_thickness(face_name='@boss_end', offset=2.0)` 增厚 +2 mm，验证改模后体积约 41315.76 mm³（+567.06 mm³），最后导出为 STEP 文件（`.stp`）。",
+  "required_tools": [
+    "catia_new_part",
+    "catia_create_sketch",
+    "catia_close_sketch",
+    "catia_pad",
+    "catia_get_inertia",
+    "catia_list_faces",
+    "catia_list_edges",
+    "catia_sketch_circle",
+    "catia_sketch_rectangle",
+    "catia_pocket",
+    "catia_groove",
+    "catia_resolve_face",
+    "catia_thickness",
+    "catia_export"
+  ],
+  "ground_truth": {
+    "volume_mm3": 40748.7,
+    "volume_tolerance_pct": 0.5,
+    "area_mm2": 9532.33,
+    "area_tolerance_pct": 0.5,
+    "bbox_mm": {
+      "x": [
+        -130.0,
+        0.0
+      ],
+      "y": [
+        -12.5,
+        12.5
+      ],
+      "z": [
+        -12.5,
+        12.5
+      ]
+    },
+    "sw_topology": {
+      "bodies": 1,
+      "faces": 15,
+      "edges": 21,
+      "vertices": 8
+    },
+    "expected_faces": 15,
+    "stage2_modified": {
+      "volume_mm3": 41315.76,
+      "volume_tolerance_pct": 0.5,
+      "delta_volume_mm3": 567.06,
+      "export_format": "step",
+      "export_min_bytes": 500
+    },
+    "topology_note": "基础件 15 面（7 平面 + 8 圆柱/弧面或环槽壁），阶段 2 增厚后体积增加 2×π×9.5² = 567.057 mm³。"
+  },
+  "reference_solution": {
+    "runner": "t08_main_shaft_modify_export"
+  }
+}

@@ -2,6 +2,54 @@
 
 All notable changes to this project are documented here.
 
+## [0.6.2] — 2026-12-27 · AI modeling benchmark suite, cold-start audit STL cache pre-warming & `catia_close_sketch` default envelope
+
+A PATCH release adding a 10-task tiered CATIA AI Modeling Benchmark Suite
+grounded in 32 real cross-software TXT modeling specifications, pre-warming the
+session STL mesh cache during assembly bounding-box sweeps so cold
+`catia_assembly_audit(verify_overlaps=True)` exports each saved part only once,
+and aligning `catia_close_sketch` to return the standard `operation_result`
+envelope by default. Public tools: **168** (14 modules). `bare_tools`: **0**.
+`scan_bare_raises`: **0**.
+
+### CATIA AI Modeling Benchmark Suite (`benchmarks/`)
+
+* **`benchmarks/corpus_analysis.md`**: inventory & feature-family gap analysis
+  of all 32 real cross-software TXT modeling specifications.
+* **`benchmarks/tasks/T01..T10.json`** & **`benchmarks/README.md`**: 10 tiered
+  tasks (`L1`–`L4`) grounded in SolidWorks measurements (`十字接头万向节`,
+  `5花开合机构`, `指甲刀`), covering stepped shafts/bushings, circular patterns,
+  stadium slots, ordering traps, 3-axis orthogonal bores, cross-rebuild
+  `@alias` thickness + STEP export, §8 3×3 pose placement + narrow-phase false
+  positive elimination, and cached two-pass clash audit.
+* **`benchmarks/run_benchmark.py`**: unified CLI (`--list`, `--mode live`,
+  `--mode grade`, `--compare`) reporting first-pass rate, ΔV%, ΔA%, COG error,
+  topology match, average tool calls, elapsed time, and profile schema
+  footprint. Live B30: **10/10 PASS** (`full`, mean ΔV `0.0007%`, mean ΔA
+  `0.0005%`, `docs 0 -> 0`); `solid` 8/10, `core` 7/10, `assembly` 2/10
+  (prebuilt parts).
+* Added `tests/test_benchmark_suite_2026_12_27.py` and wired
+  `benchmarks/run_benchmark.py` into `.github/workflows/ci.yml` `ruff` checks.
+
+### Cold-start `catia_assembly_audit` STL cache pre-warming
+
+* **`catia_mcp/tools/measurement/mesh_analysis.py`**: added
+  `warm_audit_mesh_cache()` sharing the exact `(normcase_abs_path, mtime_ns,
+  size_bytes, max_triangles)` key used by `catia_mcp/tools/assembly/audit.py`.
+* **`catia_mcp/tools/measurement/bbox.py`**: pre-warms `conn.audit_mesh_cache`
+  right after `_stl_scan()` succeeds in both the direct clean export path and
+  `_mesh_from_copy()`, eliminating redundant second STL exports on cold
+  `catia_assembly_audit(verify_overlaps=True)` runs.
+
+### `catia_close_sketch` default structured envelope
+
+* **`catia_mcp/tools/sketcher/__init__.py`**, **`lifecycle.py`**,
+  **`schemas.py`**: flipped default `structured` from `false` to `true` so
+  `catia_close_sketch({})` returns the standard `operation_result` envelope
+  (`code="SKETCH_CLOSED"`, `data.breaks[]`, `effects.modified`). Pass
+  `structured=false` explicitly for legacy plain-text output.
+* Added `tests/test_v062_polish_2026_12_27.py`.
+
 ## [0.6.1] — 2026-12-27 · Sketcher subpackage split, narrow-phase STL mesh cache, `@alias` face reuse & assembly E2E example
 
 A PATCH enhancement bundle shipping the `e96d378` `batch_positions` import fix,

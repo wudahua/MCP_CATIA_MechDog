@@ -193,7 +193,7 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                 "coordinate literally identical."
                 "SCOPE OF THE ECHO: the Profile line counts what THIS session drew in THIS document. After reopening a file it cannot report the sketch's contents (the coordinates are not readable back), so an empty echo is not an empty sketch - and catia_gsd_spline(element=...) refuses the same sketches for the same reason."
                 "TEXT SKETCHES ARE NOT BROKEN CONTOURS. A sketch filled by catia_text_strokes is branched by design: its strokes have free ends and the gaps between them are the gaps between letters. That case is recognised from the drawing record and answered with a NOTE instead of the 'not closed' warning - and a stroke that crosses itself is a NOTE too, because for engraving two grooves simply meet. Set purpose='engrave' to say so yourself; purpose='profile' forces the profile wording even on lettering, and a mixed sketch (glyphs plus a closed loop) stays a profile unless you say otherwise."
-                "Set structured=true to get the same information as data instead of as a sentence - data.breaks[] holds every loose pair with its gap in mm, and it cannot be truncated (see that argument's description). Default false returns the text, unchanged."
+                "Set structured=true (the default since 0.6.2) to get the same information as data instead of as a sentence - data.breaks[] holds every loose pair with its gap in mm, and it cannot be truncated (see that argument's description). Pass structured=false for the legacy plain-text reply."
             ),
             "inputSchema": {
                 "type": "object",
