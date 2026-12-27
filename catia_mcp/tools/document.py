@@ -2133,6 +2133,8 @@ class DocumentTools:
                 self._save_sidecar_if_enabled(
                     doc, str(getattr(doc, "FullName", "") or ""),
                     before_name=before_doc_name)
+                from catia_mcp.tools.measurement.mesh_analysis import warm_audit_mesh_cache_from_doc
+                warm_audit_mesh_cache_from_doc(self.conn, doc, str(getattr(doc, "FullName", "") or ""))
                 return success_result(
                     "catia_save_document",
                     f"Document '{name}' saved",
@@ -2195,6 +2197,8 @@ class DocumentTools:
                     self._clear_visibility_dirty(document)
                     self._save_sidecar_if_enabled(
                         doc, str(target), before_name=before_doc_name)
+                    from catia_mcp.tools.measurement.mesh_analysis import warm_audit_mesh_cache_from_doc
+                    warm_audit_mesh_cache_from_doc(self.conn, doc, str(target))
                     msg = (
                         f"Document saved as: {target}{note} (through an ASCII "
                         "staging file: this document had never been saved, and a "
@@ -2250,6 +2254,8 @@ class DocumentTools:
                 self._clear_visibility_dirty(document)
                 self._save_sidecar_if_enabled(
                     doc, str(target), before_name=before_doc_name)
+                from catia_mcp.tools.measurement.mesh_analysis import warm_audit_mesh_cache_from_doc
+                warm_audit_mesh_cache_from_doc(self.conn, doc, str(target))
                 msg = (
                     f"Document saved as: {target} (moved here from an ASCII staging "
                     "file: the first SaveAs to this path was refused - "
@@ -2269,6 +2275,8 @@ class DocumentTools:
             self._clear_visibility_dirty(document)
             self._save_sidecar_if_enabled(
                 doc, str(target), before_name=before_doc_name)
+            from catia_mcp.tools.measurement.mesh_analysis import warm_audit_mesh_cache_from_doc
+            warm_audit_mesh_cache_from_doc(self.conn, doc, str(target))
             return success_result(
                 "catia_save_document",
                 f"Document saved as: {target}{note}{fallback_note}",
@@ -2301,6 +2309,8 @@ class DocumentTools:
         self._save_sidecar_if_enabled(
             doc, str(getattr(doc, "FullName", "") or ""),
             before_name=before_doc_name)
+        from catia_mcp.tools.measurement.mesh_analysis import warm_audit_mesh_cache_from_doc
+        warm_audit_mesh_cache_from_doc(self.conn, doc, str(getattr(doc, "FullName", "") or ""))
         return success_result(
             "catia_save_document",
             f"Document '{name}' saved",

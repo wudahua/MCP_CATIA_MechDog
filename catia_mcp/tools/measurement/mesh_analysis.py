@@ -107,7 +107,7 @@ def warm_audit_mesh_cache(
         except Exception:  # noqa: BLE001
             return False
     disk_key = (
-        os.path.normcase(os.path.abspath(full_path)),
+        os.path.normcase(os.path.realpath(full_path)),
         int(st.st_mtime_ns),
         int(st.st_size),
         int(max_triangles),
@@ -125,6 +125,60 @@ def warm_audit_mesh_cache(
         session_cache.pop(oldest, None)
     session_cache[disk_key] = tris
     return True
+
+
+def warm_audit_mesh_cache_from_doc(
+    conn: Any,
+    doc: Any,
+    full_path: str,
+    *,
+    max_triangles: int = 4000,
+) -> bool:
+    """Pre-warm ``conn.audit_mesh_cache`` by exporting a standalone ``.CATPart`` once.
+
+    No-ops safely for non-``.CATPart`` files, missing paths, or mock documents
+    without ``ExportData``. Never raises so document saving cannot fail.
+    """
+    if conn is None or doc is None or not full_path:
+        return False
+    norm_path = str(full_path)
+    if not norm_path.lower().endswith(".catpart"):
+        return False
+    if not os.path.isfile(norm_path):
+        return False
+    export_fn = getattr(doc, "ExportData", None)
+    if not callable(export_fn):
+        return False
+    tmp_stl = os.path.join(
+        tempfile.gettempdir(),
+        f"catia_save_warm_{os.getpid()}_{uuid.uuid4().hex[:8]}.stl",
+    )
+    app = getattr(conn, "app", None)
+    prev_alerts = None
+    if app is not None:
+        try:
+            prev_alerts = app.DisplayFileAlerts
+            app.DisplayFileAlerts = False
+        except Exception:  # noqa: BLE001
+            prev_alerts = None
+    try:
+        export_fn(os.path.normpath(tmp_stl), "stl")
+        return warm_audit_mesh_cache(
+            conn, norm_path, tmp_stl, max_triangles=max_triangles
+        )
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        if app is not None and prev_alerts is not None:
+            try:
+                app.DisplayFileAlerts = prev_alerts
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            if os.path.isfile(tmp_stl):
+                os.remove(tmp_stl)
+        except OSError:
+            pass
 
 
 def _region_bounds(region: Any) -> dict[str, tuple[float, float]] | None:

@@ -2,6 +2,59 @@
 
 All notable changes to this project are documented here.
 
+## [0.8.1] — 2026-12-27 · Unique-part STL broadphase unification & Windows 8.3 cache-key fix
+
+A PATCH release that eliminates Stage 1 COM `_assembly_box()` broadphase
+traversal on `catia_assembly_audit`, pre-warms `audit_mesh_cache` on standalone
+`.CATPart` save, and fixes a Windows 8.3 short-path (`ADMINI~1` vs
+`Administrator`) cache-key mismatch. Public tools: **168** (14 modules).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. All files `< 3,500` lines.
+
+### Performance & Reliability
+
+* **Unified unique-part STL broadphase + narrow-phase cache**
+  (`catia_mcp/tools/assembly/audit.py`):
+  - Added `_unique_verts`, `_bbox_from_transformed_verts`, and
+    `_load_unique_part_meshes`. When `include_clearance=True` and
+    `bbox_method in ("auto", "mesh")`, `_assembly_audit` walks leaf poses once,
+    loads at most one local STL per unique `ReferenceProduct` document, computes
+    all rotated world AABBs in pure Python (zero per-instance COM
+    `_assembly_box()` calls), and reuses the same loaded triangles in Stage 2
+    BVH narrow-phase (zero second STL export).
+  - Clean fallback to `meas._assembly_box` when a leaf fails STL export or
+    `bbox_method="vertices"` is explicitly requested.
+  - Added `broadphase_elapsed_s`, `bbox_source`, `unique_parts_exported`, and
+    `mesh_cache` diagnostics to `clearance_summary`.
+* **Automatic `.CATPart` save pre-warming**
+  (`catia_mcp/tools/measurement/mesh_analysis.py`, `catia_mcp/tools/document.py`):
+  - Added `warm_audit_mesh_cache_from_doc(...)` and wired it into all
+    `catia_save_document` return paths (including the ASCII staging first-save
+    branch and bare save) so freshly built parts populate `audit_mesh_cache`
+    immediately with zero impact on save semantics.
+* **Windows 8.3 short-path cache-key fix**:
+  - Replaced `os.path.abspath` with `os.path.realpath` in both
+    `warm_audit_mesh_cache` and `_load_unique_part_meshes` so `%TEMP%` paths
+    like `ADMINI~1` resolve identically to `Administrator` across
+    `catia_save_document` and `catia_add_component`.
+
+### Live CATIA V5 B30 Benchmarks (`docs: 0 -> 0`)
+
+* **Inline-4 Engine (29 inst, 6 unique parts)**:
+  - Cold first-run audit: **`91.57s -> 11.01s`** (**8.3× faster**),
+    `bvh=7.14s`, `cache={'hits': 6, 'misses': 0}`.
+  - Warm re-run: **`10.99s`** (`broadphase_elapsed_s=2.16s` vs legacy COM
+    `vertices` `41.94s` — **19.4× faster broadphase**; tighter STL AABBs also
+    caught **`16`** vs `11` `nominal_fits`).
+* **Universal Joint (19 inst, 6 unique parts)**:
+  - Cold first-run audit: **`83.98s -> 6.81s`** (**12.3× faster**), identical
+    verdict & `V=279,131.14 mm³` (`-0.0111%`), `COG err=0.0000 mm`.
+
+### Tests
+
+* Added `tests/test_audit_unique_part_fastpath_2026_12_27.py` (4 tests covering
+  rotated world AABBs, single export per unique part + cache hit, `vertices` /
+  export-failure fallback, and `warm_audit_mesh_cache_from_doc`).
+
 ## [0.8.0] — 2026-12-27 · Flagship 6-part, 29-instance Inline-4 Engine Crankshaft-Piston showcase
 
 A MINOR release shipping a third full industrial mechanism E2E example — the
