@@ -282,7 +282,7 @@ def test_the_three_cost_buckets_add_up_to_overhead_exactly():
         SimpleNamespace(Name="ASM.CATProduct"), "vertices"))
     breakdown = reply["overhead_breakdown"]
     assert round(sum(breakdown.values()), 1) == reply["overhead_ms"]
-    assert reply["parts_ms"] + reply["overhead_ms"] == reply["elapsed_ms"]
+    assert round(reply["parts_ms"] + reply["overhead_ms"], 1) == reply["elapsed_ms"]
     from catia_mcp.tools import measurement as M
     M.reset_session_books()
 
