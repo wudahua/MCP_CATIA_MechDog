@@ -141,7 +141,7 @@ def test_assembly_stage_rollback_on_failure() -> None:
 def test_l3_evidence_and_calibration_artifacts() -> None:
     assert EVIDENCE_DIR.is_dir(), "Missing benchmarks/crosscad_evidence/evidence/"
     files = sorted(EVIDENCE_DIR.glob("*.json"))
-    assert len(files) == 11
+    assert len(files) == 12
     for f in files:
         doc = json.loads(f.read_text(encoding="utf-8"))
         assert doc["evidence_schema"] == "crosscad-evidence/1"
@@ -157,7 +157,7 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
 
     if CROSSCAD_REPO.is_dir():
         count, errors = verify_dir(EVIDENCE_DIR, repo_root=CROSSCAD_REPO)
-        assert count == 11
+        assert count == 12
         assert errors == []
 
     assert CAL_FILE.is_file()

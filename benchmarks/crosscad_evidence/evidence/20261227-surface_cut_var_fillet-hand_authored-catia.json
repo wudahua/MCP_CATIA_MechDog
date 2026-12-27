@@ -1,0 +1,32 @@
+{
+  "evidence_schema": "crosscad-evidence/1",
+  "fixture": "conformance/valid/core/surface_cut_var_fillet.json",
+  "fixture_sha256": "0d5144147336695ec01d667daba06ad6010a52f8849a7643a0c9b1ec3baccded",
+  "link": {
+    "source_cad": "hand_authored",
+    "target_cad": "catia"
+  },
+  "target": {
+    "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+    "server": "MCP_CATIA_MechDog 1.1.0",
+    "crosscad_ir_package": "1.2.0"
+  },
+  "level": "L3",
+  "verify_mode": "final_reload",
+  "transfer_tier": "feature",
+  "result": "PASS_CORE_STRICT",
+  "metrics": {
+    "volume_rel": 2.6132689456411255e-06,
+    "surface_area_rel": 4.957515855542045e-06,
+    "bbox_abs_m": 0.0,
+    "cg_dist_m": 1.2933262960165353e-07,
+    "principal_inertia_rel": 6.577115351156313e-06,
+    "principal_axis_deg": 0.000780693460169131
+  },
+  "baseline_sha256": null,
+  "gaps": [],
+  "warnings": [],
+  "run_at": "2026-12-27T08:41:32.551978+00:00",
+  "operator": "agent:antigravity@catia-b30",
+  "notes": "Analytic linear-variation reference baseline (SI meters, uniform 1000 kg/m³); final_reload verified on CATIA V5-6R2020 (B30 SP0) under Issue #11 Option A (side=positive -> keep=back, z in [0, 0.015]); both linear and cubic fillet variation laws agree within <7e-6."
+}

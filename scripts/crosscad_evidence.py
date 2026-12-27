@@ -151,6 +151,73 @@ def _backface_baseline() -> dict[str, Any]:
     }
 
 
+def _surface_cut_var_fillet_baseline(n: int = 4000) -> dict[str, Any]:
+    # 0.08 x 0.06 x 0.015 cut block (z in [0, 0.015]) + linear R1->R2 mm var_fillet at (+0.04, +0.03)
+    w, d, h = 0.08, 0.06, 0.015
+    rho = 1000.0
+    k = 1.0 - math.pi / 4.0
+    v_box = w * d * h
+    dz = h / n
+    v_sp = 0.0
+    sx = sy = sz = 0.0
+    mxx = myy = mzz = mxy = mxz = myz = 0.0
+    wall_area = 0.0
+    for i in range(n):
+        t = (i + 0.5) / n
+        z = t * h
+        r = 0.001 + 0.001 * t
+        drdz = 0.001 / h
+        a_sp = k * r * r
+        dv = a_sp * dz
+        v_sp += dv
+        x0 = w * 0.5 - r
+        y0 = d * 0.5 - r
+        sp_u = (r**3) / 6.0
+        sp_u2 = (1.0 / 3.0 - math.pi / 16.0) * (r**4)
+        sp_uv = (r**4) / 8.0
+        sx += (x0 * a_sp + sp_u) * dz
+        sy += (y0 * a_sp + sp_u) * dz
+        sz += z * dv
+        mxx += (x0 * x0 * a_sp + 2.0 * x0 * sp_u + sp_u2) * dz
+        myy += (y0 * y0 * a_sp + 2.0 * y0 * sp_u + sp_u2) * dz
+        mxy += (x0 * y0 * a_sp + (x0 + y0) * sp_u + sp_uv) * dz
+        mzz += (z * z + dz * dz / 12.0) * dv
+        mxz += (x0 * a_sp + sp_u) * z * dz
+        myz += (y0 * a_sp + sp_u) * z * dz
+        wall_area += ((math.pi / 2.0) * r * math.sqrt(1.0 + drdz * drdz) - 2.0 * r) * dz
+
+    vol = v_box - v_sp
+    cx = -sx / vol
+    cy = -sy / vol
+    cz = (v_box * (h * 0.5) - sz) / vol
+    area = 2.0 * (w * d + w * h + d * h) - k * (0.001**2 + 0.002**2) + wall_area
+    bx2 = v_box * (w * w / 12.0)
+    by2 = v_box * (d * d / 12.0)
+    bz2 = v_box * (h * h / 3.0)
+    x2 = bx2 - mxx - vol * cx * cx
+    y2 = by2 - myy - vol * cy * cy
+    z2 = bz2 - mzz - vol * cz * cz
+    cxy = -mxy - vol * cx * cy
+    cxz = -mxz - vol * cx * cz
+    cyz = -myz - vol * cy * cz
+    return {
+        "units": "meters",
+        "volume_m3": vol,
+        "surface_area_m2": area,
+        "center_of_mass_m": [cx, cy, cz],
+        "inertia_com_kg_m2": {
+            "Ixx": rho * (y2 + z2),
+            "Iyy": rho * (x2 + z2),
+            "Izz": rho * (x2 + y2),
+            "Ixy": -rho * cxy,
+            "Ixz": -rho * cxz,
+            "Iyz": -rho * cyz,
+            "inertia_product_sign": "physics",
+        },
+        "tight_bbox_m": {"min": [-0.04, -0.03, 0.0], "max": [0.04, 0.03, 0.015]},
+    }
+
+
 FIXTURES: list[dict[str, Any]] = [
     {
         "rel_path": "conformance/valid/core/dual_verified_plate.json",
@@ -221,6 +288,18 @@ FIXTURES: list[dict[str, Any]] = [
         "name": "N4_canonical_flipped_revTrue.ir",
         "baseline": _box_baseline(0.06, 0.04, 0.02, 0.01, -0.005, -0.02),
     },
+    {
+        "rel_path": "conformance/valid/core/surface_cut_var_fillet.json",
+        "source_cad": "hand_authored",
+        "name": "surface_cut_var_fillet",
+        "baseline": _surface_cut_var_fillet_baseline(),
+        "notes": (
+            "Analytic linear-variation reference baseline (SI meters, uniform 1000 kg/m³); "
+            "final_reload verified on CATIA V5-6R2020 (B30 SP0) under Issue #11 Option A "
+            "(side=positive -> keep=back, z in [0, 0.015]); both linear and cubic fillet "
+            "variation laws agree within <7e-6."
+        ),
+    },
 ]
 
 
@@ -250,12 +329,19 @@ def main() -> int:
     parser.add_argument("--server-version", default="1.0.0")
     parser.add_argument("--cad-version", default="CATIA V5-6R2020 (B30 SP0)")
     parser.add_argument("--skip-calibration", action="store_true")
+    parser.add_argument("--only", help="Run only the named fixture and keep existing evidence files.")
     args = parser.parse_args()
 
     cx_repo = args.crosscad_repo.resolve()
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    for old in EVIDENCE_DIR.glob("*.json"):
-        old.unlink()
+    if args.only:
+        selected = [fx for fx in FIXTURES if fx["name"] == args.only]
+        if not selected:
+            raise SystemExit(f"Unknown fixture name for --only: {args.only}")
+    else:
+        selected = FIXTURES
+        for old in EVIDENCE_DIR.glob("*.json"):
+            old.unlink()
 
     srv = CATIAMCPServer(profile="full")
     srv.connection.ensure_connected()
@@ -265,7 +351,7 @@ def main() -> int:
 
     try:
         raw_records: list[dict[str, Any]] = []
-        for fx in FIXTURES:
+        for fx in selected:
             fpath = cx_repo / fx["rel_path"]
             run = _run_fixture(srv, fpath, fx["baseline"], fx["name"].replace(".", "_"))
             cmp = run["cmp"]
@@ -294,7 +380,10 @@ def main() -> int:
                 "warnings": warn_codes,
                 "run_at": datetime.now(timezone.utc).isoformat(),
                 "operator": "agent:antigravity@catia-b30",
-                "notes": "Analytic reference baseline (SI meters); final_reload verified on CATIA V5-6R2020 (B30 SP0).",
+                "notes": fx.get(
+                    "notes",
+                    "Analytic reference baseline (SI meters); final_reload verified on CATIA V5-6R2020 (B30 SP0).",
+                ),
             }
             out_name = f"{date_tag}-{fx['name']}-{fx['source_cad']}-catia.json"
             out_file = EVIDENCE_DIR / out_name
@@ -317,15 +406,16 @@ def main() -> int:
             })
             print(f"[EVIDENCE] {out_name} -> {cmp['verdict']} warnings={warn_codes} metrics={cmp['metrics']}")
 
-        raw_path = OUT_DIR / "catia_b30_br03_raw_measurements.json"
-        raw_path.write_text(json.dumps({
-            "server": f"MCP_CATIA_MechDog {args.server_version}",
-            "cad_version": args.cad_version,
-            "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "records": raw_records,
-        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"[RAW_SAVED] {raw_path}")
+        if not args.only:
+            raw_path = OUT_DIR / "catia_b30_br03_raw_measurements.json"
+            raw_path.write_text(json.dumps({
+                "server": f"MCP_CATIA_MechDog {args.server_version}",
+                "cad_version": args.cad_version,
+                "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "records": raw_records,
+            }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(f"[RAW_SAVED] {raw_path}")
 
         count, errors = verify_dir(EVIDENCE_DIR, repo_root=cx_repo)
         print(f"[VERIFY_DIR] count={count} errors={len(errors)}")
