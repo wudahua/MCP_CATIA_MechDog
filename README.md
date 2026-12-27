@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 0.6.2
+# MCP_CATIA_MechDog 0.7.0
 
-![version](https://img.shields.io/badge/version-0.6.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-0.7.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **0.6.2**（2026-12-27 PATCH，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：新增基于 32 份真实 TXT 规范提炼的 **10 题阶梯 CATIA AI 建模实战评测集**（[`benchmarks/`](benchmarks/)，实机 B30 `10/10 PASS`、平均 ΔV `0.0007%`）；为 `catia_assembly_audit` 增加冷启动 STL 网格缓存预热（`_assembly_box` 与 Stage 2 共享缓存，避免重复导出）；将 `catia_close_sketch` 默认返回对齐为标准 `operation_result` 信封（`structured=true` 默认，传 `structured=false` 保留纯文本）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.6.2)
+当前正式版 **0.7.0**（2026-12-27 MINOR，公开工具 **168** / 14 组，全仓 **0 bare tools**、**零 >3,500 行单文件**）：新增多模型 **LLM 自动评测驱动** [`benchmarks/eval_agent.py`](benchmarks/eval_agent.py)（支持 OpenAI-compatible / Anthropic / Gemini / Mock，直连真实 MCP 工具并自动采集客观测量值生成排行榜）；新增 **6 件 19 实例《十字接头万向节》端到端总装示例** [`examples/05_universal_joint_full_assembly.py`](examples/05_universal_joint_full_assembly.py)（实机 B30 复现含 `7.248°` 工作摆角，体积 `279,131.14 mm³` / `ΔV = -0.0111%`、面积 `78,683.82 mm²` / `ΔA = +0.0014%`、质心误差 **`0.0000 mm`**）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v0.7.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

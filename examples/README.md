@@ -42,8 +42,11 @@ python scripts/run_example.py examples/01_motor_flange.json --save out/flange.CA
 | File | Scenario | Checks |
 | --- | --- | --- |
 | [`04_assembly_align_and_audit.py`](04_assembly_align_and_audit.py) | L-bracket + cylindrical pin in `.CATProduct` | Eliminates AABB false positive in notch (`CLEAR`), detects `TRUE_INTERFERENCE` in wall using cached STL meshes (`mesh_cache.hits >= 2`), writes Markdown audit report |
+| [`05_universal_joint_full_assembly.py`](05_universal_joint_full_assembly.py) | Full 6-part, 19-instance Cross Joint (`十字接头万向节`) | Rebuilds `P01`–`P06` + places `I001`–`I019` (7.248° working angle), verifies SW volume `279,162.0 mm³`, area `78,682.7 mm²`, COG `(6.798, 53.155, 39.394) mm`, and exports two-stage narrow-phase audit report |
 
 ```powershell
 python examples/04_assembly_align_and_audit.py --info
 python examples/04_assembly_align_and_audit.py --report out/assembly_audit.md
+python examples/05_universal_joint_full_assembly.py --info
+python examples/05_universal_joint_full_assembly.py --report out/uj_audit.md --json out/uj_summary.json
 ```

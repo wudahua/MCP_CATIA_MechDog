@@ -2,6 +2,53 @@
 
 All notable changes to this project are documented here.
 
+## [0.7.0] — 2026-12-27 · Multi-provider LLM auto-evaluation driver & 6-part, 19-instance Cross Joint E2E showcase
+
+A MINOR release adding an end-to-end LLM auto-evaluation driver for the
+CATIA AI Modeling Benchmark Suite (`benchmarks/eval_agent.py`) and a full
+6-part, 19-instance Cross Joint (`十字接头万向节`) industrial assembly showcase
+(`examples/05_universal_joint_full_assembly.py`) verified live on CATIA V5 B30
+with `0.0000 mm` assembly COG closure error. Public tools: **168** (14
+modules). `bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Multi-provider LLM auto-evaluation driver (`benchmarks/eval_agent.py`)
+
+* Supports **`openai`** (OpenAI-compatible Chat Completions), **`anthropic`**
+  (Messages API), **`gemini`** (`generateContent` with recursive JSON Schema
+  sanitization), and deterministic **`mock`** providers using `httpx` with
+  stdlib `urllib.request` fallback (zero new dependencies).
+* Mounts live `CATIAMCPServer(profile=...)` tool schemas, enforces max turns,
+  truncates oversized tool replies safely, tracks turns/tool errors/token usage,
+  and collects objective CATIA measurements directly before cleanup so reports
+  feed straight into `benchmarks/run_benchmark.py --compare`.
+* Verified live on CATIA V5 B30 (`--provider mock --profile core --tasks
+  T01,T04`): **2/2 PASS**, `errs=0`, `docs 0 -> 0`.
+* Added `tests/test_eval_agent_2026_12_27.py`, updated `benchmarks/README.md`,
+  and wired `benchmarks/eval_agent.py` into `.github/workflows/ci.yml`.
+
+### Full 6-part, 19-instance Cross Joint showcase (`examples/05_universal_joint_full_assembly.py`)
+
+* Rebuilds all 6 native parts (`P01`–`P06`, including the complex `P01` fork
+  yoke with analytical R17 semicircular arm tips, R15 convex/concave fillets,
+  tangency-propagated R3 fillets, Ø19/Ø12 bores, and 4×Ø6 radial hub holes)
+  and places all 19 instances (`I001`–`I019`, preserving the 7.248° working
+  angle) from `十字接头万向节_跨软件三维建模自然语言说明_v1.3.txt`.
+* Live CATIA V5 B30 verification (`docs 0 -> 0`):
+  - `P01`: `74,358.51 mm³` (`-0.0206%`), `17,613.37 mm²` (`+0.0032%`)
+  - `P02`: `2,154.99 mm³` (`-0.0059%`), `2,266.94 mm²` (`-0.0036%`)
+  - `P03`: `4,801.99 mm³` (`-0.0000%`), `1,843.20 mm²` (`-0.0001%`)
+  - `P04`: `11,741.12 mm³` (`+0.0002%`), `5,415.99 mm²` (`+0.0001%`)
+  - `P05`: `508.94 mm³` (`+0.0000%`), `490.09 mm²` (`+0.0001%`)
+  - `P06`: `40,748.71 mm³` (`+0.0000%`), `9,532.33 mm²` (`+0.0000%`)
+  - **19-instance assembly**: `279,131.14 mm³` (`-0.0111%`), `78,683.82 mm²`
+    (`+0.0014%`), COG `(6.7981, 53.1545, 39.3944) mm` (**`0.0000 mm` error**).
+  - Two-stage narrow-phase audit (171 pairs): `17` AABB false positives
+    eliminated, `4` contacts, `4` near clearances, `139` clear, `24` nominal
+    zero-clearance fit / source-geometry overlaps reported transparently.
+* Added `tests/test_universal_joint_example_2026_12_27.py`, updated
+  `examples/README.md`, and wired `examples/05_universal_joint_full_assembly.py`
+  into `.github/workflows/ci.yml`.
+
 ## [0.6.2] — 2026-12-27 · AI modeling benchmark suite, cold-start audit STL cache pre-warming & `catia_close_sketch` default envelope
 
 A PATCH release adding a 10-task tiered CATIA AI Modeling Benchmark Suite

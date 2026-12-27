@@ -54,6 +54,14 @@ python benchmarks/run_benchmark.py --compare out/bench_core.json out/bench_solid
 # 5. 对外部 LLM / Agent 提交的实测 JSON 离线评分
 python benchmarks/run_benchmark.py --mode grade --submissions my_agent_run.json `
   --json out/my_agent_graded.json --md out/my_agent_graded.md
+
+# 6. 真实 LLM 自动评测驱动（支持 openai / anthropic / gemini / mock）
+python benchmarks/eval_agent.py --provider mock --profile core --tasks T01,T04 `
+  --json out/eval_mock.json --md out/eval_mock.md --transcripts-dir out/transcripts
+
+python benchmarks/eval_agent.py --provider openai --model gpt-4o `
+  --base-url https://api.openai.com/v1 --api-key-env OPENAI_API_KEY `
+  --profile solid --json out/eval_gpt4o_solid.json --md out/eval_gpt4o_solid.md
 ```
 
 ## 外部 Agent 提交 JSON 格式（`--mode grade`）
