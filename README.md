@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.3.0
+# MCP_CATIA_MechDog 1.4.0
 
-![version](https://img.shields.io/badge/version-1.3.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.4.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.3.0**（2026-12-27 MINOR，公开工具 **173** / 14 组，`core`: **81**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：`catia_execute_ir` 原生支持**纯 `.ir.json` 装配包一键总装与 `final_reload` 校验**（自动递归构建子零件 `.CATPart`、按 `.CATProduct → .CATPart` 顺序安全关闭）；完成 `Shaft`/`Groove`/`Hole`/`RectPattern`/`CircPattern`/`Mirror` 全 6 类新导出特征 B30 真机往返扫雷（修复阵列/镜像下沉参数名、节点 ID 映射与 COM 读取）；新增第 4 套零件交接包 `catia_bolt_circle_flange`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.3.0)
+当前正式版 **1.4.0**（2026-12-27 MINOR，公开工具 **173** / 14 组，`core`: **81**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：升级至**纯 Layer-1 SI 装配 `mate.sides[]` 下沉**（`catia_block_pin_assembly` 彻底去私有方言并通过 B30 `final_reload` 实机验证）；对齐 CrossCAD-IR PR #16 新增 **`region_anchors[]` 2D 双别名兼容**（`point_2d` ↔ `interior_point`、`excluded_regions` ↔ `exclude_points`）；强化 CI 黑盒 **L1/L2 合规门禁**，支持官方 38/38 全量 L0/L1/L2/L3 四级全绿认证。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.4.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

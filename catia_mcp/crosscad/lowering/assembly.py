@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from catia_mcp.crosscad.units import m_to_mm, rad_to_deg
+from catia_mcp.crosscad.units import m_to_mm, rad_to_deg, vec_m_to_mm
 
 #: Deterministic mate solving order (CA-06):
 #:   0 = grounding (fix / lock)
@@ -36,6 +36,13 @@ _MATE_TYPE_ALIASES: dict[str, str] = {
     "lock": "fix",
 }
 
+_ANCHOR_KIND_TO_GEOM_NAME: dict[str, int] = {
+    "cylinder": 4,
+    "cone": 5,
+    "sphere": 6,
+    "plane": 7,
+}
+
 
 def mate_stage_for_type(mate_type: str) -> int:
     """Return deterministic solve stage (1..4) for a mate type."""
@@ -45,6 +52,7 @@ def mate_stage_for_type(mate_type: str) -> int:
 
 def lower_component(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
+    ctx.setdefault("component_ids", set()).add(nid)
     src = node.get("source") or {}
     path = src.get("path") or node.get("path") or ""
     steps: list[dict[str, Any]] = [
@@ -73,8 +81,44 @@ def lower_component(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str,
     return steps
 
 
-def _normalize_mate_element(elem: dict[str, Any], mtype: str) -> dict[str, Any]:
+def _normalize_mate_element(
+    elem: dict[str, Any],
+    mtype: str,
+    component_ids: set[str],
+) -> dict[str, Any]:
     out = dict(elem)
+    comp = out.get("component")
+    if isinstance(comp, str) and not comp.startswith("$") and comp in component_ids:
+        out["component"] = f"${comp}_add.data.component"
+
+    raw_anc_kind = ""
+    if isinstance(out.get("anchor"), dict):
+        anc = dict(out["anchor"])
+        is_legacy_mm = ("geometry_name" in anc) or ("tol_mm" in anc)
+        if not is_legacy_mm:
+            near = anc.get("near")
+            if isinstance(near, (list, tuple)) and len(near) == 3:
+                anc["near"] = vec_m_to_mm(near)
+            raw_anc_kind = str(anc.pop("kind", "") or "").lower()
+            if raw_anc_kind in _ANCHOR_KIND_TO_GEOM_NAME:
+                anc["geometry_name"] = _ANCHOR_KIND_TO_GEOM_NAME[raw_anc_kind]
+            if "tol" in anc and anc["tol"] is not None:
+                anc["tol_mm"] = m_to_mm(float(anc.pop("tol")))
+            else:
+                anc["tol_mm"] = 5.0
+            anc.pop("origin_anchor_verified", None)
+        else:
+            raw_anc_kind = str(anc.get("kind") or "").lower()
+        out["anchor"] = anc
+
+    if not out.get("kind"):
+        if mtype == "fix":
+            out["kind"] = "component"
+        elif mtype == "concentric" or raw_anc_kind == "cylinder":
+            out["kind"] = "axis"
+        elif raw_anc_kind in ("plane", "cone", "sphere"):
+            out["kind"] = "face"
+
     if mtype == "concentric" and str(out.get("kind") or "").lower() == "face":
         geom = str(out.get("geometry") or "").lower()
         if not geom or geom == "cylinder":
@@ -87,19 +131,36 @@ def lower_mate(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]
     raw_type = str(node.get("mate_type", node.get("kind", "coincidence"))).strip().lower()
     stage = mate_stage_for_type(raw_type)
     mtype = _MATE_TYPE_ALIASES.get(raw_type, raw_type)
+    component_ids = ctx.get("component_ids") or set()
     args: dict[str, Any] = {"type": mtype}
-    if isinstance(node.get("element1"), dict):
-        args["element1"] = _normalize_mate_element(node["element1"], mtype)
-    elif node.get("element1"):
-        args["element1"] = node["element1"]
-    if isinstance(node.get("element2"), dict):
-        args["element2"] = _normalize_mate_element(node["element2"], mtype)
-    elif node.get("element2"):
-        args["element2"] = node["element2"]
+
+    sides = node.get("sides")
+    if isinstance(sides, list) and len(sides) > 0:
+        raw_e1 = sides[0]
+        raw_e2 = sides[1] if len(sides) >= 2 else None
+    else:
+        raw_e1 = node.get("element1")
+        raw_e2 = node.get("element2")
+
+    if isinstance(raw_e1, dict):
+        args["element1"] = _normalize_mate_element(raw_e1, mtype, component_ids)
+    elif raw_e1:
+        args["element1"] = raw_e1
+    if isinstance(raw_e2, dict):
+        args["element2"] = _normalize_mate_element(raw_e2, mtype, component_ids)
+    elif raw_e2:
+        args["element2"] = raw_e2
+
     if node.get("distance") is not None:
         args["value"] = m_to_mm(float(node["distance"]))
     elif node.get("angle") is not None:
         args["value"] = rad_to_deg(float(node["angle"]))
+    elif node.get("value") is not None:
+        if mtype == "angle":
+            args["value"] = rad_to_deg(float(node["value"]))
+        else:
+            args["value"] = m_to_mm(float(node["value"]))
+
     if node.get("alignment"):
         args["orientation"] = str(node["alignment"]).lower()
     return [{

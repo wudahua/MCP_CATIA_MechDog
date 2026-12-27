@@ -3,10 +3,10 @@
   "kind": "assembly",
   "schema_version": "crosscad-ir/1.2",
   "source_cad": "catia",
-  "server": "MCP_CATIA_MechDog 1.2.0",
+  "server": "MCP_CATIA_MechDog 1.4.0",
   "cad_version": "CATIA V5-6R2020 (B30 SP0)",
   "crosscad_ir_package": "1.2.0",
-  "generated_at": "2026-12-27T12:14:48.898667+00:00",
+  "generated_at": "2026-12-27T13:56:15.848497+00:00",
   "ir_file": "assembly.ir.json",
   "baseline_file": "baseline.json",
   "parts": [
@@ -23,6 +23,6 @@
       "ir_sha256": "bc9c1d0ce1aa7a06d30cca760cfc797225dc8b20c1a51f18a7c2a1fce980e069"
     }
   ],
-  "assembly_ir_sha256": "fcf0de2703f315d5bf7d5cce0af4f7b6eff748167bfd472de51d82910a29a98d",
+  "assembly_ir_sha256": "d0779e7b53ddf46f199edb758205642866b2431d943aacad454e5f7c56cbb909",
   "baseline_sha256": "9cb258f7af5d48ac0a36f14e48cb5af842536337f7d2dc50b6b01af7686da582"
 }

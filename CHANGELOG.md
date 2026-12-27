@@ -2,6 +2,49 @@
 
 All notable changes to this project are documented here.
 
+## [1.4.0] — 2026-12-27 · Pure Layer-1 SI Assembly Lowering, PR #16 `region_anchors` Alignment & L0–L3 Conformance Gate
+
+A MINOR release eliminating CATIA Layer-0 leakage from portable assembly IRs
+(`mate.sides[]` + SI meter anchors), aligning `lower_extrude` with CrossCAD-IR
+PR #16 `region_anchors[]` 2D alias rules (`spec/EXCHANGE_PROFILE.md §5.5`),
+and upgrading the CI offline adapter gate to cover both valid and invalid
+L1/L2 cases for full official 38/38 L0–L3 conformance certification.
+Public tools: **173** (`core`: **81**, Part Design: **33**). `bare_tools`:
+**0**. `scan_bare_raises`: **0**.
+
+### Added
+
+* **Pure Layer-1 SI assembly lowering**
+  (`catia_mcp/crosscad/lowering/assembly.py`): `lower_mate` now reads the
+  official Layer-1 `sides[]` array, resolves bare component node IDs (e.g.
+  `"block_inst"` → `"$block_inst_add.data.component"`), converts SI meter
+  `anchor.near` / `tol` to mm, maps portable `anchor.kind`
+  (`cylinder`/`cone`/`sphere`/`plane`) to CATIA `geometry_name` (`4`/`5`/`6`/`7`),
+  infers element `kind` (`component`/`axis`/`face`) when omitted, drops
+  `origin_anchor_verified` before COM lookup, and converts SI `value` (meters
+  or radians for `angle`). Legacy `element1`/`element2` + `geometry_name` /
+  `tol_mm` inputs remain 100% backward compatible.
+* **PR #16 `region_anchors[]` 2D alias support**
+  (`catia_mcp/crosscad/lowering/extrude.py`): normalizes both equivalent 2D
+  alias pairs (`point_2d` ↔ `interior_point`, `excluded_regions` ↔
+  `exclude_points`) in meters → mm with 2D sketch-frame priority over 3D
+  `center`/`near` fallback (`expect["region_anchors_mm"]` +
+  `REGION_ANCHORS_2D_NORMALIZED`).
+* **Enhanced CI L1/L2 adapter gate** (`.github/workflows/ci.yml`): verifies
+  both valid (`L1 accept, compiled=False`, `L2 accept, compiled=True`) and
+  invalid (`FAKE_ZERO_ANCHOR`, `L1/L2 reject`, `native_called=False`) cases via
+  `python -m catia_mcp.crosscad.adapter`.
+* **Upgraded portable assembly handoff bundle**
+  (`scripts/export_catia_assembly_handoff.py`,
+  `benchmarks/crosscad_exports/catia_block_pin_assembly/`): emits pure Layer-1
+  SI `crosscad-ir/1.2` (`sides[]`, meter anchors, `origin_anchor_verified: true`
+  on the pin's bottom face at `[0, 0, 0]`, zero `$..._add` or `geometry_name`
+  leakage), verified live on CATIA V5-6R2020 (B30 SP0) via `final_reload`.
+* **Regression tests**
+  (`tests/test_crosscad_v140_conformance_and_layer1_2026_12_27.py`): covers
+  Layer-1 `sides[]`, legacy mate compat, `region_anchors[]` aliases, adapter
+  L1/L2 valid/invalid cases, and pure Layer-1 bundle validation/compilation.
+
 ## [1.3.0] — 2026-12-27 · One-Shot Pure-IR Assembly Execution & Live Full-Feature Exporter Roundtrip Verification
 
 A MINOR release enabling single-call pure-IR assembly execution with

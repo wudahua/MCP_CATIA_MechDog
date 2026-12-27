@@ -176,7 +176,7 @@ def test_baseline_extracts_physics_inertia_tensor():
 def test_l3_evidence_has_all_six_metrics_non_null():
     ev_dir = REPO_ROOT / "benchmarks" / "crosscad_evidence" / "evidence"
     files = sorted(ev_dir.glob("*.json"))
-    assert len(files) == 12
+    assert len(files) == 13
     required = (
         "volume_rel",
         "surface_area_rel",

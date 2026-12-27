@@ -141,7 +141,7 @@ def test_assembly_stage_rollback_on_failure() -> None:
 def test_l3_evidence_and_calibration_artifacts() -> None:
     assert EVIDENCE_DIR.is_dir(), "Missing benchmarks/crosscad_evidence/evidence/"
     files = sorted(EVIDENCE_DIR.glob("*.json"))
-    assert len(files) == 12
+    assert len(files) == 13
     for f in files:
         doc = json.loads(f.read_text(encoding="utf-8"))
         assert doc["evidence_schema"] == "crosscad-evidence/1"
@@ -149,7 +149,7 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
         assert doc["verify_mode"] == "final_reload"
         assert doc["link"]["target_cad"] == "catia"
         assert doc["target"]["crosscad_ir_package"] == "1.2.0"
-        assert doc["target"]["server"] == "MCP_CATIA_MechDog 1.1.0"
+        assert doc["target"]["server"] in {"MCP_CATIA_MechDog 1.1.0", "MCP_CATIA_MechDog 1.3.0"}
         assert doc["result"] == "PASS_CORE_STRICT"
         if "F6_backface_sw_canonical_revTrue" in f.name:
             assert "CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT" in doc["warnings"]
@@ -157,7 +157,7 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
 
     if CROSSCAD_REPO.is_dir():
         count, errors = verify_dir(EVIDENCE_DIR, repo_root=CROSSCAD_REPO)
-        assert count == 12
+        assert count == 13
         assert errors == []
 
     assert CAL_FILE.is_file()

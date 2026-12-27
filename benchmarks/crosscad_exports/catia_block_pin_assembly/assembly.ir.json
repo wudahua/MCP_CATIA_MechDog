@@ -54,73 +54,76 @@
       "id": "mate_lock_block",
       "type": "mate",
       "mate_type": "lock",
-      "element1": {
-        "component": "$block_inst_add.data.component",
-        "kind": "component"
-      }
+      "sides": [
+        {
+          "component": "block_inst",
+          "kind": "component"
+        }
+      ]
     },
     {
       "id": "mate_concentric",
       "type": "mate",
       "mate_type": "concentric",
-      "element1": {
-        "component": "$block_inst_add.data.component",
-        "kind": "axis",
-        "anchor": {
-          "near": [
-            0.0,
-            0.0,
-            10.0
-          ],
-          "geometry_name": 4,
-          "tol_mm": 5.0
+      "sides": [
+        {
+          "component": "block_inst",
+          "kind": "axis",
+          "anchor": {
+            "near": [
+              0.0,
+              0.0,
+              0.01
+            ],
+            "kind": "cylinder"
+          }
+        },
+        {
+          "component": "pin_inst",
+          "kind": "axis",
+          "anchor": {
+            "near": [
+              0.0,
+              0.0,
+              0.02
+            ],
+            "kind": "cylinder"
+          }
         }
-      },
-      "element2": {
-        "component": "$pin_inst_add.data.component",
-        "kind": "axis",
-        "anchor": {
-          "near": [
-            0.0,
-            0.0,
-            20.0
-          ],
-          "geometry_name": 4,
-          "tol_mm": 5.0
-        }
-      }
+      ]
     },
     {
       "id": "mate_coincident",
       "type": "mate",
       "mate_type": "coincident",
       "alignment": "anti_aligned",
-      "element1": {
-        "component": "$block_inst_add.data.component",
-        "kind": "face",
-        "anchor": {
-          "near": [
-            0.0,
-            0.0,
-            20.0
-          ],
-          "geometry_name": 7,
-          "tol_mm": 5.0
+      "sides": [
+        {
+          "component": "block_inst",
+          "kind": "face",
+          "anchor": {
+            "near": [
+              0.0,
+              0.0,
+              0.02
+            ],
+            "kind": "plane"
+          }
+        },
+        {
+          "component": "pin_inst",
+          "kind": "face",
+          "anchor": {
+            "near": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "kind": "plane",
+            "origin_anchor_verified": true
+          }
         }
-      },
-      "element2": {
-        "component": "$pin_inst_add.data.component",
-        "kind": "face",
-        "anchor": {
-          "near": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "geometry_name": 7,
-          "tol_mm": 5.0
-        }
-      }
+      ]
     }
   ]
 }

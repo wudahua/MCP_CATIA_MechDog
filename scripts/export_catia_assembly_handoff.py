@@ -118,38 +118,46 @@ def _make_assembly_ir(block_ref: str, pin_ref: str) -> dict[str, Any]:
                 "id": "mate_lock_block",
                 "type": "mate",
                 "mate_type": "lock",
-                "element1": {"component": "$block_inst_add.data.component", "kind": "component"},
+                "sides": [{"component": "block_inst", "kind": "component"}],
             },
             {
                 "id": "mate_concentric",
                 "type": "mate",
                 "mate_type": "concentric",
-                "element1": {
-                    "component": "$block_inst_add.data.component",
-                    "kind": "axis",
-                    "anchor": {"near": [0.0, 0.0, 10.0], "geometry_name": 4, "tol_mm": 5.0},
-                },
-                "element2": {
-                    "component": "$pin_inst_add.data.component",
-                    "kind": "axis",
-                    "anchor": {"near": [0.0, 0.0, 20.0], "geometry_name": 4, "tol_mm": 5.0},
-                },
+                "sides": [
+                    {
+                        "component": "block_inst",
+                        "kind": "axis",
+                        "anchor": {"near": [0.0, 0.0, 0.01], "kind": "cylinder"},
+                    },
+                    {
+                        "component": "pin_inst",
+                        "kind": "axis",
+                        "anchor": {"near": [0.0, 0.0, 0.02], "kind": "cylinder"},
+                    },
+                ],
             },
             {
                 "id": "mate_coincident",
                 "type": "mate",
                 "mate_type": "coincident",
                 "alignment": "anti_aligned",
-                "element1": {
-                    "component": "$block_inst_add.data.component",
-                    "kind": "face",
-                    "anchor": {"near": [0.0, 0.0, 20.0], "geometry_name": 7, "tol_mm": 5.0},
-                },
-                "element2": {
-                    "component": "$pin_inst_add.data.component",
-                    "kind": "face",
-                    "anchor": {"near": [0.0, 0.0, 0.0], "geometry_name": 7, "tol_mm": 5.0},
-                },
+                "sides": [
+                    {
+                        "component": "block_inst",
+                        "kind": "face",
+                        "anchor": {"near": [0.0, 0.0, 0.02], "kind": "plane"},
+                    },
+                    {
+                        "component": "pin_inst",
+                        "kind": "face",
+                        "anchor": {
+                            "near": [0.0, 0.0, 0.0],
+                            "kind": "plane",
+                            "origin_anchor_verified": True,
+                        },
+                    },
+                ],
             },
         ],
     }
@@ -249,7 +257,7 @@ def main() -> int:
             "kind": "assembly",
             "schema_version": "crosscad-ir/1.2",
             "source_cad": "catia",
-            "server": "MCP_CATIA_MechDog 1.2.0",
+            "server": "MCP_CATIA_MechDog 1.4.0",
             "cad_version": "CATIA V5-6R2020 (B30 SP0)",
             "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
             "generated_at": datetime.now(timezone.utc).isoformat(),
