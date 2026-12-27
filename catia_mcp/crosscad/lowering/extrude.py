@@ -38,14 +38,15 @@ def lower_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
         "auto_flip": False,
         "direction": extrude_dir,
     }
-    if tool == "catia_pad":
-        args["height"] = depth_mm
-    else:
-        args["depth"] = depth_mm
-    if end_cond == "mid_plane":
-        args["symmetric"] = True
-    elif end_cond == "through_all":
+    if end_cond == "through_all":
         args["through_all"] = True
+    else:
+        if tool == "catia_pad":
+            args["height"] = depth_mm
+        else:
+            args["depth"] = depth_mm
+        if end_cond == "mid_plane":
+            args["symmetric"] = True
 
     return [{
         "id": nid,

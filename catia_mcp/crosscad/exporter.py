@@ -1,12 +1,510 @@
 # -*- coding: utf-8 -*-
-"""Placeholder exporter module — full implementation scheduled for Phase 3 (CA-07)."""
+"""Deterministic CrossCAD-IR Layer 1 exporter for CATIA V5 (``catia_export_ir``, CA-07).
+
+Walks ``part.MainBody.Shapes`` using locale-independent VB ``TypeName`` via
+CATScript, reads exact sketch frames via :func:`catia_mcp.sketch_frames.read_absolute_axes`,
+extracts 2D profile entities (``Line2D``, ``Circle2D``) directly from COM
+without relying on session memory, converts fillet/chamfer edges to geometric
+mid-point anchors (never topology indices, never fake zeros), self-validates
+with ``crosscad_ir.validate()``, and optionally writes bare ``.ir.json`` or a
+``crosscad-package/1`` bundle.
+"""
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import Any
 
+from crosscad_ir import validate as cx_validate
 
-def export_part_to_ir(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    raise NotImplementedError(
-        "IR export is scheduled for CrossCAD-IR integration Phase 3 (CA-07)."
+from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
+from catia_mcp.crosscad.units import _cross, _dot, _norm, mm_to_m, vec_mm_to_m
+from catia_mcp.results import CodedError, success_result
+from catia_mcp.sketch_frames import read_absolute_axes
+
+_VB_EXPORT_HELPERS = (
+    "Public Function cx_typename(obj)\n"
+    "    cx_typename = TypeName(obj)\n"
+    "End Function\n"
+    "Public Function cx_pt2d(pt)\n"
+    "    Dim a(1)\n"
+    "    pt.GetCoordinates a\n"
+    "    cx_pt2d = a\n"
+    "End Function\n"
+    "Public Function cx_circ2d(c)\n"
+    "    Dim o(1), out(2)\n"
+    "    c.GetCenter o\n"
+    "    out(0) = o(0): out(1) = o(1): out(2) = c.Radius\n"
+    "    cx_circ2d = out\n"
+    "End Function\n"
+    "Public Function cx_edge_pts(m)\n"
+    "    Dim p(8)\n"
+    "    m.GetPointsOnCurve p\n"
+    "    cx_edge_pts = p\n"
+    "End Function\n"
+)
+
+_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,27}$")
+_DATUM_PLANES = (
+    ("front", (0.0, 0.0, 1.0)),
+    ("top", (0.0, 1.0, 0.0)),
+    ("right", (1.0, 0.0, 0.0)),
+)
+
+
+def _slug_id(raw: str, prefix: str, idx: int, used: set[str]) -> str:
+    s = re.sub(r"[^a-z0-9_]+", "_", str(raw or "").lower()).strip("_")
+    if not s or not s[0].isalpha():
+        s = f"{prefix}_{idx}"
+    base = s[:24]
+    cand = base
+    n = 1
+    while cand in used or not _ID_RE.match(cand):
+        suffix = f"_{n}"
+        cand = f"{base[: max(1, 28 - len(suffix))]}{suffix}"
+        n += 1
+    used.add(cand)
+    return cand
+
+
+def _round_m(val: float) -> float:
+    return round(float(val), 9)
+
+
+def _round_vec_m(vec_mm: list[float] | tuple[float, ...]) -> list[float]:
+    return [_round_m(x) for x in vec_mm_to_m(vec_mm)]
+
+
+def _round_dir(vec: list[float] | tuple[float, ...]) -> list[float]:
+    n = _norm(vec)
+    return [round(float(x), 9) for x in n]
+
+
+def _classify_sketch_ref(origin_m: list[float], xdir: list[float], ydir: list[float]) -> dict[str, Any]:
+    n = _norm(_cross(xdir, ydir))
+    for datum_name, dn in _DATUM_PLANES:
+        if abs(_dot(n, dn)) > 0.999:
+            offset = _round_m(_dot(origin_m, dn))
+            ref: dict[str, Any] = {"datum": datum_name}
+            if abs(offset) > 1e-9:
+                ref["offset"] = offset
+            return ref
+    return {"plane": {"origin": [_round_m(c) for c in origin_m], "normal": [round(float(c), 9) for c in n]}}
+
+
+def _detect_axis_aligned_rectangle(
+    lines_mm: list[tuple[list[float], list[float]]],
+    tol: float = 1e-4,
+) -> dict[str, Any] | None:
+    """Detect a single closed axis-aligned rectangle from 4 ``Line2D`` segments (in mm)."""
+    if len(lines_mm) != 4:
+        return None
+    pts: list[tuple[float, float]] = []
+    for sp, ep in lines_mm:
+        dx = abs(ep[0] - sp[0])
+        dy = abs(ep[1] - sp[1])
+        if dx > tol and dy > tol:
+            return None
+        pts.append((float(sp[0]), float(sp[1])))
+        pts.append((float(ep[0]), float(ep[1])))
+    xs = sorted(p[0] for p in pts)
+    ys = sorted(p[1] for p in pts)
+    xmin, xmax = xs[0], xs[-1]
+    ymin, ymax = ys[0], ys[-1]
+    if xmax - xmin <= tol or ymax - ymin <= tol:
+        return None
+    corners = {(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)}
+    for px, py in pts:
+        if not any(abs(px - cx) <= tol and abs(py - cy) <= tol for cx, cy in corners):
+            return None
+    return {
+        "kind": "rectangle",
+        "cx": _round_m(mm_to_m((xmin + xmax) * 0.5)),
+        "cy": _round_m(mm_to_m((ymin + ymax) * 0.5)),
+        "width": _round_m(mm_to_m(xmax - xmin)),
+        "height": _round_m(mm_to_m(ymax - ymin)),
+    }
+
+
+def _vb_eval(app: Any, fn: str, args: list[Any]) -> Any:
+    return app.SystemService.Evaluate(_VB_EXPORT_HELPERS, 0, fn, args)
+
+
+def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Extract 2D profile entities from ``sketch.GeometricElements`` via CATScript."""
+    warnings: list[dict[str, Any]] = []
+    lines_mm: list[tuple[list[float], list[float]]] = []
+    circles: list[dict[str, Any]] = []
+    ge = sketch.GeometricElements
+    for j in range(1, int(ge.Count) + 1):
+        g = ge.Item(j)
+        try:
+            gtn = str(_vb_eval(app, "cx_typename", [g]))
+        except Exception:  # noqa: BLE001
+            continue
+        if gtn in ("Axis2D", "Point2D"):
+            continue
+        try:
+            if bool(g.Construction):
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+        if gtn == "Line2D":
+            try:
+                sp = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.StartPoint])]
+                ep = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.EndPoint])]
+                lines_mm.append((sp, ep))
+            except Exception as exc:  # noqa: BLE001
+                warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Line2D read failed: {exc}"})
+        elif gtn == "Circle2D":
+            try:
+                cx, cy, rad = [float(x) for x in _vb_eval(app, "cx_circ2d", [g])]
+                circles.append({
+                    "kind": "circle",
+                    "cx": _round_m(mm_to_m(cx)),
+                    "cy": _round_m(mm_to_m(cy)),
+                    "radius": _round_m(mm_to_m(rad)),
+                })
+            except Exception as exc:  # noqa: BLE001
+                warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Circle2D read failed: {exc}"})
+        else:
+            warnings.append({"code": "SKETCH_ENTITY_SKIPPED", "message": f"Unsupported sketch entity {gtn!r}."})
+
+    entities: list[dict[str, Any]] = []
+    rect = _detect_axis_aligned_rectangle(lines_mm)
+    if rect is not None:
+        entities.append(rect)
+    else:
+        for sp, ep in lines_mm:
+            entities.append({
+                "kind": "line",
+                "x1": _round_m(mm_to_m(sp[0])),
+                "y1": _round_m(mm_to_m(sp[1])),
+                "x2": _round_m(mm_to_m(ep[0])),
+                "y2": _round_m(mm_to_m(ep[1])),
+            })
+    entities.extend(circles)
+    return entities, warnings
+
+
+def _read_edge_anchors_m(app: Any, spa: Any, refs: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Convert ``ObjectsToFillet``/``ElementsToChamfer`` references into geometric anchors."""
+    anchors: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    for k in range(1, int(refs.Count) + 1):
+        ref = refs.Item(k)
+        try:
+            m = spa.GetMeasurable(ref)
+            pts = [float(x) for x in _vb_eval(app, "cx_edge_pts", [m])]
+            if len(pts) < 6:
+                continue
+            mid_mm = pts[3:6]
+            mid_m = _round_vec_m(mid_mm)
+            if all(abs(c) <= 1e-12 for c in mid_m):
+                warnings.append({
+                    "code": "EDGE_ANCHOR_ZERO_SKIPPED",
+                    "message": "Edge midpoint was exactly [0,0,0]; skipped to avoid FAKE_ZERO_ANCHOR.",
+                })
+                continue
+            entry: dict[str, Any] = {"near": mid_m}
+            try:
+                length_mm = float(m.Length)
+                if length_mm > 0.0:
+                    entry["length"] = _round_m(mm_to_m(length_mm))
+            except Exception:  # noqa: BLE001
+                pass
+            anchors.append(entry)
+        except Exception as exc:  # noqa: BLE001
+            warnings.append({"code": "EDGE_ANCHOR_UNREADABLE", "message": f"Edge anchor read failed: {exc}"})
+    return anchors, warnings
+
+
+def _invoke_tool(tool_router: dict[str, Any] | None, name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+    if not tool_router or name not in tool_router:
+        return None
+    res = tool_router[name].execute(name, arguments)
+    if isinstance(res, dict):
+        return res
+    if isinstance(res, str):
+        try:
+            parsed = json.loads(res)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
+def _build_baseline_from_tools(tool_router: dict[str, Any] | None) -> dict[str, Any] | None:
+    in_res = _invoke_tool(tool_router, "catia_get_inertia", {})
+    if not in_res or not in_res.get("ok", True):
+        return None
+    inertia = in_res.get("data") or {}
+    if inertia.get("volume_mm3") is None or inertia.get("area_mm2") is None:
+        return None
+    tight_bbox: dict[str, Any] | None = None
+    ext_res = _invoke_tool(tool_router, "catia_get_extreme_point", {"axis": "all", "tolerance_mm": 0.001})
+    if ext_res and ext_res.get("ok", True):
+        box = (ext_res.get("data") or {}).get("box")
+        if isinstance(box, dict) and isinstance(box.get("min"), dict) and isinstance(box.get("max"), dict):
+            tight_bbox = {"min": box["min"], "max": box["max"]}
+    return catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox, source_cad="catia")
+
+
+def export_part_to_ir(
+    conn: Any,
+    tool_router: dict[str, Any] | None,
+    args: dict[str, Any],
+) -> dict[str, Any]:
+    """Export the active CATPart's ``MainBody.Shapes`` to CrossCAD-IR Layer 1."""
+    schema_version = str(args.get("schema_version") or "crosscad-ir/1.1").strip()
+    if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"):
+        raise CodedError(
+            f"Unsupported export schema_version {schema_version!r}.",
+            code="EXPORT_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    out_format = str(args.get("format") or "ir").strip().lower()
+    if out_format not in ("ir", "package"):
+        raise CodedError(
+            f"Unsupported export format {out_format!r}; expected 'ir' or 'package'.",
+            code="EXPORT_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    include_baseline = bool(args.get("include_baseline", True))
+    output_path_arg = args.get("output_path")
+
+    conn.ensure_connected()
+    app = conn.app
+    doc = conn.active_document
+    part = conn.get_active_part()
+    spa = doc.GetWorkbench("SPAWorkbench")
+    shapes = part.MainBody.Shapes
+
+    nodes: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    gaps: list[dict[str, Any]] = []
+    used_ids: set[str] = set()
+    used_ext = False
+
+    for i in range(1, int(shapes.Count) + 1):
+        sh = shapes.Item(i)
+        sh_name = str(getattr(sh, "Name", f"feat_{i}"))
+        try:
+            vb_type = str(_vb_eval(app, "cx_typename", [sh]))
+        except Exception as exc:  # noqa: BLE001
+            gaps.append({"code": "FEATURE_TYPE_UNREADABLE", "feature": sh_name, "message": str(exc)})
+            continue
+
+        if vb_type in ("Pad", "Pocket"):
+            sk = sh.Sketch
+            sk_name = str(getattr(sk, "Name", f"sk_{i}"))
+            axes_list = read_absolute_axes(app, [sk])
+            if not axes_list:
+                gaps.append({
+                    "code": "SKETCH_FRAME_UNREADABLE",
+                    "feature": sh_name,
+                    "message": f"Sketch {sk_name!r} GetAbsoluteAxisData failed.",
+                })
+                continue
+            origin_mm, u_raw, v_raw = axes_list[0]
+            origin_m = _round_vec_m(origin_mm)
+            xdir = _round_dir(u_raw)
+            ydir = _round_dir(v_raw)
+            entities, sk_warns = _read_sketch_profile_m(app, sk)
+            warnings.extend(sk_warns)
+            if not entities:
+                gaps.append({
+                    "code": "SKETCH_EMPTY_PROFILE",
+                    "feature": sh_name,
+                    "message": f"Sketch {sk_name!r} yielded no exportable 2D profile entities.",
+                })
+                continue
+            sk_id = _slug_id(sk_name, "sk", i, used_ids)
+            nodes.append({
+                "id": sk_id,
+                "type": "sketch",
+                "ref": _classify_sketch_ref(origin_m, xdir, ydir),
+                "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
+                "profile": entities,
+            })
+
+            fl = sh.FirstLimit
+            limit_mode = int(fl.LimitMode)
+            is_sym = bool(getattr(sh, "IsSymmetric", False))
+            dir_ori = int(getattr(sh, "DirectionOrientation", 0))
+            reversed_flag = dir_ori != 0
+            if is_sym:
+                end = "mid_plane"
+            elif limit_mode == 2:
+                end = "through_all"
+            else:
+                end = "blind"
+            ext_id = _slug_id(sh_name, "pad" if vb_type == "Pad" else "pkt", i, used_ids)
+            ext_node: dict[str, Any] = {
+                "id": ext_id,
+                "type": "extrude",
+                "sketch": sk_id,
+                "operation": "boss" if vb_type == "Pad" else "cut",
+                "end": end,
+                "reversed": reversed_flag,
+            }
+            if end in ("blind", "mid_plane"):
+                dim_mm = float(fl.Dimension.Value)
+                ext_node["depth"] = _round_m(mm_to_m(dim_mm * (2.0 if is_sym else 1.0)))
+            nodes.append(ext_node)
+
+        elif vb_type == "ConstRadEdgeFillet":
+            radius_mm = float(sh.Radius.Value)
+            anchors, f_warns = _read_edge_anchors_m(app, spa, sh.ObjectsToFillet)
+            warnings.extend(f_warns)
+            if not anchors:
+                gaps.append({
+                    "code": "FILLET_NO_GEOMETRIC_ANCHOR",
+                    "feature": sh_name,
+                    "message": "Could not extract geometric edge midpoint anchors for fillet.",
+                })
+                continue
+            fid = _slug_id(sh_name, "fillet", i, used_ids)
+            nodes.append({
+                "id": fid,
+                "type": "fillet",
+                "radius": _round_m(mm_to_m(radius_mm)),
+                "edges": anchors,
+            })
+
+        elif vb_type == "Chamfer":
+            try:
+                len1_mm = float(sh.Length1.Value)
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "CHAMFER_READ_FAILED", "feature": sh_name, "message": str(exc)})
+                continue
+            anchors, c_warns = _read_edge_anchors_m(app, spa, sh.ElementsToChamfer)
+            warnings.extend(c_warns)
+            if not anchors:
+                gaps.append({
+                    "code": "CHAMFER_NO_GEOMETRIC_ANCHOR",
+                    "feature": sh_name,
+                    "message": "Could not extract geometric edge midpoint anchors for chamfer.",
+                })
+                continue
+            cid = _slug_id(sh_name, "chamfer", i, used_ids)
+            cnode: dict[str, Any] = {
+                "id": cid,
+                "type": "chamfer",
+                "distance": _round_m(mm_to_m(len1_mm)),
+                "edges": anchors,
+            }
+            nodes.append(cnode)
+
+        elif vb_type == "Shell":
+            try:
+                thk_mm = float(sh.InternalThickness.Value)
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "SHELL_READ_FAILED", "feature": sh_name, "message": str(exc)})
+                continue
+            sid = _slug_id(sh_name, "shell", i, used_ids)
+            nodes.append({
+                "id": sid,
+                "type": "shell",
+                "thickness": _round_m(mm_to_m(thk_mm)),
+            })
+
+        else:
+            gaps.append({
+                "code": "UNSUPPORTED_CATIA_FEATURE",
+                "feature": sh_name,
+                "message": f"Feature type {vb_type!r} is not yet exported to CrossCAD-IR Layer 1.",
+            })
+
+    if not nodes:
+        raise CodedError(
+            "No exportable PartBody features found in active CATPart.",
+            code="EXPORT_EMPTY_GRAPH",
+            stage="validate",
+            modified=False,
+        )
+
+    graph: dict[str, Any] = {
+        "schema_version": schema_version,
+        "units": "meters",
+        "source_cad": "catia",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": nodes,
+    }
+    if used_ext:
+        graph["extensions_used"] = ["catia"]
+
+    rep = cx_validate(graph)
+    if rep.errors:
+        raise CodedError(
+            f"Exported CrossCAD-IR failed validation ({len(rep.errors)} error(s)): {rep.errors[0].get('message')}",
+            code="EXPORT_INVALID_IR",
+            stage="validate",
+            modified=False,
+        )
+
+    baseline = _build_baseline_from_tools(tool_router) if include_baseline else None
+    written_files: list[str] = []
+    if output_path_arg:
+        out_path = Path(str(output_path_arg)).expanduser().resolve()
+        if out_format == "package":
+            out_path.mkdir(parents=True, exist_ok=True)
+            ir_file = out_path / "model.ir.json"
+            ir_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            written_files.append(str(ir_file))
+            if baseline is not None:
+                b_file = out_path / "baseline.json"
+                b_file.write_text(json.dumps(baseline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                written_files.append(str(b_file))
+            manifest = {
+                "package_schema": "crosscad-package/1",
+                "schema_version": schema_version,
+                "source_cad": "catia",
+                "ir_file": "model.ir.json",
+                "baseline_file": "baseline.json" if baseline is not None else None,
+                "node_count": len(nodes),
+                "gaps": gaps,
+            }
+            m_file = out_path / "manifest.json"
+            m_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            written_files.append(str(m_file))
+        else:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            written_files.append(str(out_path))
+            if baseline is not None:
+                name = out_path.name
+                b_file = out_path.with_name(
+                    name[: -len(".ir.json")] + ".baseline.json"
+                    if name.endswith(".ir.json")
+                    else out_path.stem + ".baseline.json"
+                )
+                b_file.write_text(json.dumps(baseline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                written_files.append(str(b_file))
+
+    return success_result(
+        "catia_export_ir",
+        f"Exported {len(nodes)} CrossCAD-IR node(s) (schema={schema_version}, gaps={len(gaps)}).",
+        data={
+            "ir": graph,
+            "baseline": baseline,
+            "validation": {
+                "ok": len(rep.errors) == 0,
+                "schema_version": rep.schema_version,
+                "profile_version": rep.profile_version,
+                "errors": list(rep.errors),
+                "gaps": list(rep.gaps),
+                "warnings": list(rep.warnings),
+            },
+            "gaps": gaps,
+            "warnings": warnings,
+            "written_files": written_files,
+            "format": out_format,
+        },
+        modified=False,
     )

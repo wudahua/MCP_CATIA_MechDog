@@ -36,7 +36,7 @@ def test_registered_tools_and_schemas_are_unchanged():
     # 0.3.174 get_extreme_point = 160; 0.3.177 face_loops = 161;
     # 0.3.189 relative_placement = 162; 0.3.195 helix + sweep_cut = 164;
     # 2026-12-26 catia_solve_alignment = 165.
-    assert len(server._tool_router) == 171
+    assert len(server._tool_router) == 172
     assert not any(name.startswith("catia_caa") for name in server._tool_router)
     for schema in server._schemas.values():
         Draft202012Validator.check_schema(schema)

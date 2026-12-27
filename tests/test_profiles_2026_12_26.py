@@ -11,8 +11,8 @@ from catia_mcp.server import CATIAMCPServer, TOOL_PROFILES, parse_args
 def test_full_profile_is_default_and_has_165_tools():
     srv = CATIAMCPServer()
     assert srv.profile == "full"
-    assert len(srv._tool_router) == 171
-    assert srv.diagnostics_tools.tool_count == 171
+    assert len(srv._tool_router) == 172
+    assert srv.diagnostics_tools.tool_count == 172
     assert srv.diagnostics_tools.profile == "full"
 
 

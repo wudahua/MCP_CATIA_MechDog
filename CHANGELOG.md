@@ -2,6 +2,55 @@
 
 All notable changes to this project are documented here.
 
+## [0.13.0] — 2026-12-27 · CrossCAD-IR Phase 3 (`CA-07`, `catia_export_ir` #172 & bit-exact B30 roundtrip)
+
+A MINOR release completing **CrossCAD-IR Phase 3**: adds the deterministic
+Layer 1 exporter **`catia_export_ir`** (tool #172, Planner `3 -> 4`,
+`core` `79 -> 80`), fixes `lower_extrude` for `end="through_all"`, and achieves
+bit-exact (`0.0` delta) roundtrip verification on B30 SP0 for both
+`dual_verified_plate` and SW-08 `F1`. Public tools: **172** (14 modules).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. All files `< 3,500` lines.
+
+### CrossCAD-IR Exporter (`CA-07`, tool #172)
+
+* **`catia_mcp/crosscad/exporter.py`**: Implements `export_part_to_ir(...)`:
+  - Walks `part.MainBody.Shapes` using locale-independent VB `TypeName` via
+    CATScript (`Pad`, `Pocket`, `ConstRadEdgeFillet`, `Chamfer`, `Shell`),
+    reporting unsupported features explicitly in `gaps` (never silently dropped).
+  - Reads exact sketch frames via `sketch_frames.read_absolute_axes`
+    (`GetAbsoluteAxisData`), extracts `Line2D` / `Circle2D` directly from COM
+    without relying on session memory, and detects axis-aligned closed
+    rectangles cleanly.
+  - Extracts geometric edge midpoint anchors via `SPAWorkbench.GetMeasurable`
+    + `GetPointsOnCurve` (never emits topology indices or zero anchors).
+  - Emits `units="meters"`, `source_cad="catia"`,
+    `extrude_direction_basis="sketch_frame"`, optional SI baseline
+    (`catia_get_inertia` + `catia_get_extreme_point`), bare `.ir.json` or
+    `crosscad-package/1` output, and mandatory `crosscad_ir.validate()` before
+    writing.
+* **`catia_mcp/tools/planner.py`**: Registers **`catia_export_ir`** in
+  `NO_SESSION` and marks it non-nestable inside `catia_run_plan`.
+
+### Bug Fix
+
+* **`catia_mcp/crosscad/lowering/extrude.py`**: Omits `height`/`depth` when
+  `end == "through_all"` so `catia_pocket` keeps `through_all=True` instead of
+  falling back to a zero-depth cut.
+
+### Live B30 SP0 Roundtrip Verification (`docs: 0 -> 0`)
+
+* `dual_verified_plate` (`sketch → extrude → sketch → extrude(through_all) → fillet`):
+  `export_val_ok=True`, `gaps=[]`, L1/L2 pass, re-execute `final_reload`
+  **`PASS_CORE_STRICT`** (`volume_rel=0.0`, `surface_area_rel=0.0`,
+  `bbox_abs_m=0.0`, `cg_dist_m=0.0`).
+* `sw08_f1`: `export_val_ok=True`, `gaps=[]`, L1/L2 pass, re-execute
+  `final_reload` **`PASS_CORE_STRICT`** (`0.0` across all 4 metrics).
+
+### Tests
+
+* Added `tests/test_crosscad_phase3_export_ir_2026_12_27.py` and updated tool
+  count assertions (`171 -> 172`, `core` `79 -> 80`).
+
 ## [0.12.0] — 2026-12-27 · CrossCAD-IR Phase 2 (`CA-04`, `CA-05`, `catia_execute_ir` & SW-08 F1–F6 live B30)
 
 A MINOR release completing **CrossCAD-IR Phase 2**: adds the deterministic

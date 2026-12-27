@@ -131,7 +131,7 @@ def test_doctor_json_profile_and_client_config(capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert payload["profile"] == "core"
-    assert 0 < payload["profile_tool_count"] < 171
+    assert 0 < payload["profile_tool_count"] < 172
     cfg = payload["client_config"]
     assert cfg["client"] == "claude"
     assert "catia-v5" in cfg["mcpServers"]

@@ -49,7 +49,7 @@ def _failure_code(message: str, error: BaseException | None = None) -> str:
 class PlannerTools:
     """Batch executor for build plans and CrossCAD-IR graphs."""
 
-    NO_SESSION = frozenset({"catia_execute_ir"})
+    NO_SESSION = frozenset({"catia_execute_ir", "catia_export_ir"})
 
     def __init__(self, connection: CATIAConnection) -> None:
         self.conn = connection
@@ -423,6 +423,43 @@ class PlannerTools:
                     "required": [],
                 },
             },
+            {
+                "name": "catia_export_ir",
+                "description": (
+                    "Export the active CATPart PartBody feature tree to a validated "
+                    "CrossCAD-IR Layer 1 graph (units='meters', source_cad='catia', "
+                    "extrude_direction_basis='sketch_frame') using exact "
+                    "GetAbsoluteAxisData frames, CATScript 2D sketch geometry, and "
+                    "geometric edge midpoint anchors. Optionally emits a sibling "
+                    ".baseline.json or crosscad-package/1 directory. Self-validates "
+                    "via crosscad_ir.validate() before writing."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "output_path": {
+                            "type": "string",
+                            "description": "Optional output file path (.ir.json) or package directory.",
+                        },
+                        "format": {
+                            "type": "string",
+                            "enum": ["ir", "package"],
+                            "default": "ir",
+                        },
+                        "schema_version": {
+                            "type": "string",
+                            "enum": ["crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"],
+                            "default": "crosscad-ir/1.1",
+                        },
+                        "include_baseline": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Measure and include SI baseline (inertia + tight_bbox_m).",
+                        },
+                    },
+                    "required": [],
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> Any:
@@ -440,6 +477,10 @@ class PlannerTools:
                         modified=False,
                     )
                 return execute_ir(self.conn, self._router, arguments)
+            case "catia_export_ir":
+                from catia_mcp.crosscad.exporter import export_part_to_ir
+
+                return export_part_to_ir(self.conn, self._router, arguments)
             case "catia_measure_topology":
                 return json.dumps(
                     self._count_topology(arguments.get("document"),
@@ -570,7 +611,7 @@ class PlannerTools:
             if not tool:
                 problems.append(f"step {index}: missing 'tool'")
                 continue
-            if tool in {"catia_run_plan", "catia_measure_topology", "catia_execute_ir"}:
+            if tool in {"catia_run_plan", "catia_measure_topology", "catia_execute_ir", "catia_export_ir"}:
                 problems.append(f"step {index}: '{tool}' cannot be nested")
                 continue
             if tool not in self._router:
