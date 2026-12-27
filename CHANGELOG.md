@@ -2,6 +2,77 @@
 
 All notable changes to this project are documented here.
 
+## [0.11.0] — 2026-12-27 · CrossCAD-IR Phase 1 (`CA-01`, `CA-03`, `CA-08`, `CA-09`) & verified B30/B32 assembly constraints
+
+A MINOR release launching **CrossCAD-IR** integration (pinned to
+`crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.1.2` per ADR-008)
+and unlocking native **CATIA V5 assembly constraints** on both R2020 (B30 SP0)
+and R2022 (B32 SP6). Public tools: **170** (14 modules, Assembly `18 -> 19`).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. All files `< 3,500` lines
+(`document.py`: 3,432 lines).
+
+### Verified CATIA V5 Assembly Constraints (`CA-01`, tool #170)
+
+* **`catia_mcp/assembly_refs.py`**: Translates logical element descriptors
+  (`component`, `datum`, `face`, `axis`) into
+  `Product.CreateReferenceFromName(...)` references using B30/B32-verified
+  `CatConstraintType` codes (`fix=0`, `offset=1`, `coincidence=2`,
+  `concentric=2 + Axis:(<cyl_face_nls>)`, `tangent=4`, `angle=6`, `parallel=8`,
+  `perpendicular=11`, `contact=20`; never `code 3`) and `Orientation` codes
+  (`aligned=0`, `anti_aligned=1`, `undefined=2`).
+  - Supports nested sub-assembly siblings via
+    `owner_product.ReferenceProduct.Connections("CATIAConstraints")`.
+  - Enumerates solid faces inside the owning Part document (EN/ZH
+    `topo_search`), normalizes `Measurable.Area` (`m² -> mm²`), reads `GetCOG`
+    (`mm`) and `GeometryName`, and raises `ANCHOR_UNRESOLVED` on zero hits or
+    ambiguous ties.
+* **`catia_mcp/tools/assembly/constraints.py` & `__init__.py`**:
+  - Adds **`catia_add_assembly_constraint`** (tool #170) with `Status`,
+    `Orientation`, `Dimension.Value`, and solved-pose readback (warns on
+    B30/B32 opposite-sign angle convention).
+  - Fixes legacy `catia_fix_constraint`, `catia_coincidence_constraint`,
+    `catia_offset_constraint`, and `catia_angle_constraint` to delegate via
+    `CreateReferenceFromName` + corrected codes (`CATIA_MCP_ASSEMBLY_CONSTRAINTS=off`
+    provides explicit opt-out).
+* **`catia_mcp/tools/diagnostics.py`**:
+  - Updates `catia_probe_assembly_constraints` to test the working
+    `CreateReferenceFromName` route (reports **`AVAILABLE`** on B30 SP0).
+  - Adds `crosscad` capability block to `catia_server_info`
+    (`package_version: "1.1.2"`, `profiles_supported: ["1.2", "1.1", "1.0"]`,
+    `export_default: "1.1"`, `extensions_namespace: "catia"`,
+    `conformance_level: "L2"`).
+* **Live B30 SP0 verification (`docs: 0 -> 0`)**:
+  - `catia_probe_assembly_constraints`: **`AVAILABLE`**, `documents_left_open: 0`.
+  - `BLOCK` + misplaced `PIN` (`fix` + `concentric Axis:()` + `contact code 20`):
+    all 3 **`resolved`**, solved precisely to **`(0.0, 0.0, 20.0)`** with
+    `z_axis = [0.0, 0.0, 1.0]`.
+
+### Clean-Room `catia_mcp/crosscad/` Subpackage & L1/L2 Adapter (`CA-03`, `CA-08`)
+
+* Zero-COM pure-Python modules: `units.py` (exact ADR-003/SW-08
+  `sketch_frame` vs `canonical_datum` direction math), `guards.py` (`S0/S1`
+  rollback snapshot diff & `InWorkObject` guard), `profile_gate.py` (wraps
+  `crosscad_ir.validate`, forward-compatible with CrossCAD-IR PR #7 banning
+  singular `edge_index` and reporting `surface_cut`/`var_fillet` as Batch-1
+  GAPs, enforces `EXTENSION_REQUIRED_UNSUPPORTED` / `EXTENSION_IGNORED:<ns>` /
+  `GAP_NO_SHEET_METAL_GEOMETRY`), `lowering/` (13 Batch-1 solid & assembly
+  node lowerers emitting `auto_flip=False` and `$<id>.data.*` refs),
+  `compiler.py`, `baseline.py`, `exporter.py` (Phase 3 stub), and black-box
+  `adapter.py` CLI (`python -m catia_mcp.crosscad.adapter --level L1|L2`,
+  `native_called: false`).
+* Evaluated against all 30 fixtures in `CrossCAD-IR`: all **8/8** core,
+  assembly, and SW-08 `F1`–`F6` fixtures pass L1 & L2 (`gaps=[]`); **19/19**
+  invalid fixtures rejected.
+
+### Tests, Docs & CI
+
+* Added `tests/test_crosscad_phase1_and_constraints_2026_12_27.py` (7 tests)
+  and updated `tests/test_reported_issues_*` and tool-count assertions
+  (`169 -> 170`, Assembly `18 -> 19`, Added `71 -> 72`).
+* Added mandatory AG-01 CrossCAD-IR rules to both `.claude/skills/*/SKILL.md`.
+* Updated `.github/workflows/ci.yml` ruff lint targets and added an offline
+  `CrossCAD-IR` L2 adapter smoke test.
+
 ## [0.10.0] — 2026-12-27 · Involute spur gear generator (`catia_sketch_gear` #169) & interference visual diagnosis
 
 A MINOR release adding pure-math involute spur gear generation (**tool #169**,

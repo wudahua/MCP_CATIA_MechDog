@@ -103,7 +103,7 @@ def test_fix_constraint_points_at_the_pose_table():
     text = next(tool for tool in _asm().get_tool_definitions()
                 if tool["name"] == "catia_fix_constraint")["description"]
     assert "catia_freeze_assembly" in text
-    assert "2026-12-03" in text
+    assert "CreateReferenceFromName" in text
 
 
 # ── F-6: a translational repeat is a pattern ───────────────────────────

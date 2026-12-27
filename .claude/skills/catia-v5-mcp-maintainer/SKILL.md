@@ -183,3 +183,13 @@ A production-supporting change is complete only when all applicable conditions h
 - success, failure, and no-effect/wrong-effect paths are tested;
 - relevant live CATIA validation passes, or the capability remains explicitly non-production-validated;
 - documentation states the supported contract and limitations without overstating them.
+
+## CrossCAD-IR rules (mandatory)
+
+1. The single source of truth for Layer 1 exchange specs is https://github.com/wudahua/CrossCAD-IR; do not maintain diverging spec copies in this repository.
+2. Keep wire protocol identifiers lowercase: `crosscad-ir/1.x`, `crosscad-package/1`, `crosscad-evidence/1`. Write the project/repo name as `CrossCAD-IR`.
+3. Every IR exported by this repository must pass `crosscad_ir.validate()` before writing to disk; emit a GAP instead of writing invalid IR.
+4. Put CATIA-specific parameters under `extensions.catia`; any parameter affecting geometry must also be listed in `extensions_required`.
+5. Changes to Profile semantics (fields, units, enums, `extrude_direction_basis`) must be proposed as a PR in `CrossCAD-IR` first, never unilaterally added here.
+6. Bound GAP repair to at most 3 rounds per GAP; pivot strategy after 2 failed attempts on the same hypothesis.
+7. Live CAD validation must emit `crosscad-evidence/1` JSON (with LF-normalized `fixture_sha256` and `verify_mode != "memory"`) for submission to `CrossCAD-IR/evidence/catia/`.

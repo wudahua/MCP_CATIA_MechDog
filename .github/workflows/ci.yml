@@ -34,13 +34,17 @@ jobs:
         run: python -m ruff check --select=E9,F63,F7,F82 catia_mcp scripts/golden_suite.py scripts/run_example.py benchmarks/run_benchmark.py benchmarks/eval_agent.py examples/05_universal_joint_full_assembly.py examples/06_five_flower_mechanism_assembly.py examples/07_inline4_engine_assembly.py examples/mechdog_ir_replayer.py examples/08_mechdog_assembly.py examples/09_involute_gear_pair_and_pump.py
 
       - name: Lint (ruff modernized modules)
-        run: python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py catia_mcp/gear_math.py scripts/run_example.py examples/04_assembly_align_and_audit.py examples/05_universal_joint_full_assembly.py examples/06_five_flower_mechanism_assembly.py examples/07_inline4_engine_assembly.py examples/mechdog_ir_replayer.py examples/08_mechdog_assembly.py examples/09_involute_gear_pair_and_pump.py benchmarks/run_benchmark.py benchmarks/eval_agent.py
+        run: python -m ruff check --select=E,F,W --ignore=E501 catia_mcp/cli.py catia_mcp/assembly_audit.py catia_mcp/assembly_refs.py catia_mcp/gear_math.py catia_mcp/crosscad scripts/run_example.py examples/04_assembly_align_and_audit.py examples/05_universal_joint_full_assembly.py examples/06_five_flower_mechanism_assembly.py examples/07_inline4_engine_assembly.py examples/mechdog_ir_replayer.py examples/08_mechdog_assembly.py examples/09_involute_gear_pair_and_pump.py benchmarks/run_benchmark.py benchmarks/eval_agent.py
 
       - name: Build wheel
         run: python -m pip wheel --no-deps --no-build-isolation -w dist_wheel .
 
       - name: Verify CLI doctor
         run: catia-mcp doctor --json --profile assembly --client cursor
+
+      - name: Verify CrossCAD-IR L1/L2 adapter
+        run: |
+          python -c "import json, pathlib, tempfile; p = pathlib.Path(tempfile.mkdtemp()); g = {'schema_version':'crosscad-ir/1.2','units':'meters','extrude_direction_basis':'sketch_frame','nodes':[{'id':'sk1','type':'sketch','frame':{'origin':[0,0,0],'xdir':[1,0,0],'ydir':[0,1,0]},'profile':[{'type':'circle','center':[0,0],'diameter':0.02}]},{'id':'ex1','type':'extrude','sketch':'sk1','operation':'boss','depth':0.01}]}; (p/'in.json').write_text(json.dumps(g)); import subprocess, sys; subprocess.check_call([sys.executable,'-m','catia_mcp.crosscad.adapter','--level','L2','--in',str(p/'in.json'),'--out',str(p/'out.json')]); r = json.loads((p/'out.json').read_text()); assert r['accepted'] and r['compiled'] and r['native_called'] is False, r"
 
       - name: Run offline test suite
         run: python -m pytest tests -q

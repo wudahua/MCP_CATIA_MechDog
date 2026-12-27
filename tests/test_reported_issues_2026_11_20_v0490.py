@@ -58,7 +58,7 @@ def test_the_withdrawn_claim_is_gone_from_every_file_that_made_it() -> None:
 
 def test_each_file_says_what_is_left_instead() -> None:
     """A withdrawal without a replacement leaves the reader with nothing."""
-    for name in ("assembly.py", "diagnostics.py", "document.py"):
+    for name in ("diagnostics.py", "document.py"):
         text = _source("catia_mcp", "tools", name).lower()
         assert ("not established" in text) or ("withdrawn" in text), name
 

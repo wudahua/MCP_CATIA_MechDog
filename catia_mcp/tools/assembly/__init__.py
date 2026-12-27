@@ -111,66 +111,28 @@ class AssemblyTools(
             {
                 "name": "catia_fix_constraint",
                 "description": (
-                    "UNAVAILABLE_ON_THIS_BUILD - do not plan around it, and do not expect the "
-                    "call to reach CATIA: without force: true it refuses here with "
-                    "UNSUPPORTED_CAPABILITY and modified: false. CATIA "
-                    "V5-6R2020 on B30 refuses every constraint route this server "
-                    "can reach, measured three times (2026-10-23, 2026-11-19 twice "
-                    "more): AddMonoEltCst answers E_FAIL for all 14 constraint type "
-                    "codes, on the root product's collection and on a child's, for "
-                    "products created in place and products loaded from disk, with "
-                    "the element given as the product, as its ReferenceProduct, as "
-                    "the root, and as the Reference the visible selection returns "
-                    "(Selection.Item(1).Reference - a route the earlier rounds had "
-                    "not tried). In the same session and the same CATIA, "
-                    "AddMonoEltCst(0, Reference) on a SKETCH works, so the method "
-                    "and the marshalling are fine and the assembly collection is "
-                    "what refuses. The assembly workbench IS active "
-                    "(Application.GetWorkbenchId() = 'Assembly'), and StartWorkbench "
-                    "is a no-op on this build: it returns None even for a name that "
-                    "does not exist and does not change the id even when asked for "
-                    "Part Design. The UI command route cannot answer this either, "
-                    "because StartCommand does not validate its argument on this "
-                    "build: 'Update', 'Fix', 'CATAssembly.CreateFix' and the "
-                    "nonsense name 'ZzzNoSuchCommand' all return None and all open "
-                    "a '未知命令' box (measured 2026-11-20, nonsense name as the "
-                    "control), so the box says nothing about whether the command "
-                    "exists. An earlier round read it as 'the command is not "
-                    "registered' and pointed at the licence - that inference is "
-                    "withdrawn, and what is left is: the assembly constraint "
-                    "collection refuses, the sketch collection accepts, and this "
-                    "surface cannot see which layer between them is responsible. "
-                    "Build the assembly from a table of "
-                    "(catia_set_component_transform) and read the reply's "
-                    "`parameterised: false` as the honest description of what you "
-                    "get. Re-tested 2026-12-03 with force: true: still E_FAIL, so "
-                    "this is the fourth round. FOR A DELIVERABLE THAT SHOULD NOT "
-                    "DRIFT: catia_freeze_assembly writes every instance's pose to "
-                    "one JSON file and puts it back in one call - not a constraint, "
-                    "and it does not stop a human from dragging an instance, but the "
-                    "delivered pose is on disk and recoverable."
+                    "Fix (ground) a component in the active assembly using "
+                    "Product.CreateReferenceFromName + AddMonoEltCst(0, ref) "
+                    "(verified on CATIA V5-6R2020 B30 & R2022 B32). Pass "
+                    "CATIA_MCP_ASSEMBLY_CONSTRAINTS=off to opt out. For a "
+                    "non-parameterised pose snapshot use catia_freeze_assembly."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "component_name": {
                             "type": "string",
-                            "description": "Name of the component to fix",
+                            "description": "Name (or Sub.1/Part.1 path) of the component to fix",
                         },
+                        "element1": {
+                            "type": "object",
+                            "description": "Optional explicit element descriptor for catia_add_assembly_constraint.",
+                        },
+                        "update": {"type": "boolean", "default": True},
                         "force": {
                             "type": "boolean",
                             "default": False,
-                            "description": (
-                                "Try the real CATIA call anyway. Without it this "
-                                "tool refuses before CATIA is touched "
-                                "(modified: false) and returns "
-                                "UNSUPPORTED_CAPABILITY. Use it only after a "
-                                "licence/CATIA configuration change, or to "
-                                "capture what CATIA says for a bug report - the "
-                                "2026-11-20 re-test showed that a bare "
-                                "COM_ERROR from here reads like a bad "
-                                "argument, which it is not."
-                            ),
+                            "description": "Bypass CATIA_MCP_ASSEMBLY_CONSTRAINTS=off if set.",
                         },
                     },
                     "required": ["component_name"],
@@ -179,52 +141,21 @@ class AssemblyTools(
             {
                 "name": "catia_coincidence_constraint",
                 "description": (
-                    "UNAVAILABLE_ON_THIS_BUILD - same measured refusal as "
-                    "catia_fix_constraint, and the same declaration-first refusal "
-                    "(force: true to reach CATIA). AddBiEltCst answers E_FAIL: tested "
-                    "with code 2 between two instance references on a disk-built "
-                    "assembly, 2026-11-19). Use catia_set_component_transform with "
-                    "absolute placements instead; there is no constraint to read "
-                    "back because none can be created."
+                    "Create a coincidence constraint (code 2) via "
+                    "CreateReferenceFromName (verified on B30 & B32). Defaults "
+                    "to each component's xy datum plane when element1/element2 "
+                    "are omitted."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "component1": {
-                            "type": "string",
-                            "description": "Name of first component",
-                        },
-                        "component2": {
-                            "type": "string",
-                            "description": "Name of second component",
-                        },
-                        # element1 / element2 used to be declared here and read
-                        # nowhere: the implementation calls AddBiEltCst(0, comp1,
-                        # comp2) and never touches an element, so a caller who
-                        # passed one got a constraint between two whole components
-                        # and a reply saying it worked. Removing them turns a
-                        # silent no-op into the only honest answer - "this tool
-                        # does not take that" (found while fixing the
-                        # unknown-argument check, 2026-10-31).
-                        #
-                        # Coincidence takes components, not elements. Aligning two
-                        # specific faces is catia_offset_constraint with an offset
-                        # of 0, or catia_gsd_* for the geometry itself.
-                        "force": {
-                            "type": "boolean",
-                            "default": False,
-                            "description": (
-                                "Try the real CATIA call anyway. Without it this "
-                                "tool refuses before CATIA is touched "
-                                "(modified: false) and returns "
-                                "UNSUPPORTED_CAPABILITY. Use it only after a "
-                                "licence/CATIA configuration change, or to "
-                                "capture what CATIA says for a bug report - the "
-                                "2026-11-20 re-test showed that a bare "
-                                "COM_ERROR from here reads like a bad "
-                                "argument, which it is not."
-                            ),
-                        },
+                        "component1": {"type": "string", "description": "Name of first component"},
+                        "component2": {"type": "string", "description": "Name of second component"},
+                        "element1": {"type": "object", "description": "Optional logical element descriptor (datum/face/axis)."},
+                        "element2": {"type": "object", "description": "Optional logical element descriptor (datum/face/axis)."},
+                        "orientation": {"type": "string", "enum": ["aligned", "anti_aligned", "undefined"]},
+                        "update": {"type": "boolean", "default": True},
+                        "force": {"type": "boolean", "default": False, "description": "Bypass CATIA_MCP_ASSEMBLY_CONSTRAINTS=off if set."},
                     },
                     "required": ["component1", "component2"],
                 },
@@ -232,44 +163,21 @@ class AssemblyTools(
             {
                 "name": "catia_offset_constraint",
                 "description": (
-                    "UNAVAILABLE_ON_THIS_BUILD - same measured refusal as "
-                    "catia_fix_constraint. An offset is a translation, so put the "
-                    "component where the offset would have put it with "
-                    "catia_set_component_transform; the difference is that nothing "
-                    "keeps it there when the other component moves. Without force: "
-                    "true this tool refuses here (modified: false) instead of "
-                    "reaching CATIA - three rounds measured why."
+                    "Create a distance/offset constraint (code 1) in mm via "
+                    "CreateReferenceFromName (verified on B30 & B32). Defaults "
+                    "to yz datum planes when element1/element2 are omitted."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "component1": {
-                            "type": "string",
-                            "description": "Name of first component",
-                        },
-                        "component2": {
-                            "type": "string",
-                            "description": "Name of second component",
-                        },
-                        "offset": {
-                            "type": "number",
-                            "description": "Offset distance in mm",
-                        },
-                        "force": {
-                            "type": "boolean",
-                            "default": False,
-                            "description": (
-                                "Try the real CATIA call anyway. Without it this "
-                                "tool refuses before CATIA is touched "
-                                "(modified: false) and returns "
-                                "UNSUPPORTED_CAPABILITY. Use it only after a "
-                                "licence/CATIA configuration change, or to "
-                                "capture what CATIA says for a bug report - the "
-                                "2026-11-20 re-test showed that a bare "
-                                "COM_ERROR from here reads like a bad "
-                                "argument, which it is not."
-                            ),
-                        },
+                        "component1": {"type": "string", "description": "Name of first component"},
+                        "component2": {"type": "string", "description": "Name of second component"},
+                        "offset": {"type": "number", "description": "Offset distance in mm"},
+                        "element1": {"type": "object", "description": "Optional logical element descriptor (datum/face)."},
+                        "element2": {"type": "object", "description": "Optional logical element descriptor (datum/face)."},
+                        "orientation": {"type": "string", "enum": ["aligned", "anti_aligned", "undefined"]},
+                        "update": {"type": "boolean", "default": True},
+                        "force": {"type": "boolean", "default": False, "description": "Bypass CATIA_MCP_ASSEMBLY_CONSTRAINTS=off if set."},
                     },
                     "required": ["component1", "component2", "offset"],
                 },
@@ -277,44 +185,78 @@ class AssemblyTools(
             {
                 "name": "catia_angle_constraint",
                 "description": (
-                    "UNAVAILABLE_ON_THIS_BUILD - same measured refusal as "
-                    "catia_fix_constraint. An angle is part of the placement "
-                    "matrix: build it with rotation_rows (or transform_13) in "
-                    "catia_set_component_transform. Without force: true this tool "
-                    "refuses here (modified: false) instead of reaching CATIA."
+                    "Create an angle constraint (code 6) in degrees via "
+                    "CreateReferenceFromName (verified on B30 & B32). Reads "
+                    "back the solved rotation and warns on B30/B32's "
+                    "opposite-sign convention."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "component1": {
-                            "type": "string",
-                            "description": "Name of first component",
-                        },
-                        "component2": {
-                            "type": "string",
-                            "description": "Name of second component",
-                        },
-                        "angle": {
-                            "type": "number",
-                            "description": "Angle in degrees",
-                        },
-                        "force": {
-                            "type": "boolean",
-                            "default": False,
-                            "description": (
-                                "Try the real CATIA call anyway. Without it this "
-                                "tool refuses before CATIA is touched "
-                                "(modified: false) and returns "
-                                "UNSUPPORTED_CAPABILITY. Use it only after a "
-                                "licence/CATIA configuration change, or to "
-                                "capture what CATIA says for a bug report - the "
-                                "2026-11-20 re-test showed that a bare "
-                                "COM_ERROR from here reads like a bad "
-                                "argument, which it is not."
-                            ),
-                        },
+                        "component1": {"type": "string", "description": "Name of first component"},
+                        "component2": {"type": "string", "description": "Name of second component"},
+                        "angle": {"type": "number", "description": "Angle in degrees"},
+                        "element1": {"type": "object", "description": "Optional logical element descriptor (datum/face)."},
+                        "element2": {"type": "object", "description": "Optional logical element descriptor (datum/face)."},
+                        "orientation": {"type": "string", "enum": ["aligned", "anti_aligned", "undefined"]},
+                        "update": {"type": "boolean", "default": True},
+                        "force": {"type": "boolean", "default": False, "description": "Bypass CATIA_MCP_ASSEMBLY_CONSTRAINTS=off if set."},
                     },
                     "required": ["component1", "component2", "angle"],
+                },
+            },
+            {
+                "name": "catia_add_assembly_constraint",
+                "description": (
+                    "Create a verified CATIA V5 assembly constraint via "
+                    "Product.CreateReferenceFromName (verified on B30 SP0 & "
+                    "B32 SP6, including nested sub-assembly siblings and "
+                    "save/reopen persistence). Supports fix(0), offset(1), "
+                    "coincidence(2), concentric(2+Axis:()), tangent(4), "
+                    "angle(6), parallel(8), perpendicular(11), contact(20)."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": [
+                                "fix",
+                                "coincidence",
+                                "contact",
+                                "offset",
+                                "angle",
+                                "concentric",
+                                "parallel",
+                                "perpendicular",
+                                "tangent",
+                            ],
+                        },
+                        "element1": {
+                            "type": "object",
+                            "description": (
+                                "Target descriptor: {component, kind: 'component'|'datum'|'face'|'axis', "
+                                "plane?: 'xy'|'yz'|'zx', anchor?: {near:[x,y,z], area_mm2?, geometry_name?, tol_mm?}}."
+                            ),
+                        },
+                        "element2": {
+                            "type": "object",
+                            "description": "Second target descriptor (required for binary constraints).",
+                        },
+                        "value": {
+                            "type": "number",
+                            "description": "Distance in mm (offset) or angle in degrees (angle).",
+                        },
+                        "orientation": {
+                            "type": "string",
+                            "enum": ["aligned", "anti_aligned", "undefined"],
+                            "description": "Optional Constraint.Orientation (0=aligned, 1=anti_aligned, 2=undefined).",
+                        },
+                        "name": {"type": "string", "description": "Optional constraint name."},
+                        "update": {"type": "boolean", "default": True, "description": "Call root.Update() and read back status & pose."},
+                        "force": {"type": "boolean", "default": False, "description": "Bypass CATIA_MCP_ASSEMBLY_CONSTRAINTS=off if set."},
+                    },
+                    "required": ["type", "element1"],
                 },
             },
             {
@@ -1125,17 +1067,15 @@ class AssemblyTools(
             case "catia_add_new_part":
                 return self._add_new_part(arguments.get("name"))
             case "catia_fix_constraint":
-                self._refuse_constraint("Fix", arguments)
-                return self._fix_constraint(arguments["component_name"])
+                return self._fix_constraint(arguments["component_name"], arguments)
             case "catia_coincidence_constraint":
-                self._refuse_constraint("Coincidence", arguments)
                 return self._coincidence_constraint(arguments)
             case "catia_offset_constraint":
-                self._refuse_constraint("Offset", arguments)
                 return self._offset_constraint(arguments)
             case "catia_angle_constraint":
-                self._refuse_constraint("Angle", arguments)
                 return self._angle_constraint(arguments)
+            case "catia_add_assembly_constraint":
+                return self._add_assembly_constraint(arguments)
             case "catia_move_component":
                 return self._move_component(arguments)
             case "catia_rename_component":

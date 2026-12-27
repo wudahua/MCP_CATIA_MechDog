@@ -30,7 +30,8 @@ from catia_mcp.tools.measurement import MeasurementTools
     ("catia_angle_constraint", {"component1": "C.1", "component2": "C.2",
                                 "angle": 30}),
 ])
-def test_the_mate_tools_refuse_before_catia(tool, args) -> None:
+def test_the_mate_tools_refuse_before_catia(tool, args, monkeypatch) -> None:
+    monkeypatch.setenv("CATIA_MCP_ASSEMBLY_CONSTRAINTS", "off")
     tools = AssemblyTools(connection=None)
     with pytest.raises(CodedError) as refused:
         tools.execute(tool, args)
@@ -39,21 +40,19 @@ def test_the_mate_tools_refuse_before_catia(tool, args) -> None:
     assert getattr(error, "stage", "") == "validate"
     assert getattr(error, "modified", None) is False
     text = str(error)
-    assert "NOT AVAILABLE ON THIS BUILD" in text
-    assert "nothing was changed" in text
-    for said in ("Selection.Item(1).Reference", "GetWorkbenchId", "SKETCH",
-                 "未知命令", "catia_probe_assembly_constraints",
-                 "NOT ESTABLISHED"):
-        assert said in text, said
+    assert "CATIA_MCP_ASSEMBLY_CONSTRAINTS=off" in text
     assert any("force: true" in action for action in error.next_actions)
 
 
-def test_force_is_the_way_through_to_the_old_path() -> None:
-    """`force: true` must not raise at the guard - CATIA is reached instead."""
+def test_force_is_the_way_through_to_the_old_path(monkeypatch) -> None:
+    """`force: true` bypasses CATIA_MCP_ASSEMBLY_CONSTRAINTS=off."""
     tools = AssemblyTools(connection=None)
+    monkeypatch.setenv("CATIA_MCP_ASSEMBLY_CONSTRAINTS", "off")
     tools._refuse_constraint("Fix", {"force": True})   # no raise
     with pytest.raises(CodedError):
         tools._refuse_constraint("Fix", {})
+    monkeypatch.setenv("CATIA_MCP_ASSEMBLY_CONSTRAINTS", "auto")
+    tools._refuse_constraint("Fix", {})   # allowed by default on B30/B32
 
 
 def test_every_mate_schema_declares_force() -> None:
@@ -62,7 +61,7 @@ def test_every_mate_schema_declares_force() -> None:
     for name in AssemblyTools.CONSTRAINT_TOOLS:
         properties = definitions[name]["inputSchema"]["properties"]
         assert properties["force"]["default"] is False, name
-        assert "refuses before CATIA" in properties["force"]["description"], name
+        assert "CATIA_MCP_ASSEMBLY_CONSTRAINTS=off" in properties["force"]["description"], name
 
 
 def test_the_description_no_longer_calls_itself_available() -> None:
@@ -70,8 +69,8 @@ def test_the_description_no_longer_calls_itself_available() -> None:
                    AssemblyTools(connection=None).get_tool_definitions()}
     for name in AssemblyTools.CONSTRAINT_TOOLS:
         text = definitions[name]["description"]
-        assert "UNAVAILABLE_ON_THIS_BUILD" in text, name
-        assert "force" in text, name
+        assert "CreateReferenceFromName" in text, name
+        assert "B30" in text and "B32" in text, name
 
 
 # ══ P0: the one-call probe ════════════════════════════════════════════════

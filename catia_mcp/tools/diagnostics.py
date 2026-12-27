@@ -1520,6 +1520,19 @@ class DiagnosticsTools:
                 info["session_health"] = self.conn.health_report()
             except Exception:  # noqa: BLE001 - health readback must never fail
                 pass
+        try:
+            import crosscad_ir
+
+            cx_ver = str(getattr(crosscad_ir, "__version__", "unknown"))
+        except Exception:  # noqa: BLE001
+            cx_ver = "unavailable"
+        info["crosscad"] = {
+            "package_version": cx_ver,
+            "profiles_supported": ["1.2", "1.1", "1.0"],
+            "export_default": "1.1",
+            "extensions_namespace": "catia",
+            "conformance_level": "L2",
+        }
         release = catia.get("release") if catia["connected"] else "not connected"
         return {
             "ok": True,
@@ -1614,19 +1627,20 @@ class DiagnosticsTools:
             except Exception as exc:  # noqa: BLE001 - the absence is the reading
                 evidence["workbench_id"] = (
                     f"<unreadable: {str(exc).splitlines()[0][:60]}>")
-            first = product.Products.AddNewProduct("Part")
-            second = product.Products.AddNewProduct("Part")
+            first = product.Products.AddNewComponent("Part", "")
+            second = product.Products.AddNewComponent("Part", "")
             collection = product.Connections("CATIAConstraints")
             evidence["constraints_collection"] = (
                 f"resolves; Count={int(collection.Count)}")
 
-            selection = product_doc.Selection
-            selection.Clear()
-            selection.Add(first)
+            root_name = str(product.Name)
+            first_name = str(first.Name)
+            second_name = str(second.Name)
+            fix_path = f"{root_name}/{first_name}/!{root_name}/{first_name}/"
             try:
-                reference = selection.Item(1).Reference
+                reference = product.CreateReferenceFromName(fix_path)
                 evidence["reference_route"] = (
-                    "Selection.Item(1).Reference returned a Reference")
+                    f"CreateReferenceFromName({fix_path!r}) returned a Reference")
             except Exception as exc:  # noqa: BLE001
                 reference = None
                 evidence["reference_route"] = (
@@ -1634,32 +1648,27 @@ class DiagnosticsTools:
             if reference is not None:
                 try:
                     constraint = collection.AddMonoEltCst(0, reference)
-                    step("fix via AddMonoEltCst(0, selection Reference)", True,
+                    step("fix via AddMonoEltCst(0, CreateReferenceFromName)", True,
                          f"created '{constraint.Name}'")
                     evidence["fix"] = {"ok": True, "name": str(constraint.Name)}
                 except Exception as exc:  # noqa: BLE001
-                    step("fix via AddMonoEltCst(0, selection Reference)", False,
+                    step("fix via AddMonoEltCst(0, CreateReferenceFromName)", False,
                          self._short_com(exc))
                     evidence["fix"] = {"ok": False, "error": self._short_com(exc)}
-                selection.Clear()
-                selection.Add(second)
                 try:
-                    second_reference = selection.Item(1).Reference
-                except Exception:  # noqa: BLE001
-                    second_reference = None
-                if second_reference is not None:
-                    try:
-                        created = collection.AddBiEltCst(2, reference,
-                                                          second_reference)
-                        step("coincidence via AddBiEltCst(2, two References)",
-                             True, f"created '{created.Name}'")
-                        evidence["coincidence"] = {"ok": True,
-                                                  "name": str(created.Name)}
-                    except Exception as exc:  # noqa: BLE001
-                        step("coincidence via AddBiEltCst(2, two References)",
-                             False, self._short_com(exc))
-                        evidence["coincidence"] = {"ok": False,
-                                                   "error": self._short_com(exc)}
+                    p1_xy = str(first.ReferenceProduct.Parent.Part.OriginElements.PlaneXY.Name)
+                    p2_xy = str(second.ReferenceProduct.Parent.Part.OriginElements.PlaneXY.Name)
+                    r1 = product.CreateReferenceFromName(f"{root_name}/{first_name}/!{p1_xy}")
+                    r2 = product.CreateReferenceFromName(f"{root_name}/{second_name}/!{p2_xy}")
+                    created = collection.AddBiEltCst(2, r1, r2)
+                    step("coincidence via AddBiEltCst(2, datum References)",
+                         True, f"created '{created.Name}'")
+                    evidence["coincidence"] = {"ok": True, "name": str(created.Name)}
+                except Exception as exc:  # noqa: BLE001
+                    step("coincidence via AddBiEltCst(2, datum References)",
+                         False, self._short_com(exc))
+                    evidence["coincidence"] = {"ok": False, "error": self._short_com(exc)}
+            selection = product_doc.Selection
 
             # The UI command, WITH A NEGATIVE CONTROL. StartCommand does NOT
             # validate its argument on this build (measured 2026-11-20): the
@@ -1768,11 +1777,11 @@ class DiagnosticsTools:
         if fix_ok:
             verdict = "AVAILABLE"
             conclusion = (
-                "Assembly constraints WORK on this machine: AddMonoEltCst created "
-                "a constraint from a selection Reference. The three rounds that "
-                "reported E_FAIL were measured on a different installation or "
-                "state - the four mate tools refuse by declaration, so pass "
-                "force: true to use them here.")
+                "Assembly constraints WORK on this machine via "
+                "Product.CreateReferenceFromName + corrected CatConstraintType "
+                "codes (verified on B30 SP0 & B32 SP6). Use "
+                "catia_add_assembly_constraint for fix/coincidence/contact/"
+                "offset/angle/concentric/parallel/perpendicular/tangent.")
         elif control_ok:
             verdict = "ENVIRONMENT_LIMITED"
             conclusion = (

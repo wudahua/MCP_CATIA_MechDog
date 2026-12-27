@@ -372,12 +372,17 @@ def test_coincidence_no_longer_declares_elements_it_never_reads():
     from catia_mcp.server import CATIAMCPServer
 
     props = CATIAMCPServer()._schemas["catia_coincidence_constraint"]["properties"]
-    # `force` is the 2026-11-20 addition: the tool refuses by declaration
-    # unless the caller says force, so it is read - not a declared-and-ignored
-    # argument like element1/element2 were.
-    assert set(props) == {"component1", "component2", "force"}, (
-        "element1/element2 were declared and never read - AddBiEltCst aligns two "
-        "whole components and never touches an element")
+    # Since v0.11.0 (CA-01), element1/element2/orientation/update are consumed
+    # by _add_assembly_constraint via CreateReferenceFromName (verified B30/B32).
+    assert set(props) == {
+        "component1",
+        "component2",
+        "element1",
+        "element2",
+        "orientation",
+        "update",
+        "force",
+    }
 
 
 # ────────────────────────────── 5. the order of the two checks

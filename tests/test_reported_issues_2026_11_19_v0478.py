@@ -128,14 +128,14 @@ def test_the_read_back_calls_out_an_instance_that_cannot_prove_the_convention() 
 
 # ══ P0: the tools say it before the call ═══════════════════════════════════
 def test_every_mate_tool_says_it_is_unavailable_before_the_call() -> None:
+    """Updated in v0.11.0 (CA-01): B30/B32 probes proved CreateReferenceFromName works."""
     definitions = {d["name"]: d for d in
                    AssemblyTools(connection=None).get_tool_definitions()}
     for name in ("catia_fix_constraint", "catia_coincidence_constraint",
                  "catia_offset_constraint", "catia_angle_constraint"):
         text = definitions[name]["description"]
-        assert "UNAVAILABLE_ON_THIS_BUILD" in text, name
-        assert "force" in text, name
-        assert "catia_set_component_transform" in text, name
+        assert "CreateReferenceFromName" in text, name
+        assert "B30" in text and "B32" in text, name
 
 
 def test_the_ceiling_entry_carries_the_evidence_not_just_the_verdict() -> None:
