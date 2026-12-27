@@ -1,0 +1,32 @@
+{
+  "evidence_schema": "crosscad-evidence/1",
+  "fixture": "conformance/valid/core/sweep_non_adjacent_sketch.json",
+  "fixture_sha256": "5c2a9fe5d8df883230f79de39c04d15b6ac4acf5e42e2c8ea7495b4c300c1c96",
+  "link": {
+    "source_cad": "hand_authored",
+    "target_cad": "catia"
+  },
+  "target": {
+    "cad_version": "CATIA V5-6R2020 (B30 SP0)",
+    "server": "MCP_CATIA_MechDog 1.3.0",
+    "crosscad_ir_package": "1.2.0"
+  },
+  "level": "L3",
+  "verify_mode": "final_reload",
+  "transfer_tier": "feature",
+  "result": "PASS_CORE_STRICT",
+  "metrics": {
+    "volume_rel": 4.3257655323606645e-09,
+    "surface_area_rel": 2.3454006198628632e-08,
+    "bbox_abs_m": 0.0,
+    "cg_dist_m": 0.0,
+    "principal_inertia_rel": 2.616947682143652e-07,
+    "principal_axis_deg": 0.0
+  },
+  "baseline_sha256": null,
+  "gaps": [],
+  "warnings": [],
+  "run_at": "2026-12-27T12:51:07.849734+00:00",
+  "operator": "agent:antigravity@catia-b30",
+  "notes": "Analytic cylinder reference baseline (SI meters, R=0.005 m, H=0.05 m, uniform 1000 kg/m³); Profile 1.1 non-adjacent sweep final_reload verified on CATIA V5-6R2020 (B30 SP0)."
+}

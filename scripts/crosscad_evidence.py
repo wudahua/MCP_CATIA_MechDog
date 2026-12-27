@@ -119,6 +119,27 @@ def _box_baseline(w: float, d: float, h: float, cx: float, cy: float, z0: float)
     }
 
 
+def _cylinder_baseline(r: float, h: float, z0: float = 0.0) -> dict[str, Any]:
+    vol = math.pi * r * r * h
+    m = 1000.0 * vol
+    return {
+        "units": "meters",
+        "volume_m3": vol,
+        "surface_area_m2": 2.0 * math.pi * r * r + 2.0 * math.pi * r * h,
+        "center_of_mass_m": [0.0, 0.0, z0 + h * 0.5],
+        "inertia_com_kg_m2": {
+            "Ixx": m * (3.0 * r * r + h * h) / 12.0,
+            "Iyy": m * (3.0 * r * r + h * h) / 12.0,
+            "Izz": 0.5 * m * r * r,
+            "Ixy": 0.0,
+            "Ixz": 0.0,
+            "Iyz": 0.0,
+            "inertia_product_sign": "physics",
+        },
+        "tight_bbox_m": {"min": [-r, -r, z0], "max": [r, r, z0 + h]},
+    }
+
+
 def _backface_baseline() -> dict[str, Any]:
     # 0.08 x 0.06 x 0.02 centered at z=0 (-0.01..+0.01) + 0.02 x 0.02 x 0.015 protruding -Z (-0.025..-0.01)
     v1 = 0.08 * 0.06 * 0.02
@@ -298,6 +319,16 @@ FIXTURES: list[dict[str, Any]] = [
             "final_reload verified on CATIA V5-6R2020 (B30 SP0) under Issue #11 Option A "
             "(side=positive -> keep=back, z in [0, 0.015]); both linear and cubic fillet "
             "variation laws agree within <7e-6."
+        ),
+    },
+    {
+        "rel_path": "conformance/valid/core/sweep_non_adjacent_sketch.json",
+        "source_cad": "hand_authored",
+        "name": "sweep_non_adjacent_sketch",
+        "baseline": _cylinder_baseline(0.005, 0.05, 0.0),
+        "notes": (
+            "Analytic cylinder reference baseline (SI meters, R=0.005 m, H=0.05 m, uniform 1000 kg/m³); "
+            "Profile 1.1 non-adjacent sweep final_reload verified on CATIA V5-6R2020 (B30 SP0)."
         ),
     },
 ]
