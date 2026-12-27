@@ -47,7 +47,9 @@ def _failure_code(message: str, error: BaseException | None = None) -> str:
 
 
 class PlannerTools:
-    """Batch executor for build plans."""
+    """Batch executor for build plans and CrossCAD-IR graphs."""
+
+    NO_SESSION = frozenset({"catia_execute_ir"})
 
     def __init__(self, connection: CATIAConnection) -> None:
         self.conn = connection
@@ -355,12 +357,89 @@ class PlannerTools:
                     },
                 },
             },
+            {
+                "name": "catia_execute_ir",
+                "description": (
+                    "Validate, compile offline, and execute a CrossCAD-IR Layer 1 "
+                    "graph (crosscad-ir/1.0, 1.1, 1.2) on CATIA V5 with deterministic "
+                    "direction basis (auto_flip=False), S0/S1 rollback hard assertions, "
+                    "optional final_reload save/close/reopen verification, and "
+                    "crosscad_ir.baseline.compare(). Rejects invalid or GAP graphs "
+                    "offline without touching CATIA (native_called=false)."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "ir": {
+                            "type": "object",
+                            "description": "Inline CrossCAD-IR JSON object (mutually exclusive with ir_file).",
+                        },
+                        "ir_file": {
+                            "type": "string",
+                            "description": "Path to .ir.json or .analysis.json (<= 16 MiB; mutually exclusive with ir).",
+                        },
+                        "baseline": {
+                            "type": "object",
+                            "description": "Optional SI baseline dict to compare against after execution.",
+                        },
+                        "baseline_file": {
+                            "type": "string",
+                            "description": "Optional path to a CrossCAD SI baseline JSON file.",
+                        },
+                        "baseline_tier": {
+                            "type": "string",
+                            "enum": ["core_strict", "approximated"],
+                            "default": "core_strict",
+                        },
+                        "model_name": {
+                            "type": "string",
+                            "description": "Optional PartNumber for the newly created CATPart.",
+                        },
+                        "verify_mode": {
+                            "type": "string",
+                            "enum": ["final_reload", "memory"],
+                            "default": "final_reload",
+                        },
+                        "allow_partial": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "When true, execute supported Batch-1 nodes as transfer_tier='hybrid'.",
+                        },
+                        "create_part": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Create a new CATPart before executing (default true).",
+                        },
+                        "save_path": {
+                            "type": "string",
+                            "description": "Optional .CATPart output path to keep after execution.",
+                        },
+                        "keep_open": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Keep created document open after returning.",
+                        },
+                    },
+                    "required": [],
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         match tool_name:
             case "catia_run_plan":
                 return self._run_plan(arguments)
+            case "catia_execute_ir":
+                from catia_mcp.crosscad.executor import execute_ir
+
+                if self._router is None:
+                    raise CodedError(
+                        "Planner router is not bound; cannot execute CrossCAD-IR.",
+                        code="INTERNAL_ERROR",
+                        stage="validate",
+                        modified=False,
+                    )
+                return execute_ir(self.conn, self._router, arguments)
             case "catia_measure_topology":
                 return json.dumps(
                     self._count_topology(arguments.get("document"),
@@ -491,7 +570,7 @@ class PlannerTools:
             if not tool:
                 problems.append(f"step {index}: missing 'tool'")
                 continue
-            if tool in {"catia_run_plan", "catia_measure_topology"}:
+            if tool in {"catia_run_plan", "catia_measure_topology", "catia_execute_ir"}:
                 problems.append(f"step {index}: '{tool}' cannot be nested")
                 continue
             if tool not in self._router:

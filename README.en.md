@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**0.11.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
+**0.12.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
 [benchmarks](benchmarks/) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
@@ -15,7 +15,7 @@ defects that make that loop lie to you. Most of the work since 0.3.0 came from
 people rebuilding real assemblies with it: the changelog is a list of things that
 produced a plausible number, a wrong number, or no explanation at all.
 
-**170 tools** (upstream 98 + 72 added, and nothing dropped any more: knowledge
+**171 tools** (upstream 98 + 73 added, and nothing dropped any more: knowledge
 came back in 0.3.63 and drafting in 0.3.64, each after its tools were measured on
 B30 rather than trusted). Nothing in the COM layer was rewritten — the value of upstream is
 the field-verified knowledge in its comments, so this fork is strictly add /
@@ -84,7 +84,7 @@ but the claim that it worked.
 same reason they always did: domain-neutral and cheap. See `FORK.md` §8 if you
 want to cut further.
 
-### Added (46 tools over upstream)
+### Added (47 tools over upstream)
 
 Five of them came with the fork, twenty-one were added while building parts
 from a spec (0.3.1: three, 0.3.2: four, 0.3.4: one, 0.3.5: one, 0.3.8: two, 0.3.17:
@@ -127,10 +127,11 @@ several documents.
 | `catia_sheetmetal_parameters` | 0.3.133 | The sheet-metal setup, read AND written: thickness, default bend radius, K factor, corner relief. The 2026-11-03 report asked for this and got "the parameters can be read and nothing can be built from them" - which was half wrong, because it looked at `SheetMetalParameters` (read-only, one `GetThickness`) and never at `part.Parameters`, where the same values sit as ordinary parameters and `Value` IS writable. Measured on B30 2026-11-15: `线宽 2.0 -> 1.5` moved `GetThickness()` to 1.5, and the K factor needed `DIN 一般公式\Activity = False` first (it is computed by the standard's rule) - the reply names the rule it switched off. It still cannot make a wall: `SheetMetalFactory` has no `AddNew*` at all |
 | `catia_new_sheetmetal` | 0.3.133 | `catia_new_part` plus the parameter set - the report's `new_sheetmetal`. It gives you a document that carries thickness / bend radius / K factor, not a partition: the geometry still has to be extruded and cut |
 
-#### Added while building parts from a spec (32 tools)
+#### Added while building parts from a spec (33 tools)
 
 | Tool | Version | Why it exists |
 |---|---|---|
+| `catia_execute_ir` | 0.12.0 | Validate, compile offline, and execute a CrossCAD-IR Layer 1 graph (`crosscad-ir/1.0`, `1.1`, `1.2`) on CATIA V5 with deterministic direction basis (`auto_flip=False`), S0/S1 rollback hard assertions, `final_reload` save/close/reopen verification (including exact `tight_bbox_mm` via `catia_get_extreme_point`), and `crosscad_ir.baseline.compare()`. Rejects invalid/GAP graphs offline (`native_called=false`). |
 | `catia_resolve_face` | 0.6.0 | Resolve a canonical face fingerprint (`F:<kind>\|...` from `catia_list_faces`), `Face.N`, or a geometric selector dict back to the current `Face.N` after a rebuild; supports `alias` persistence in `face_aliases` sidecar and fails loudly with `SELECTOR_NO_MATCH` / `SELECTOR_AMBIGUOUS`. |
 | `catia_resolve_edge` | 0.6.0 | Resolve an edge fingerprint (`L...` from `catia_list_edges`), `Edge.N`, or `{"length_mm": ..., "faces": [...]}` back to the current `Edge.N` after a rebuild, returning `SELECTOR_NO_MATCH` / `SELECTOR_AMBIGUOUS` when unresolved. |
 | `catia_curve_on_surface` | 0.3.106 | Put a planar outline ON a curved face. This is the step seven reports named as the one structural gap: "computed on the surface" needed the surface's own equation, so the caller mapped the glyph by hand, guessed an offset, then calibrated by carving, reading removed/predicted and re-carving (one word, six ratios 0.93/1.45/1.40/1.20/1.42/1.24, three grooves deleted). Each point is snapped with `AddNewPointOnSurfaceWithReference` and the stroke is threaded into one open spline. **Measured**: an 18-point 'C' snapped from a plane 60 mm in front of a closed lofted bottle moved 26.053-26.137 mm, and `catia_surface_engrave` then removed 3.026 mm3 against a 3.042 mm3 prediction - 0.99, with no tuning. Two measured limits are in the reply: a point lands on the NEAREST part of the surface (four directions and three faces all moved the same point 26.0052 mm), and a SOLID BODY reference is refused outright |
@@ -2228,7 +2229,7 @@ asks, on that same file (297.011 x 210.016 mm per page, as a PDF reader reports)
 | Export | 4 | STEP / STL / IGES hand-off |
 | Knowledge | 6 | parameters, formulas, relations, design tables - upstream's five, measured and corrected, plus `catia_apply_design_table` |
 | Drawing | 13 | upstream's drafting module, measured, plus `catia_drawing_set_sheet` and `catia_drawing_add_frame`: new drawing, generative view (plane / face / body), projection, section, detail, text, table, generated and manual dimensions, paper size, border and title block |
-| Planner | **2** | `run_plan`, `measure_topology` |
+| Planner | **3** | `run_plan`, `measure_topology`, `execute_ir` |
 | Diagnostics | 3 | `catia_diagnose` (full probe: factories, type libraries, ceilings), `catia_server_info` (0.3.127 - name, version, tool count, CATIA release; no probes, never connects), `catia_probe_assembly_constraints` (0.3.152 - one call that answers "can this machine create assembly constraints at all?", with a verdict, using two throwaway documents it closes again) |
 | Blueprint | 2 | `catia_read_drawing` (0.3.128 - DXF/SVG/vector-PDF to contours, counts, layers, bounds in mm, and since 0.3.135 `curves` / `loft_ready` per contour; never connects), `catia_import_drawing` (0.3.128 - the same, drawn into a sketch at 1:1 and closed; since 0.3.135 `profile_mode="spline"` for ONE curve per contour and a frame `plane`; since 0.3.136 `views=[...]` for several views on ONE sheet frame with `deviation_mm`; since 0.3.137 each view takes `placement`/`align`, and the alignment check only reports axes that really overlap) |
 | Sheet Metal | 2 | `catia_sheetmetal_parameters` (0.3.133 - read and set thickness / bend radius / K factor / relief through `part.Parameters`, cross-checked against `GetThickness()`), `catia_new_sheetmetal` (0.3.133 - a part that carries the set). Geometry is NOT here: no wall, flange, bend, unfold or flat pattern, because `SheetMetalFactory` exposes no `AddNew*` |

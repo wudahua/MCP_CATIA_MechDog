@@ -14,7 +14,7 @@ def lower_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
     sk_id = str(node["sketch"])
     op = str(node.get("operation", "boss")).lower()
     tool = "catia_pad" if op == "boss" else "catia_pocket"
-    end_cond = str(node.get("end_condition", "blind")).lower()
+    end_cond = str(node.get("end") or node.get("end_condition") or "blind").lower()
     depth_m = node.get("depth", 0.0)
     depth_mm = m_to_mm(float(depth_m)) if depth_m is not None else 0.0
 
@@ -27,16 +27,16 @@ def lower_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
     frame = ctx["sketch_frames"].get(sk_id)
     datum_hint = ctx["sketch_datum_hints"].get(sk_id)
     if frame is not None:
-        _world_dir, catia_dir = effective_extrude_direction(
+        world_dir, extrude_dir = effective_extrude_direction(
             frame, basis, reversed_flag, datum_hint=datum_hint
         )
     else:
-        _world_dir = (0.0, 0.0, -1.0 if reversed_flag else 1.0)
-        catia_dir = "reverse" if reversed_flag else "normal"
+        world_dir = (0.0, 0.0, -1.0 if reversed_flag else 1.0)
+        extrude_dir = "reverse" if reversed_flag else "normal"
 
     args: dict[str, Any] = {
         "auto_flip": False,
-        "direction": catia_dir,
+        "direction": extrude_dir,
     }
     if tool == "catia_pad":
         args["height"] = depth_mm
@@ -54,7 +54,7 @@ def lower_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
         "args": args,
         "expect": {
             **build_volume_expect(operation=op),
-            "world_extrude_dir": [round(float(x), 6) for x in _world_dir],
+            "world_extrude_dir": [round(float(x), 6) for x in world_dir],
             "extrude_direction_basis": basis,
         },
     }]

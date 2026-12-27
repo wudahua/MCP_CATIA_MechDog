@@ -28,19 +28,19 @@ def test_tool_schema_conversion_all_providers():
 
     srv = CATIAMCPServer(profile="core")
     specs = ea.collect_tool_specs(srv)
-    assert len(specs) == 78
+    assert len(specs) == 79
 
     oai = ea.to_openai_tools(specs)
-    assert len(oai) == 78
+    assert len(oai) == 79
     assert all(t["type"] == "function" and t["function"]["name"].startswith("catia_") for t in oai)
 
     anth = ea.to_anthropic_tools(specs)
-    assert len(anth) == 78
+    assert len(anth) == 79
     assert all("input_schema" in t and t["name"].startswith("catia_") for t in anth)
 
     gem = ea.to_gemini_tools(specs)
     decls = gem[0]["functionDeclarations"]
-    assert len(decls) == 78
+    assert len(decls) == 79
     dumped = json.dumps(decls)
     assert '"additionalProperties"' not in dumped
 

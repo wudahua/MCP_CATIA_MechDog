@@ -37,7 +37,7 @@ def catia_inertia_to_baseline(
     if tight_bbox_mm and isinstance(tight_bbox_mm.get("min"), dict) and isinstance(tight_bbox_mm.get("max"), dict):
         mn = tight_bbox_mm["min"]
         mx = tight_bbox_mm["max"]
-        out["bbox_m"] = {
+        out["tight_bbox_m"] = {
             "min": vec_mm_to_m([mn["x"], mn["y"], mn["z"]]),
             "max": vec_mm_to_m([mx["x"], mx["y"], mx["z"]]),
         }

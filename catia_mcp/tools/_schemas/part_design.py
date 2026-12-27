@@ -231,6 +231,14 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "enum": ["normal", "reverse", "both"],
                         "default": "normal",
                     },
+                    "auto_flip": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Allow CATIA to auto-flip direction when requested side has no material. "
+                            "Pass false in CrossCAD-IR paths so direction stays strictly deterministic."
+                        ),
+                    },
                     "symmetric": {
                         "type": "boolean",
                         "description": (
@@ -492,6 +500,14 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "enum": ["normal", "reverse", "both"],
                         "default": "normal",
                     },
+                    "auto_flip": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Allow CATIA to auto-flip direction when requested side has no material. "
+                            "Pass false in CrossCAD-IR paths so direction stays strictly deterministic."
+                        ),
+                    },
                     "symmetric": {
                         "type": "boolean",
                         "description": (
@@ -609,6 +625,13 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         ),
                         "default": 0,
                     },
+                    "axis_ref": {
+                        "type": "string",
+                        "description": (
+                            "Optional explicit revolution axis reference (e.g. GSD line, "
+                            "edge, or feature axis name); overrides 'axis' when provided."
+                        ),
+                    },
                     "axis": {
                         "type": "string",
                         "description": (
@@ -716,6 +739,13 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                             "the sketch is refused by CATIA at update."
                         ),
                         "default": "horizontal",
+                    },
+                    "axis_ref": {
+                        "type": "string",
+                        "description": (
+                            "Optional explicit revolution axis reference (e.g. GSD line, "
+                            "edge, or feature axis name); overrides 'axis' when provided."
+                        ),
                     },
                     "axis_point": {
                         "type": "array",

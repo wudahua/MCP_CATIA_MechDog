@@ -1,0 +1,428 @@
+# -*- coding: utf-8 -*-
+"""Deterministic CrossCAD-IR executor for CATIA V5 (``catia_execute_ir``, CA-04).
+
+Compiles offline via :func:`catia_mcp.crosscad.compiler.compile_ir_to_plan`,
+rejects any invalid/GAP graph with ``native_called=False``, snapshots S0/S1
+around execution for hard rollback verification (Appendix L P1-4), and
+supports ``verify_mode='final_reload'`` (save -> close -> reopen -> measure)
+plus ``crosscad_ir.baseline.compare(...)``.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from catia_mcp.crosscad.baseline import catia_inertia_to_baseline, compare_baselines
+from catia_mcp.crosscad.compiler import compile_ir_to_plan
+from catia_mcp.crosscad.guards import diff_model_snapshots
+from catia_mcp.results import CodedError, success_result
+
+MAX_IR_FILE_BYTES = 16 * 1024 * 1024  # 16 MiB
+
+
+def _capture_model_snapshot(part: Any) -> dict[str, Any]:
+    """Capture S0/S1 structural snapshot (never relies on unstable COM sketch IDs)."""
+    bodies: list[str] = []
+    try:
+        for i in range(1, int(part.Bodies.Count) + 1):
+            bodies.append(str(part.Bodies.Item(i).Name))
+    except Exception:  # noqa: BLE001
+        pass
+
+    shapes_count = 0
+    shape_types: list[str] = []
+    try:
+        shapes = part.MainBody.Shapes
+        shapes_count = int(shapes.Count)
+        for i in range(1, shapes_count + 1):
+            sh = shapes.Item(i)
+            shape_types.append(str(getattr(sh, "Name", "")).split(".", 1)[0])
+    except Exception:  # noqa: BLE001
+        pass
+
+    hybrid_bodies: dict[str, int] = {}
+    try:
+        hbs = part.HybridBodies
+        for i in range(1, int(hbs.Count) + 1):
+            hb = hbs.Item(i)
+            nm = str(getattr(hb, "Name", f"hb_{i}"))
+            cnt = int(hb.HybridShapes.Count) if hasattr(hb, "HybridShapes") else 0
+            hybrid_bodies[nm] = cnt
+    except Exception:  # noqa: BLE001
+        pass
+
+    in_work = ""
+    try:
+        in_work = str(part.InWorkObject.Name)
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {
+        "bodies": bodies,
+        "shapes_count": shapes_count,
+        "shape_types": shape_types,
+        "hybrid_bodies": hybrid_bodies,
+        "in_work_object": in_work,
+    }
+
+
+def _load_ir_payload(
+    args: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Load IR graph and optional baseline with strict ``ir``/``ir_file`` mutual exclusion."""
+    has_ir = args.get("ir") is not None
+    has_file = args.get("ir_file") is not None
+    if has_ir == has_file:
+        raise CodedError(
+            "Provide exactly one of 'ir' or 'ir_file' (never both or neither).",
+            code="IR_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+
+    baseline = args.get("baseline") if isinstance(args.get("baseline"), dict) else None
+    if args.get("baseline_file"):
+        bp = Path(str(args["baseline_file"]))
+        if bp.is_file():
+            baseline = json.loads(bp.read_text(encoding="utf-8-sig"))
+
+    if has_ir:
+        raw = args["ir"]
+        if not isinstance(raw, dict):
+            raise CodedError(
+                "'ir' must be a JSON object.",
+                code="IR_INVALID_INPUT",
+                stage="validate",
+                modified=False,
+            )
+        graph = raw.get("graph", raw) if "nodes" not in raw and isinstance(raw.get("graph"), dict) else raw
+        return graph, baseline
+
+    fpath = Path(str(args["ir_file"]))
+    if not fpath.is_file():
+        raise CodedError(
+            f"IR file not found: {fpath}",
+            code="IR_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    if fpath.stat().st_size > MAX_IR_FILE_BYTES:
+        raise CodedError(
+            f"IR file exceeds 16 MiB limit: {fpath.stat().st_size} bytes.",
+            code="IR_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    raw = json.loads(fpath.read_text(encoding="utf-8-sig"))
+    if not isinstance(raw, dict):
+        raise CodedError(
+            f"IR file did not contain a JSON object: {fpath}",
+            code="IR_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    # Support .analysis.json wrapper or bare IR graph
+    if "nodes" not in raw and isinstance(raw.get("graph"), dict):
+        graph = raw["graph"]
+    elif "nodes" not in raw and isinstance(raw.get("ir"), dict):
+        graph = raw["ir"]
+    else:
+        graph = raw
+
+    if baseline is None:
+        if isinstance(raw.get("baseline"), dict):
+            baseline = raw["baseline"]
+        else:
+            stem = fpath.name
+            if stem.endswith(".ir.json"):
+                cand = fpath.with_name(stem[: -len(".ir.json")] + ".baseline.json")
+            else:
+                cand = fpath.with_suffix(".baseline.json")
+            if cand.is_file():
+                baseline = json.loads(cand.read_text(encoding="utf-8-sig"))
+    return graph, baseline
+
+
+def _invoke_tool(tool_router: dict[str, Any], name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    module = tool_router.get(name)
+    if module is None:
+        raise CodedError(f"Tool '{name}' is not registered in this profile.", code="TOOL_NOT_FOUND", stage="execute")
+    res = module.execute(name, arguments)
+    if isinstance(res, dict):
+        return res
+    if isinstance(res, str):
+        try:
+            parsed = json.loads(res)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True, "message": str(res), "data": {}}
+
+
+def _measure_tight_bbox_mm(tool_router: dict[str, Any]) -> dict[str, Any] | None:
+    if "catia_get_extreme_point" not in tool_router:
+        return None
+    try:
+        r = _invoke_tool(
+            tool_router,
+            "catia_get_extreme_point",
+            {"axis": "all", "tolerance_mm": 0.001},
+        )
+        if not r.get("ok", True):
+            return None
+        box = (r.get("data") or {}).get("box")
+        if (
+            isinstance(box, dict)
+            and isinstance(box.get("min"), dict)
+            and isinstance(box.get("max"), dict)
+        ):
+            mn = box["min"]
+            mx = box["max"]
+            return {
+                "min": {"x": float(mn["x"]), "y": float(mn["y"]), "z": float(mn["z"])},
+                "max": {"x": float(mx["x"]), "y": float(mx["y"]), "z": float(mx["z"])},
+            }
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _rollback_features(part: Any, created_names: list[str]) -> None:
+    """Best-effort reverse deletion of created Part Design features."""
+    doc = part.Parent
+    sel = doc.Selection
+    for feat_name in reversed(created_names):
+        try:
+            feat = part.FindObjectByName(feat_name)
+            sel.Clear()
+            sel.Add(feat)
+            sel.Delete()
+        except Exception:  # noqa: BLE001
+            continue
+    try:
+        sel.Clear()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        part.Update()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def execute_ir(
+    conn: Any,
+    tool_router: dict[str, Any],
+    args: dict[str, Any],
+) -> dict[str, Any]:
+    """Execute a CrossCAD-IR graph deterministically on CATIA V5."""
+    graph, baseline = _load_ir_payload(args)
+    allow_partial = bool(args.get("allow_partial", False))
+    verify_mode = str(args.get("verify_mode", "final_reload") or "final_reload").strip().lower()
+    if verify_mode not in ("final_reload", "memory"):
+        raise CodedError(
+            f"Unsupported verify_mode {verify_mode!r}; expected 'final_reload' or 'memory'.",
+            code="IR_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    create_part = bool(args.get("create_part", True))
+    keep_open = bool(args.get("keep_open", False))
+    save_path_arg = args.get("save_path")
+    model_name = args.get("model_name")
+    baseline_tier = str(args.get("baseline_tier", "core_strict") or "core_strict")
+
+    plan = compile_ir_to_plan(graph, allow_partial=allow_partial)
+    if not plan.ok:
+        data = {
+            "status": "rejected",
+            "native_called": False,
+            "schema_version": plan.schema_version,
+            "profile_version": plan.profile_version,
+            "errors": plan.errors,
+            "gaps": plan.gaps,
+            "compatibility": plan.compatibility,
+            "warnings": plan.warnings,
+            "node_features": {},
+            "verify": {"saved_file_reloaded_and_verified": False},
+            "transfer_tier": plan.transfer_tier,
+            "model_path": None,
+        }
+        return {
+            "ok": False,
+            "code": "CROSSCAD_REJECTED",
+            "tool": "catia_execute_ir",
+            "modified": False,
+            "message": (
+                f"CrossCAD-IR rejected offline (native_called=False): "
+                f"{len(plan.errors)} error(s), {len(plan.gaps)} gap(s)."
+            ),
+            "data": data,
+        }
+
+    conn.ensure_connected()
+    doc = None
+    part = None
+    tmp_dir: Path | None = None
+    saved_path: str | None = None
+    created_features: list[str] = []
+    node_features: dict[str, str] = {}
+    s0: dict[str, Any] = {}
+    executed_steps = 0
+
+    try:
+        if create_part:
+            _invoke_tool(tool_router, "catia_new_part", {"defer_save": True})
+            if model_name and "catia_set_part_number" in tool_router:
+                _invoke_tool(tool_router, "catia_set_part_number", {"part_number": str(model_name)})
+        doc = conn.active_document
+        part = conn.get_active_part()
+        s0 = _capture_model_snapshot(part)
+
+        for step in plan.steps:
+            res = _invoke_tool(tool_router, step["tool"], dict(step["args"]))
+            if not res.get("ok", True):
+                err_code = str(res.get("code") or "EXECUTION_ERROR")
+                err_msg = str(res.get("message") or f"Step '{step['id']}' failed")
+                raise CodedError(err_msg, code=err_code, stage="execute", modified=True)
+            executed_steps += 1
+            data = res.get("data") or {}
+            fname = data.get("feature_name") or data.get("sketch_name")
+            if fname:
+                node_features[step["node_id"]] = str(fname)
+                if data.get("feature_name"):
+                    created_features.append(str(fname))
+            # Check volume sign expect if provided
+            expect = step.get("expect") or {}
+            dv = data.get("delta_volume_mm3")
+            if dv is not None and expect.get("delta_volume_sign") == "+" and float(dv) <= 0.0:
+                raise CodedError(
+                    f"Node '{step['node_id']}' expected positive volume delta, got {dv}.",
+                    code="ZERO_MATERIAL",
+                    stage="verify",
+                    modified=True,
+                )
+            if dv is not None and expect.get("delta_volume_sign") == "-" and float(dv) >= 0.0:
+                raise CodedError(
+                    f"Node '{step['node_id']}' expected negative volume delta, got {dv}.",
+                    code="ZERO_MATERIAL",
+                    stage="verify",
+                    modified=True,
+                )
+
+        # Verification & reload
+        reloaded = False
+        if verify_mode == "final_reload":
+            if save_path_arg:
+                target = Path(str(save_path_arg)).expanduser().resolve()
+                target.parent.mkdir(parents=True, exist_ok=True)
+            else:
+                tmp_dir = Path(tempfile.mkdtemp(prefix="catia_cx_exec_"))
+                target = tmp_dir / f"{model_name or 'crosscad_part'}.CATPart"
+            saved_path = str(target)
+            _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
+            _invoke_tool(tool_router, "catia_close_document", {"save": False})
+            _invoke_tool(tool_router, "catia_open_document", {"file_path": saved_path})
+            doc = conn.active_document
+            part = conn.get_active_part()
+            reloaded = True
+
+        inertia = _invoke_tool(tool_router, "catia_get_inertia", {}).get("data") or {}
+        tight_bbox = _measure_tight_bbox_mm(tool_router)
+        actual_baseline = catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox)
+
+        baseline_cmp: dict[str, Any] | None = None
+        baseline_verdict = "NOT_PROVIDED"
+        if baseline is not None:
+            baseline_cmp = compare_baselines(baseline, actual_baseline, tier=baseline_tier)
+            baseline_verdict = str(baseline_cmp.get("verdict", "UNKNOWN"))
+
+        verify = {
+            "mode": verify_mode,
+            "saved_file_reloaded_and_verified": reloaded,
+            "baseline_verdict": baseline_verdict,
+            "metrics": {
+                "volume_mm3": inertia.get("volume_mm3"),
+                "area_mm2": inertia.get("area_mm2"),
+                "center_of_gravity_mm": inertia.get("center_of_gravity_mm"),
+                "tight_bbox_mm": tight_bbox,
+            },
+            "actual_baseline": actual_baseline,
+            "baseline_comparison": baseline_cmp,
+        }
+        payload = {
+            "status": "succeeded",
+            "native_called": True,
+            "executed_steps": executed_steps,
+            "schema_version": plan.schema_version,
+            "profile_version": plan.profile_version,
+            "errors": [],
+            "gaps": plan.gaps,
+            "compatibility": plan.compatibility,
+            "warnings": plan.warnings,
+            "node_features": node_features,
+            "verify": verify,
+            "transfer_tier": plan.transfer_tier,
+            "model_path": saved_path if save_path_arg else None,
+        }
+        return success_result(
+            "catia_execute_ir",
+            (
+                f"CrossCAD-IR executed ({executed_steps} step(s), verify={verify_mode}, "
+                f"V={inertia.get('volume_mm3')} mm3, baseline={baseline_verdict})."
+            ),
+            data=payload,
+            modified=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        orig_code = getattr(exc, "code", "COM_ERROR")
+        rollback_incomplete = False
+        rollback_diff: list[str] = []
+        document_discarded = False
+        if part is not None and s0:
+            _rollback_features(part, created_features)
+            s1 = _capture_model_snapshot(part)
+            rollback_diff = diff_model_snapshots(s0, s1)
+            if rollback_diff:
+                rollback_incomplete = True
+        if (rollback_incomplete or create_part) and doc is not None and not save_path_arg:
+            try:
+                doc.Close()
+                document_discarded = True
+                doc = None
+            except Exception:  # noqa: BLE001
+                pass
+        return {
+            "ok": False,
+            "code": str(orig_code),
+            "tool": "catia_execute_ir",
+            "modified": not document_discarded,
+            "message": str(exc),
+            "data": {
+                "status": "failed",
+                "native_called": True,
+                "executed_steps": executed_steps,
+                "errors": [{"code": str(orig_code), "message": str(exc)}],
+                "gaps": plan.gaps,
+                "compatibility": plan.compatibility,
+                "warnings": plan.warnings,
+                "node_features": node_features,
+                "rollback_incomplete": rollback_incomplete,
+                "rollback_diff": rollback_diff,
+                "document_discarded": document_discarded,
+                "transfer_tier": plan.transfer_tier,
+                "model_path": None,
+            },
+        }
+    finally:
+        if not keep_open and doc is not None and not save_path_arg:
+            try:
+                doc.Close()
+            except Exception:  # noqa: BLE001
+                pass
+        if tmp_dir is not None and tmp_dir.is_dir():
+            shutil.rmtree(tmp_dir, ignore_errors=True)

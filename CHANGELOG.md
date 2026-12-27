@@ -2,6 +2,57 @@
 
 All notable changes to this project are documented here.
 
+## [0.12.0] — 2026-12-27 · CrossCAD-IR Phase 2 (`CA-04`, `CA-05`, `catia_execute_ir` & SW-08 F1–F6 live B30)
+
+A MINOR release completing **CrossCAD-IR Phase 2**: adds the deterministic
+Layer 1 executor **`catia_execute_ir`** (tool #171, Planner `2 -> 3`,
+`core` `78 -> 79`), exposes `auto_flip` and `axis_ref` on Part Design sketch
+features, and passes all 7 live B30 SP0 `final_reload` runs (`dual_verified_plate`
+and SW-08 `F1`–`F6`) with exact volume, center of gravity, and tight bbox.
+Public tools: **171** (14 modules). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. All files `< 3,500` lines (`document.py`: 3,432).
+
+### CrossCAD-IR Executor (`CA-04`, tool #171)
+
+* **`catia_mcp/crosscad/executor.py`**: Implements `execute_ir(...)` with:
+  - Strict `ir` / `ir_file` mutual exclusion (`IR_INVALID_INPUT`), 16 MiB file
+    limit, `.analysis.json` wrapper support, and sibling `.baseline.json`
+    auto-discovery.
+  - Offline compile gate returning `CROSSCAD_REJECTED` with
+    `native_called: false` before contacting CATIA.
+  - Pre-/post-execution `S0`/`S1` structural snapshot diffing (Appendix L P1-4),
+    reporting `rollback_incomplete` and `document_discarded` while preserving
+    the original error code.
+  - `verify_mode="final_reload"` (save → close → reopen → `catia_get_inertia` +
+    exact `catia_get_extreme_point(axis="all")` `tight_bbox_mm` →
+    `catia_inertia_to_baseline` → `crosscad_ir.baseline.compare()`).
+* **`catia_mcp/tools/planner.py`**: Registers **`catia_execute_ir`** in
+  `NO_SESSION` and marks it non-nestable inside `catia_run_plan`.
+
+### Deterministic Direction & Lowering (`CA-05`)
+
+* **`catia_mcp/tools/_schemas/part_design.py` & `sketch_features.py`**: Adds
+  `auto_flip` (default `True` for backward compat) to `catia_pad` /
+  `catia_pocket` and `axis_ref` to `catia_shaft` / `catia_groove`.
+* **`catia_mcp/crosscad/lowering/{sketch,extrude,hole,dressup}.py`**: Aligns
+  with CrossCAD-IR wire schema (`kind`, `cx`/`cy`/`width`/`height`, `end`),
+  lowers self-contained 3D `hole` nodes with `auto_flip=False`, and emits
+  mm edge anchors (`[[x, y, z], ...]`).
+
+### Live B30 SP0 Verification (`docs: 0 -> 0`)
+
+* `dual_verified_plate`: `ok=True`, `reloaded=True`,
+  `V=9.439058e-5 m³`, `COG_z=+0.010000 m`.
+* SW-08 `F1`–`F6` (`sketch_frame` & `canonical_datum`, normal & flipped,
+  backface offset `-0.01 m`): **6/6** exact volume and Z-axis sign match;
+  re-verified `F1` tight bbox `min=[-0.02, -0.02, -0.02] m`,
+  `max=[0.04, 0.02, 0.0] m` (`docs: 0 -> 0`).
+
+### Tests
+
+* Added `tests/test_crosscad_phase2_execute_ir_2026_12_27.py` and updated tool
+  count assertions (`170 -> 171`, `core` `78 -> 79`).
+
 ## [0.11.0] — 2026-12-27 · CrossCAD-IR Phase 1 (`CA-01`, `CA-03`, `CA-08`, `CA-09`) & verified B30/B32 assembly constraints
 
 A MINOR release launching **CrossCAD-IR** integration (pinned to

@@ -8,21 +8,13 @@ from typing import Any
 from catia_mcp.crosscad.units import m_to_mm, vec_m_to_mm
 
 
-def _convert_anchors(raw_anchors: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+def _anchor_points_mm(raw_anchors: list[dict[str, Any]]) -> list[list[float]]:
+    out: list[list[float]] = []
     for a in raw_anchors:
-        if not isinstance(a, dict):
-            continue
-        item: dict[str, Any] = {}
-        if "near" in a:
-            item["near"] = vec_m_to_mm(a["near"])
-        if "length" in a:
-            item["length"] = m_to_mm(float(a["length"]))
-        if "normal" in a:
-            item["normal"] = [float(x) for x in a["normal"]]
-        if "kind" in a:
-            item["kind"] = str(a["kind"])
-        out.append(item)
+        if isinstance(a, dict) and isinstance(a.get("near"), (list, tuple)) and len(a["near"]) == 3:
+            out.append(vec_m_to_mm(a["near"]))
+        elif isinstance(a, (list, tuple)) and len(a) == 3:
+            out.append(vec_m_to_mm(a))
     return out
 
 
@@ -30,7 +22,10 @@ def lower_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
     nid = str(node["id"])
     args: dict[str, Any] = {"radius": m_to_mm(float(node.get("radius", 0.001)))}
     if isinstance(node.get("edges"), list):
-        args["edge_anchors"] = _convert_anchors(node["edges"])
+        pts = _anchor_points_mm(node["edges"])
+        if pts:
+            args["edge_anchors"] = pts
+            args["anchor_tol"] = 1.0
     return [{"id": nid, "node_id": nid, "tool": "catia_fillet", "args": args, "expect": {}}]
 
 
@@ -43,7 +38,10 @@ def lower_chamfer(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
     if node.get("angle") is not None:
         args["angle"] = float(node["angle"])
     if isinstance(node.get("edges"), list):
-        args["edge_anchors"] = _convert_anchors(node["edges"])
+        pts = _anchor_points_mm(node["edges"])
+        if pts:
+            args["edge_anchors"] = pts
+            args["anchor_tol"] = 1.0
     return [{"id": nid, "node_id": nid, "tool": "catia_chamfer", "args": args, "expect": {}}]
 
 
@@ -51,5 +49,7 @@ def lower_shell(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any
     nid = str(node["id"])
     args: dict[str, Any] = {"thickness": m_to_mm(float(node.get("thickness", 0.002)))}
     if isinstance(node.get("faces_to_remove"), list):
-        args["face_anchors"] = _convert_anchors(node["faces_to_remove"])
+        pts = _anchor_points_mm(node["faces_to_remove"])
+        if pts:
+            args["face_anchors"] = pts
     return [{"id": nid, "node_id": nid, "tool": "catia_shell", "args": args, "expect": {}}]

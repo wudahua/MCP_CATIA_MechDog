@@ -1106,7 +1106,8 @@ class PartDesignSketchFeaturesMixin:
         # NOT FLIPPED when the two extents were given: 'limit1 one way, limit2
         # the other' is an explicit statement about both sides, and swapping them
         # would silently hand back the mirror image of what was asked for.
-        if took is False and up_to is None and not symmetric and not two_sided:
+        auto_flip = bool(args.get("auto_flip", True))
+        if auto_flip and took is False and up_to is None and not symmetric and not two_sided:
             pad.DirectionOrientation = 0 if direction == "reverse" else 1
             # _update_placed, not _try_update: when the pad was INSERTED, its
             # effect only exists after the whole part has been rebuilt, so the
@@ -1539,9 +1540,10 @@ class PartDesignSketchFeaturesMixin:
         after, took = self._settle(part, body, before, expect="subtract")
 
         explicit_direction = "direction" in args or symmetric
+        auto_flip = bool(args.get("auto_flip", True))
         flipped = False
         single_sided = False
-        if took is False and symmetric:
+        if auto_flip and took is False and symmetric:
             # A mid-plane cut where one half is air: the primary side removed
             # nothing, but the other side has material. Honor the half that
             # exists and say so - failing the whole feature (which is what
@@ -1554,29 +1556,30 @@ class PartDesignSketchFeaturesMixin:
                 took = True
                 single_sided = True
                 update_error = retry_error
-        if took is False and not symmetric and not reverse:
-            # Nothing was removed on the side that was asked for. `direction:
-            # "normal"` names the DEFAULT side, so it is not a pin and this
-            # flips - that is what the reporter needed: measured 2026-11-07, a
-            # frame sketch whose material sat on the +Y side of a plane with
-            # normal -Y answered NO_MATERIAL for "normal" and cut for "reverse",
-            # so the caller had to find the flip by hand. `reverse` stays
-            # literal ("reverse means reverse", 0.3.5) - asking for the air side
-            # is an error, and the next_actions below name the way back.
-            pocket.DirectionOrientation = 0 if reverse else 1
-            retry_error = self._update_placed(part, pocket, insert)
-            after, retook = self._settle(part, body, before, expect="subtract")
-            if retook:
-                flipped = True
-                took = True
-                update_error = retry_error
-            else:
-                # Air on both sides: put the requested orientation back so the
-                # tree reflects the original intent, then roll back below.
-                pocket.DirectionOrientation = 1 if reverse else 0
-                self._update_placed(part, pocket, insert)
-                after = self._body_volume_mm3(part, body)
-                took = False
+        if auto_flip:
+            if took is False and not symmetric and not reverse:
+                # Nothing was removed on the side that was asked for. `direction:
+                # "normal"` names the DEFAULT side, so it is not a pin and this
+                # flips - that is what the reporter needed: measured 2026-11-07, a
+                # frame sketch whose material sat on the +Y side of a plane with
+                # normal -Y answered NO_MATERIAL for "normal" and cut for "reverse",
+                # so the caller had to find the flip by hand. `reverse` stays
+                # literal ("reverse means reverse", 0.3.5) - asking for the air side
+                # is an error, and the next_actions below name the way back.
+                pocket.DirectionOrientation = 0 if reverse else 1
+                retry_error = self._update_placed(part, pocket, insert)
+                after, retook = self._settle(part, body, before, expect="subtract")
+                if retook:
+                    flipped = True
+                    took = True
+                    update_error = retry_error
+                else:
+                    # Air on both sides: put the requested orientation back so the
+                    # tree reflects the original intent, then roll back below.
+                    pocket.DirectionOrientation = 1 if reverse else 0
+                    self._update_placed(part, pocket, insert)
+                    after = self._body_volume_mm3(part, body)
+                    took = False
 
         if took is False:
             if insert is not None:
@@ -2695,7 +2698,7 @@ class PartDesignSketchFeaturesMixin:
         self._prepare_body(part)
         sketch = self._get_last_sketch(args.get("sketch_name"))
         angle, second = self._revolution_angles(args)
-        axis_mode = self._revolution_axis_spec(part, args)
+        axis_mode = str(args["axis_ref"]).strip() if args.get("axis_ref") else self._revolution_axis_spec(part, args)
 
         before = self._body_volume_mm3(part, self.conn.get_active_part_body())
         shaft = self._build_revolution(part, sketch, angle, axis_mode, "AddNewShaftFromRef", "Shaft",
@@ -2735,7 +2738,7 @@ class PartDesignSketchFeaturesMixin:
         body = self._prepare_body(part)
         sketch = self._get_last_sketch(args.get("sketch_name"))
         angle, second = self._revolution_angles(args)
-        axis_mode = self._revolution_axis_spec(part, args)
+        axis_mode = str(args["axis_ref"]).strip() if args.get("axis_ref") else self._revolution_axis_spec(part, args)
         axes = self._sketch_axes(sketch)
         axis_text = self._axis_label(axis_mode, sketch, axes)
         normal_text = self._plane_normal_text(axes)

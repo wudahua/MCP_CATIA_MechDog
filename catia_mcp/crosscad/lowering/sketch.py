@@ -33,17 +33,27 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
         }
     ]
 
-    profile = node.get("profile") or {}
-    entities = profile.get("entities") if isinstance(profile, dict) else (profile if isinstance(profile, list) else [])
-    for idx, ent in enumerate(entities or []):
+    profile = node.get("profile")
+    if isinstance(profile, dict):
+        entities = profile.get("entities") or []
+    elif isinstance(profile, list):
+        entities = profile
+    else:
+        entities = []
+
+    for idx, ent in enumerate(entities):
         if not isinstance(ent, dict):
             continue
-        etype = str(ent.get("type") or "").lower()
+        etype = str(ent.get("kind") or ent.get("type") or "").lower()
         construction = bool(ent.get("construction", False))
         sid = f"{nid}_e{idx}"
         if etype == "line":
-            p1 = ent.get("start") or ent.get("p1") or [0.0, 0.0]
-            p2 = ent.get("end") or ent.get("p2") or [0.0, 0.0]
+            if all(k in ent for k in ("x1", "y1", "x2", "y2")):
+                p1 = [ent["x1"], ent["y1"]]
+                p2 = [ent["x2"], ent["y2"]]
+            else:
+                p1 = ent.get("start") or ent.get("p1") or [0.0, 0.0]
+                p2 = ent.get("end") or ent.get("p2") or [0.0, 0.0]
             steps.append({
                 "id": sid,
                 "node_id": nid,
@@ -74,10 +84,14 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                     "expect": {},
                 })
             elif "width" in ent and "height" in ent:
-                c = ent.get("center") or [0.0, 0.0]
+                if "cx" in ent or "cy" in ent:
+                    cx = m_to_mm(ent.get("cx", 0.0))
+                    cy = m_to_mm(ent.get("cy", 0.0))
+                else:
+                    c = ent.get("center") or [0.0, 0.0]
+                    cx, cy = m_to_mm(c[0]), m_to_mm(c[1])
                 hw = m_to_mm(ent["width"]) * 0.5
                 hh = m_to_mm(ent["height"]) * 0.5
-                cx, cy = m_to_mm(c[0]), m_to_mm(c[1])
                 steps.append({
                     "id": sid,
                     "node_id": nid,
@@ -86,7 +100,12 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                     "expect": {},
                 })
         elif etype == "circle":
-            c = ent.get("center") or [0.0, 0.0]
+            if "cx" in ent or "cy" in ent:
+                cx = m_to_mm(ent.get("cx", 0.0))
+                cy = m_to_mm(ent.get("cy", 0.0))
+            else:
+                c = ent.get("center") or [0.0, 0.0]
+                cx, cy = m_to_mm(c[0]), m_to_mm(c[1])
             if "diameter" in ent:
                 r_mm = m_to_mm(ent["diameter"]) * 0.5
             else:
@@ -96,8 +115,8 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                 "node_id": nid,
                 "tool": "catia_sketch_circle",
                 "args": {
-                    "cx": m_to_mm(c[0]),
-                    "cy": m_to_mm(c[1]),
+                    "cx": cx,
+                    "cy": cy,
                     "radius": r_mm,
                     "construction": construction,
                 },
@@ -105,9 +124,7 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
             })
         elif etype in ("arc", "arc_3point"):
             if etype == "arc_3point":
-                p1 = ent["start"]
-                pm = ent["mid"]
-                p2 = ent["end"]
+                p1, pm, p2 = ent["start"], ent["mid"], ent["end"]
                 steps.append({
                     "id": sid,
                     "node_id": nid,
