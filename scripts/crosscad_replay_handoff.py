@@ -371,7 +371,7 @@ def main() -> int:
     parser.add_argument("--crosscad-repo", type=Path, required=True)
     parser.add_argument("--source-cad", required=True)
     parser.add_argument("--packages", nargs="+", required=True)
-    parser.add_argument("--server-version", default="1.9.2")
+    parser.add_argument("--server-version", default="1.9.3")
     parser.add_argument("--cad-version", default="CATIA V5-6R2020 (B30 SP0)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     am_group = parser.add_mutually_exclusive_group()

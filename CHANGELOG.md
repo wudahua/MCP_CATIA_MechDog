@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented here.
 
+## [1.9.3] — 2026-12-28 · Emit Canonical `mate.value` for `distance`/`angle` Mates (PR #40 Review Fix)
+
+A PATCH release updating `catia_mcp/crosscad/assembly_exporter.py` to emit the
+canonical `"value"` field (meters for `distance`, radians for `angle`) per
+`CrossCAD-IR` `spec/EXCHANGE_PROFILE.md §3.2` instead of `"distance"` /
+`"angle"`.
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2 conformance: **38/38**.
+
+### Fixed
+
+* **Canonical `mate.value` field in assembly export**
+  (`catia_mcp/crosscad/assembly_exporter.py`):
+  * Switched `distance` and `angle` mate nodes from `"distance"` / `"angle"`
+    to `"value"` (aligning with `spec/EXCHANGE_PROFILE.md §3.2` and
+    `sw_multi_mate_bracket_assembly`).
+* **Tests**: updated `tests/test_crosscad_v160_assembly_export_and_sweep_2026_12_28.py`
+  to assert `mates[i]["value"]` and confirm legacy `"distance"` / `"angle"`
+  keys are no longer emitted.
+
+### Changed
+
+* **`scripts/crosscad_replay_handoff.py`**: bumped default `--server-version`
+  to `"1.9.3"`.
+
 ## [1.9.2] — 2026-12-28 · PR #38 `assembly_metrics` Alignment, `tangent` Alignment Export Fix & Phase 2 Handoff Packages
 
 A PATCH release aligning `scripts/crosscad_replay_handoff.py` with the newly

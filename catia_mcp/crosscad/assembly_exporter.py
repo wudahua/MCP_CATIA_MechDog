@@ -531,13 +531,13 @@ def _export_product_to_graph(
                 pass
         if mate_type == "distance":
             try:
-                mnode["distance"] = _round_m(mm_to_m(float(cst.Dimension.Value)))
+                mnode["value"] = _round_m(mm_to_m(float(cst.Dimension.Value)))
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "CONSTRAINT_DIM_UNREADABLE", "feature": cst_name, "message": str(exc)})
                 continue
         elif mate_type == "angle":
             try:
-                mnode["angle"] = round(deg_to_rad(float(cst.Dimension.Value)), 9)
+                mnode["value"] = round(deg_to_rad(float(cst.Dimension.Value)), 9)
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "CONSTRAINT_DIM_UNREADABLE", "feature": cst_name, "message": str(exc)})
                 continue

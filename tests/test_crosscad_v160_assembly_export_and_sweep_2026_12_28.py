@@ -278,8 +278,10 @@ def test_export_assembly_to_ir_all_mates_package_and_subasm_gap(
     coinc = mates[2]
     assert coinc["alignment"] == "anti_aligned"
     assert coinc["sides"][1]["anchor"]["origin_anchor_verified"] is True
-    assert mates[3]["distance"] == pytest.approx(0.015)
-    assert mates[7]["angle"] == pytest.approx(math.radians(30.0), rel=1e-6)
+    assert mates[3]["value"] == pytest.approx(0.015)
+    assert "distance" not in mates[3]
+    assert mates[7]["value"] == pytest.approx(math.radians(30.0), rel=1e-6)
+    assert "angle" not in mates[7]
 
     # Verify official crosscad-package/1 layout (assemblies/*.ir.json + parts/*.ir.json)
     manifest = json.loads((pkg_dir / "manifest.json").read_text(encoding="utf-8"))
