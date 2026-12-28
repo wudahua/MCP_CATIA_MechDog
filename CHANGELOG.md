@@ -2,6 +2,68 @@
 
 All notable changes to this project are documented here.
 
+## [1.10.0] — 2026-12-28 · CrossCAD-IR Profile 1.3 (`RFC-001` Draft) Support & B30 SP0 Stage-3 Certification
+
+A MINOR release implementing **CrossCAD-IR Profile 1.3** (`crosscad-ir/1.3`,
+PR #46 / `8caf995`) across `catia_draft`, `catia_stiffener`, lowering,
+open-surface `final_reload` measurement, and `crosscad-ir/1.3` export while
+remaining 100% compatible with the locked `crosscad-ir@v1.2.1` dependency until
+`v1.3.0` is frozen.
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L1/L2 (at `8caf995`): **48/48**.
+
+### Added
+
+* **Multi-face, vector-pull, datum-neutral `catia_draft`**
+  (`catia_mcp/tools/part_design/holes_and_patterns.py`, `_schemas/part_design.py`):
+  * Added `faces[]` (via `DraftDomains.Item(1).AddFaceToDraft`), explicit 3D
+    `pull_direction`, and `neutral_plane` auto-resolution to coplanar solid
+    BRep planar faces (raises `GAP_EXT_PRECONDITION_FAILED` if no coplanar face
+    exists, honoring `RFC-001 §2.4`).
+* **Profile 1.3 lowering & pure-surface `final_reload` verification**:
+  * `profile_gate.py` / `compiler.py` / `lowering/`: added `draft` and open
+    `surface_offset` (`closed=false` required; `closed=true` rejected with
+    `CROSSCAD_PROFILE_INVALID`).
+  * `lowering/surface.py`: bounded open planar sheet path
+    (`catia_gsd_line` + `catia_gsd_extrude`) for `surface_planar` consumed by
+    `surface_offset` (leaving infinite datum plane path intact for
+    `surface_cut`); flips `AddNewOffset` sign to match `+sketch_normal`
+    (verified on B30 SP0: `COG_z = +5.0 mm`, `Area = 0.0016 m²`).
+  * `executor.py`: `_measure_last_hybrid_surface()` measures `Area` and
+    `GetCOG` of open-surface HybridShapes (skipping points/lines/sketches) for
+    pure-surface `final_reload` baselines.
+  * `exporter.py`: accepts `schema_version="crosscad-ir/1.3"` and emits
+    explicit `direction` / `thickness_side` / `material_direction` on
+    `Stiffener`.
+* **Tests (`tests/test_v1100_profile13_draft_rib_surface_2026_12_28.py`)**:
+  * Unconditional unit tests for `lower_draft`, `lower_rib` (including no
+    double-negation of `thickness_direction`), single-side sketch line
+    orientation, bounded vs infinite `surface_planar`, `lower_surface_offset`,
+    and `GAP_EXT_PRECONDITION_FAILED`, plus 10-fixture Profile 1.3 L1/L2 test
+    when `crosscad_ir` supports `"1.3"`.
+
+### Fixed
+
+* **B30 SP0 single-sided `normal_to_sketch` rib thickness orientation**
+  (`catia_mcp/crosscad/lowering/extrude.py`, `compiler.py`):
+  * Live B30 probe proved `AddNewStiffener(IsFromTop=True, IsSymmetric=False)`
+    ignores `ReverseThickness()` and always thickens to the left of the open
+    sketch line (`n_sketch x t_line`). Added
+    `orient_sketch_for_single_side_normal_rib()` to deterministically orient
+    the line toward `thickness_direction`.
+* **Closed-loop `catia_stiffener` direction verification**
+  (`catia_mcp/tools/part_design/revolve_and_stiffener.py`):
+  * Added optional `reverse_thickness`, `material_direction`,
+    `thickness_direction`, and `sketch_midpoint_mm` verified against the exact
+    added-material COG `(V1*c1 - V0*c0)/(V1 - V0)`.
+
+### Verified (CATIA V5-6R2020 B30 SP0, `final_reload`, `DOCS: 0 -> 0`)
+
+* `draft_neutral_block`: `PASS_CORE_STRICT` (`vol=1.49e-10`, `area=1.66e-9`, `bbox=0.0`, `cg=8.89e-9 m`, `I=3.18e-7`, `axis=0.0°`).
+* `rib_parallel_diagonal`: `PASS_CORE_STRICT` (`vol=1.41e-16`, `area=1.10e-9`, `bbox=0.0`, `cg=3.36e-8 m`, `I=1.58e-6`, `axis=3.14e-5°`).
+* `rib_normal_single_side`: `PASS_CORE_STRICT` (`vol=2.48e-16`, `area=0.0`, `bbox=0.0`, `cg=3.22e-8 m`, `I=1.90e-6`, `axis=4.29e-7°`).
+* `surface_offset_open_v13`: `Area=0.0016000000000000003 m²` (`area_rel=1.35e-16`), `COG=[0.0, -2.22e-19, 0.005] m`.
+
 ## [1.9.4] — 2026-12-28 · Portable CrossCAD-IR Test Resolution, Zero Silent Passes & Evidence Provenance Notes
 
 A PATCH release closing all items from the `v1.9.3` external acceptance report:

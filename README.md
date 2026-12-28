@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.9.4
+# MCP_CATIA_MechDog 1.10.0
 
-![version](https://img.shields.io/badge/version-1.9.4-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.10.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.9.4**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,300+` 离线测试零失败（外部 CrossCAD-IR / 可选规格夹具缺失时显式 `skip`，零静默空过）**）：移除 CrossCAD-IR 测试套件中全部个人盘符硬编码路径，改由 `CROSSCAD_IR_REPO` / 同级目录探测与内置 `crosscad_ir` 契约 schema 驱动，并加装永久防回归门禁测试。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.9.4)
+当前正式版 **1.10.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,300+` 离线测试零失败（外部 CrossCAD-IR / 可选规格夹具缺失时显式 `skip`，零静默空过）**）：适配 **CrossCAD-IR Profile 1.3（`RFC-001` 草案 @ `8caf995`）**——支持独立中性面多面拔模 `draft`、双模式显式世界向量 `rib`（含 B30 SP0 单侧竖筋线段定向修复）、开放偏移片体 `surface_offset` 与纯曲面 `final_reload` 测量，黑盒 L1/L2 达 **`48/48`**，首批 4 件 1.3 核心夹具实机 `final_reload` 全部达成机器精度。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.10.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

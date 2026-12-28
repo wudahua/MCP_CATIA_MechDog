@@ -1620,49 +1620,139 @@ class PartDesignHolesPatternsMixin:
         body = self._prepare_body(part)
         sf = part.ShapeFactory
 
-        angle = args["angle"]
+        angle = float(args["angle"])
+        raw_faces = args.get("faces")
         face_name = args.get("face_name")
-        if not face_name:
+        if raw_faces is not None:
+            if not isinstance(raw_faces, list) or not raw_faces:
+                raise ArgumentRejected(
+                    "catia_draft 'faces' must be a non-empty list of face selectors."
+                )
+            selectors = list(raw_faces)
+        elif face_name:
+            selectors = [face_name]
+        else:
             raise ArgumentRejected(
-                "catia_draft requires 'face_name' ('Face.N', 'F:...' fingerprint, or "
-                "selector dict from catia_list_faces): the face to draft."
+                "catia_draft requires 'face_name' or non-empty 'faces' "
+                "('Face.N', 'F:...' fingerprint, or selector dict from catia_list_faces)."
             )
-        resolved_face = self._select_faces(
-            self._topo_measure(part),
-            self._topology_cells("Face", body)[0],
-            [face_name],
-        )[0][0]
-        face_ref = self._topo_reference("Face", self._topo_index(resolved_face, "Face"))
 
-        plane_key = args.get("pulling_direction", "xy").lower()
-        planes = self.conn.get_origin_elements()
-        if plane_key not in ("xy", "yz", "zx") or not planes.get(plane_key):
-            raise ArgumentRejected(f"Unknown pulling direction plane: {plane_key}")
+        spa = self._topo_measure(part)
+        cells = self._topology_cells("Face", body)[0]
+        resolved_faces: list[str] = []
+        for sel in selectors:
+            matched = self._select_faces(spa, cells, [sel])[0]
+            for nm in matched:
+                if nm not in resolved_faces:
+                    resolved_faces.append(nm)
+        if not resolved_faces:
+            raise PreconditionRejected(
+                "catia_draft matched zero faces to draft.",
+                code="ANCHOR_UNRESOLVED",
+                stage="validate",
+            )
+        resolved_face = resolved_faces[0]
+        face_refs = [
+            self._topo_reference("Face", self._topo_index(nm, "Face"))
+            for nm in resolved_faces
+        ]
+
+        raw_pull = args.get("pull_direction")
+        if raw_pull is not None:
+            if (
+                not isinstance(raw_pull, (list, tuple))
+                or len(raw_pull) != 3
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_pull)
+            ):
+                raise ArgumentRejected("catia_draft 'pull_direction' must be a 3-number vector.")
+            mag = math.sqrt(sum(float(v) ** 2 for v in raw_pull))
+            if not (math.isfinite(mag) and mag > 1e-9):
+                raise ArgumentRejected("catia_draft 'pull_direction' must be finite and non-zero.")
+            direction = tuple(float(v) / mag for v in raw_pull)
+            plane_key = f"vec({direction[0]:.4g},{direction[1]:.4g},{direction[2]:.4g})"
+        else:
+            plane_key = args.get("pulling_direction", "xy").lower()
+            planes = self.conn.get_origin_elements()
+            if plane_key not in ("xy", "yz", "zx") or not planes.get(plane_key):
+                raise ArgumentRejected(f"Unknown pulling direction plane: {plane_key}")
+            direction = {"xy": (0.0, 0.0, 1.0), "yz": (1.0, 0.0, 0.0), "zx": (0.0, 1.0, 0.0)}[plane_key]
+
+        def _list_body_faces() -> list[dict[str, Any]]:
+            raw_list = self._list_faces()
+            payload = (
+                raw_list["data"]
+                if isinstance(raw_list, dict) and "ok" in raw_list and isinstance(raw_list.get("data"), dict)
+                else (raw_list if isinstance(raw_list, dict) else json.loads(raw_list))
+            )
+            return payload["faces"] if isinstance(payload, dict) else payload
 
         # The neutral element has to be a face of the solid, not a datum plane:
         # AddNewDraft rejects the datum and fails before it even gets to the
         # update (measured 2026-10-23, four variants, only a face worked).
         neutral_name = args.get("neutral_face")
+        neutral_plane = args.get("neutral_plane")
+        drafted_set = set(resolved_faces)
         if neutral_name:
-            resolved_neutral = self._select_faces(
-                self._topo_measure(part),
-                self._topology_cells("Face", body)[0],
-                [neutral_name],
-            )[0][0]
+            resolved_neutral = self._select_faces(spa, cells, [neutral_name])[0][0]
             candidates = [(resolved_neutral, f"neutral {resolved_neutral}")]
+        elif isinstance(neutral_plane, dict):
+            np_orig = neutral_plane.get("origin_mm")
+            np_norm = neutral_plane.get("normal")
+            if (
+                not isinstance(np_orig, (list, tuple))
+                or len(np_orig) != 3
+                or not isinstance(np_norm, (list, tuple))
+                or len(np_norm) != 3
+            ):
+                raise ArgumentRejected(
+                    "catia_draft 'neutral_plane' requires 3-element 'origin_mm' and 'normal'."
+                )
+            nmag = math.sqrt(sum(float(v) ** 2 for v in np_norm))
+            if not (math.isfinite(nmag) and nmag > 1e-9):
+                raise ArgumentRejected("catia_draft 'neutral_plane.normal' must be non-zero.")
+            nx, ny, nz = (float(v) / nmag for v in np_norm)
+            ox, oy, oz = (float(v) for v in np_orig)
+            faces_info = _list_body_faces()
+            coplanar: list[dict[str, Any]] = []
+            for f in faces_info:
+                if f.get("name") in drafted_set:
+                    continue
+                fn = f.get("normal")
+                fc = f.get("centroid")
+                if not (isinstance(fn, (list, tuple)) and len(fn) == 3 and isinstance(fc, (list, tuple)) and len(fc) == 3):
+                    continue
+                fmag = math.sqrt(sum(float(v) ** 2 for v in fn))
+                if fmag <= 1e-9:
+                    continue
+                dot_n = abs((float(fn[0]) * nx + float(fn[1]) * ny + float(fn[2]) * nz) / fmag)
+                if dot_n < 0.999:
+                    continue
+                plane_dist = abs((float(fc[0]) - ox) * nx + (float(fc[1]) - oy) * ny + (float(fc[2]) - oz) * nz)
+                if plane_dist <= 0.05:
+                    coplanar.append(f)
+            coplanar.sort(key=lambda f: -(f.get("area_mm2") or 0.0))
+            if not coplanar:
+                raise PreconditionRejected(
+                    "No solid BRep planar face is coplanar with neutral_plane "
+                    f"(origin={list(np_orig)}, normal={[nx, ny, nz]}). CATIA V5 "
+                    "AddNewDraft rejects datum planes directly (E_FAIL).",
+                    code="GAP_EXT_PRECONDITION_FAILED",
+                    stage="validate",
+                )
+            candidates = [
+                (
+                    f["name"],
+                    f"neutral coplanar BRep: {f['name']} ({f.get('area_mm2', 0):.0f} mm2)",
+                )
+                for f in coplanar[:4]
+            ]
         else:
             # _list_faces returns {"count": ..., "faces": [...]} since 0.3.7;
             # iterating the object yielded its keys (strings) and every draft
             # without an explicit neutral face died with "'str' object has no
             # attribute 'get'" - reported 2026-10-24 as a regression.
-            raw_faces = self._list_faces()
-            payload = (
-                raw_faces["data"]
-                if isinstance(raw_faces, dict) and "ok" in raw_faces and isinstance(raw_faces.get("data"), dict)
-                else (raw_faces if isinstance(raw_faces, dict) else json.loads(raw_faces))
-            )
-            faces = payload["faces"] if isinstance(payload, dict) else payload
-            others = [f for f in faces if f.get("name") != resolved_face]
+            faces = _list_body_faces()
+            others = [f for f in faces if f.get("name") not in drafted_set]
             others.sort(key=lambda f: -(f.get("area_mm2") or 0))
             if not others:
                 raise PreconditionRejected(
@@ -1682,9 +1772,6 @@ class PartDesignHolesPatternsMixin:
                 for f in others[:4]
             ]
 
-        # Pulling direction = the selected plane's normal.
-        direction = {"xy": (0, 0, 1), "yz": (1, 0, 0), "zx": (0, 1, 0)}[plane_key]
-
         errors: list[str] = []
         for neutral_name, neutral_note in candidates:
             neutral_ref = self._topo_reference(
@@ -1694,14 +1781,24 @@ class PartDesignHolesPatternsMixin:
             # iParting may be None - an empty Reference (CreateReferenceFromName(""))
             # is accepted by COM and then rejected by the factory.
             draft = sf.AddNewDraft(
-                face_ref, neutral_ref, 0, None,
+                face_refs[0], neutral_ref, 0, None,
                 direction[0], direction[1], direction[2],
                 0, angle, 0,
             )
+            if len(face_refs) > 1:
+                try:
+                    dom = draft.DraftDomains.Item(1)
+                    for extra_ref in face_refs[1:]:
+                        dom.AddFaceToDraft(extra_ref)
+                except Exception as exc:  # noqa: BLE001
+                    self._remove_feature(part, draft, body)
+                    errors.append(f"{neutral_name}: AddFaceToDraft failed: {exc}")
+                    continue
             update_error = self._try_update(part, draft)
             if update_error is None:
                 self.conn.refresh_display()
-                msg = (f"Draft created: {angle} deg on {resolved_face}, {neutral_note}. "
+                faces_label = ", ".join(resolved_faces)
+                msg = (f"Draft created: {angle} deg on {faces_label}, {neutral_note}. "
                        f"Feature: '{draft.Name}'")
                 return success_result(
                     "catia_draft",
@@ -1710,6 +1807,8 @@ class PartDesignHolesPatternsMixin:
                         "feature_name": str(draft.Name),
                         "angle": angle,
                         "face": str(resolved_face),
+                        "faces": list(resolved_faces),
+                        "pull_direction": list(direction),
                         "resolved_neutral_face": str(neutral_name),
                     },
                     modified=True,
@@ -1722,7 +1821,7 @@ class PartDesignHolesPatternsMixin:
         self.conn.refresh_display()
         raise CodedError(
             "CATIA rejected the draft on every neutral face tried. "
-            f"{angle} deg on {face_name}, pulling direction {plane_key} "
+            f"{angle} deg on {resolved_faces}, pulling direction {plane_key} "
             f"({'/'.join(str(v) for v in direction)}). Check the DIRECTION first: a "
             "face cannot be drafted along its own normal, and when it is, no neutral "
             "face can rescue it - the reported plate failed all five faces that way, "

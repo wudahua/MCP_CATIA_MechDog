@@ -84,3 +84,56 @@ def lower_var_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str
         if node.get("end_radius") is not None:
             args["end_radius"] = m_to_mm(float(node["end_radius"]))
     return [{"id": nid, "node_id": nid, "tool": "catia_var_fillet", "args": args, "expect": {}}]
+
+
+_DATUM_FRAMES: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
+    "front": ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "top": ((0.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+    "right": ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+}
+
+
+def lower_draft(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Profile 1.3 ``draft`` (RFC-001 §2) to multi-face ``catia_draft``."""
+    nid = str(node["id"])
+    angle_deg = round(rad_to_deg(float(node["angle"])), 6)
+    pull = [float(c) for c in node["pull_direction"]]
+
+    faces_sel: list[dict[str, Any]] = []
+    for f in node.get("faces") or []:
+        if not isinstance(f, dict) or not isinstance(f.get("near"), (list, tuple)) or len(f["near"]) != 3:
+            continue
+        sel: dict[str, Any] = {
+            "near": vec_m_to_mm(f["near"]),
+            "near_tolerance": 2.0,
+        }
+        if isinstance(f.get("dir"), (list, tuple)) and len(f["dir"]) == 3:
+            sel["normal"] = [float(c) for c in f["dir"]]
+        faces_sel.append(sel)
+
+    args: dict[str, Any] = {
+        "angle": angle_deg,
+        "faces": faces_sel,
+        "pull_direction": pull,
+    }
+
+    np = node.get("neutral_plane") or {}
+    if isinstance(np, dict):
+        if np.get("datum"):
+            dkey = str(np["datum"]).strip().lower()
+            base_o, base_n = _DATUM_FRAMES.get(dkey, _DATUM_FRAMES["front"])
+            off_mm = m_to_mm(float(np.get("offset", 0.0) or 0.0))
+            args["neutral_plane"] = {
+                "origin_mm": [base_o[i] + base_n[i] * off_mm for i in range(3)],
+                "normal": list(base_n),
+            }
+        elif isinstance(np.get("near"), (list, tuple)) and len(np["near"]) == 3:
+            sel_n: dict[str, Any] = {
+                "near": vec_m_to_mm(np["near"]),
+                "near_tolerance": 2.0,
+            }
+            if isinstance(np.get("dir"), (list, tuple)) and len(np["dir"]) == 3:
+                sel_n["normal"] = [float(c) for c in np["dir"]]
+            args["neutral_face"] = sel_n
+
+    return [{"id": nid, "node_id": nid, "tool": "catia_draft", "args": args, "expect": {}}]

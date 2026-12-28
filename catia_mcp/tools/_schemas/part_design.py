@@ -1060,6 +1060,26 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "default": False,
                         "description": "Flip depth direction toward/away from the parent solid.",
                     },
+                    "reverse_thickness": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Flip single-sided thickness via Stiffener.ReverseThickness().",
+                    },
+                    "material_direction": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "Optional world unit vector [dx,dy,dz] for closed-loop depth check.",
+                    },
+                    "thickness_direction": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "Optional world unit vector [dx,dy,dz] for single-side thickness check.",
+                    },
+                    "sketch_midpoint_mm": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "Optional world midpoint [x,y,z] (mm) of the open rib sketch.",
+                    },
                     "name": {
                         "type": "string",
                         "description": "Optional feature name in the PartBody tree.",
@@ -1790,6 +1810,19 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "description": "Pulling direction plane: 'xy', 'yz', 'zx'",
                         "enum": ["xy", "yz", "zx"],
                         "default": "xy",
+                    },
+                    "faces": {
+                        "type": "array",
+                        "description": "Multi-face selectors ('Face.N', 'F:...', or selector dict).",
+                    },
+                    "pull_direction": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "Explicit world unit vector [dx,dy,dz] overriding pulling_direction.",
+                    },
+                    "neutral_plane": {
+                        "type": "object",
+                        "description": "Datum neutral plane {origin_mm:[x,y,z], normal:[nx,ny,nz]}; resolves coplanar BRep face.",
                     },
                 },
                 "required": ["angle"],

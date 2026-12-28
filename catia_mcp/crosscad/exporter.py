@@ -815,7 +815,17 @@ def _export_body_shapes(
                     "thickness": _round_m(mm_to_m(thk_mm)),
                 }
                 try:
-                    rnode["symmetric"] = bool(sh.IsSymmetric)
+                    sym = bool(sh.IsSymmetric)
+                    if ctx.get("schema_version") == "crosscad-ir/1.3":
+                        is_top = bool(getattr(sh, "IsFromTop", True))
+                        rnode["direction"] = "normal_to_sketch" if is_top else "parallel_to_sketch"
+                        rnode["thickness_side"] = "both" if sym else "side1"
+                        if not is_top:
+                            sk_frame = ctx.get("sketch_frames", {}).get(sk_id) or {}
+                            xdir = sk_frame.get("xdir") or [1.0, 0.0, 0.0]
+                            rnode["material_direction"] = [float(c) for c in xdir]
+                    else:
+                        rnode["symmetric"] = sym
                 except Exception:  # noqa: BLE001
                     pass
                 nodes.append(rnode)
@@ -1086,7 +1096,7 @@ def export_part_to_ir(
     """Export active ``.CATPart`` or ``.CATProduct`` to validated CrossCAD-IR Layer 1."""
     raw_sv = args.get("schema_version")
     schema_version = str(raw_sv or "crosscad-ir/1.1").strip()
-    if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"):
+    if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2", "crosscad-ir/1.3"):
         raise CodedError(
             f"Unsupported export schema_version {schema_version!r}.",
             code="EXPORT_INVALID_INPUT",

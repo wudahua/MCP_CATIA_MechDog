@@ -164,6 +164,65 @@ def _invoke_tool(tool_router: dict[str, Any], name: str, arguments: dict[str, An
     return {"ok": True, "message": str(res), "data": {}}
 
 
+def _measure_last_hybrid_surface(
+    conn: Any,
+    part: Any,
+    node_features: dict[str, str],
+) -> dict[str, Any] | None:
+    """Measure surface area & COG of the latest valid surface HybridShape (Area > 0)."""
+    from catia_mcp.tools.measurement import read_measurable_array
+
+    try:
+        doc = part.Parent
+        try:
+            spa = doc.GetWorkbench("SPAWorkbench")
+        except AttributeError:
+            spa = conn.app.GetWorkbench("SPAWorkbench")
+    except Exception:  # noqa: BLE001
+        return None
+
+    candidates: list[Any] = []
+    # Prefer node_features in reverse creation order, then all HybridBodies shapes.
+    for feat_name in reversed(list(node_features.values())):
+        try:
+            cand = part.FindObjectByName(feat_name)
+            if cand is not None:
+                candidates.append(cand)
+        except Exception:  # noqa: BLE001
+            continue
+    try:
+        hbs = part.HybridBodies
+        for i in range(int(hbs.Count), 0, -1):
+            hb = hbs.Item(i)
+            if hasattr(hb, "HybridShapes"):
+                hs_col = hb.HybridShapes
+                for j in range(int(hs_col.Count), 0, -1):
+                    candidates.append(hs_col.Item(j))
+    except Exception:  # noqa: BLE001
+        pass
+
+    for hs in candidates:
+        try:
+            m = spa.GetMeasurable(part.CreateReferenceFromObject(hs))
+            area_m2 = float(m.Area)
+            if area_m2 <= 1e-12:
+                continue
+            cog_mm = read_measurable_array(conn.app, m, "GetCOG", 3)
+            return {
+                "name": str(getattr(hs, "Name", "")),
+                "baseline": {
+                    "source_cad": "catia",
+                    "units": "meters",
+                    "volume_m3": 0.0,
+                    "surface_area_m2": area_m2,
+                    "center_of_mass_m": [float(cog_mm[i]) * 1e-3 for i in range(3)],
+                },
+            }
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
 def _measure_tight_bbox_mm(tool_router: dict[str, Any]) -> dict[str, Any] | None:
     if "catia_get_extreme_point" not in tool_router:
         return None
@@ -911,12 +970,22 @@ def execute_ir(
             if baseline is not None:
                 baseline_cmp = compare_baselines(baseline, actual_baseline, tier=baseline_tier)
                 baseline_verdict = str(baseline_cmp.get("verdict", "UNKNOWN"))
-        elif not surface_only:
-            raise CodedError(
-                f"Expected solid baseline verification, but catia_get_inertia returned no solid mass: {inertia_res.get('message')}",
-                code="NO_MATERIAL",
-                stage="execute",
-            )
+        else:
+            # Pure open-surface part (e.g., Profile 1.3 surface_offset_open_v13):
+            # measure the last created HybridShape directly via SPAWorkbench.
+            surf_metrics = _measure_last_hybrid_surface(conn, part, node_features)
+            if surf_metrics is not None:
+                actual_baseline = surf_metrics["baseline"]
+                surface_only = True
+                if baseline is not None:
+                    baseline_cmp = compare_baselines(baseline, actual_baseline, tier=baseline_tier)
+                    baseline_verdict = str(baseline_cmp.get("verdict", "UNKNOWN"))
+            elif not surface_only:
+                raise CodedError(
+                    f"Expected solid baseline verification, but catia_get_inertia returned no solid mass: {inertia_res.get('message')}",
+                    code="NO_MATERIAL",
+                    stage="execute",
+                )
 
         verify = {
             "mode": verify_mode,
@@ -925,8 +994,24 @@ def execute_ir(
             "baseline_verdict": baseline_verdict,
             "metrics": {
                 "volume_mm3": inertia.get("volume_mm3") if has_solid_mass else None,
-                "area_mm2": inertia.get("area_mm2") if has_solid_mass else None,
-                "center_of_gravity_mm": inertia.get("center_of_gravity_mm") if has_solid_mass else None,
+                "area_mm2": (
+                    inertia.get("area_mm2")
+                    if has_solid_mass
+                    else (actual_baseline["surface_area_m2"] * 1e6 if actual_baseline else None)
+                ),
+                "center_of_gravity_mm": (
+                    inertia.get("center_of_gravity_mm")
+                    if has_solid_mass
+                    else (
+                        {
+                            "x": actual_baseline["center_of_mass_m"][0] * 1e3,
+                            "y": actual_baseline["center_of_mass_m"][1] * 1e3,
+                            "z": actual_baseline["center_of_mass_m"][2] * 1e3,
+                        }
+                        if actual_baseline and "center_of_mass_m" in actual_baseline
+                        else None
+                    )
+                ),
                 "tight_bbox_mm": tight_bbox,
             },
             "actual_baseline": actual_baseline,

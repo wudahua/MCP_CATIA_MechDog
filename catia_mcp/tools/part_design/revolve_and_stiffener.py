@@ -32,6 +32,7 @@ from catia_mcp.topo_search import (
     topology_reference,
     topology_references,
 )
+from catia_mcp.tools.measurement import read_measurable_array
 from catia_mcp.update_errors import describe, failing_elements
 from catia_mcp.tools.part_design.helpers import (
     _EDGE_ANCHOR_PROPERTIES,
@@ -874,6 +875,36 @@ class PartDesignRevolveStiffenerMixin:
 
 
 
+    def _body_vol_and_cog_mm(self, part: Any, body: Any) -> tuple[float | None, list[float] | None]:
+        """Measure solid body volume (mm3) and center of gravity (mm) via SPAWorkbench."""
+        try:
+            doc = part.Parent
+            try:
+                spa = doc.GetWorkbench("SPAWorkbench")
+            except AttributeError:
+                spa = self.conn.app.GetWorkbench("SPAWorkbench")
+            measurable = spa.GetMeasurable(part.CreateReferenceFromObject(body))
+            vol_mm3 = float(measurable.Volume) * 1e9
+            cog_raw = read_measurable_array(self.conn.app, measurable, "GetCOG", 3)
+            cog_mm = [float(cog_raw[0]), float(cog_raw[1]), float(cog_raw[2])]
+            return vol_mm3, cog_mm
+        except Exception:  # noqa: BLE001
+            return self._body_volume_mm3(part, body), None
+
+    @staticmethod
+    def _added_cog_mm(
+        v0: float | None,
+        c0: list[float] | None,
+        v1: float | None,
+        c1: list[float] | None,
+    ) -> list[float] | None:
+        if v0 is None or v1 is None or c0 is None or c1 is None:
+            return None
+        dv = v1 - v0
+        if abs(dv) <= 1e-6:
+            return None
+        return [(v1 * c1[i] - v0 * c0[i]) / dv for i in range(3)]
+
     def _stiffener(self, args: dict[str, Any]) -> str:
         """Create a Part Design stiffener (rib) from an open profile sketch."""
         try:
@@ -899,31 +930,70 @@ class PartDesignRevolveStiffenerMixin:
             )
         symmetric = True if args.get("symmetric") is None else bool(args["symmetric"])
         reverse_dir = bool(args.get("reverse_direction", False))
+        reverse_thk = bool(args.get("reverse_thickness", False))
+        mat_dir = args.get("material_direction")
+        thk_dir = args.get("thickness_direction")
+        mid_mm = args.get("sketch_midpoint_mm")
+
+        def _valid_vec3(v: Any) -> list[float] | None:
+            if (
+                isinstance(v, (list, tuple))
+                and len(v) == 3
+                and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in v)
+            ):
+                return [float(c) for c in v]
+            return None
+
+        mat_vec = _valid_vec3(mat_dir)
+        thk_vec = _valid_vec3(thk_dir)
+        mid_vec = _valid_vec3(mid_mm)
 
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
         body = self._prepare_body(part)
         sketch = self._get_last_sketch(args.get("sketch_name"))
-        before = self._body_volume_mm3(part, body)
+        before, cog_before = self._body_vol_and_cog_mm(part, body)
         stf = part.ShapeFactory.AddNewStiffener(sketch)
+        depth_flipped = False
+        thk_flipped = False
         try:
             stf.Thickness.Value = thickness
             stf.IsSymmetric = symmetric
             stf.IsFromTop = (mode == "from_top")
             if reverse_dir:
                 stf.ReverseDepth()
+                depth_flipped = True
+            if not symmetric and reverse_thk:
+                stf.ReverseThickness()
+                thk_flipped = True
             if args.get("name"):
                 try:
                     stf.Name = str(args["name"])
                 except Exception:  # noqa: BLE001
                     pass
-            self._safe_update(part, stf)
+            upd_err = self._try_update(part, stf)
+            if upd_err is not None and mat_vec is not None and not depth_flipped:
+                stf.ReverseDepth()
+                depth_flipped = True
+                self._safe_update(part, stf)
+            elif upd_err is not None:
+                self._safe_update(part, stf)
         except Exception:
             self._remove_feature(part, stf, body)
             raise
 
         self.conn.refresh_display()
-        after = self._body_volume_mm3(part, body)
+        after, cog_after = self._body_vol_and_cog_mm(part, body)
+        if (before is not None and after is not None and abs(after - before) < 1e-6) and mat_vec is not None and not depth_flipped:
+            try:
+                stf.ReverseDepth()
+                depth_flipped = True
+                self._safe_update(part, stf)
+                self.conn.refresh_display()
+                after, cog_after = self._body_vol_and_cog_mm(part, body)
+            except Exception:  # noqa: BLE001
+                pass
+
         if before is not None and after is not None and abs(after - before) < 1e-6:
             self._remove_feature(part, stf, body)
             raise FeatureRejected(
@@ -931,6 +1001,83 @@ class PartDesignRevolveStiffenerMixin:
                 "Check sketch plane, thickness, mode, or reverse_direction.",
                 rolled_back=True,
             )
+
+        # Closed-loop material_direction verification/flip against added COG.
+        added_cog = self._added_cog_mm(before, cog_before, after, cog_after)
+        if mat_vec is not None and mid_vec is not None and added_cog is not None:
+            proj = sum((added_cog[i] - mid_vec[i]) * mat_vec[i] for i in range(3))
+            if proj < -1e-4:
+                try:
+                    stf.ReverseDepth()
+                    depth_flipped = not depth_flipped
+                    self._safe_update(part, stf)
+                    self.conn.refresh_display()
+                    after, cog_after = self._body_vol_and_cog_mm(part, body)
+                    added_cog = self._added_cog_mm(before, cog_before, after, cog_after)
+                except Exception as exc:  # noqa: BLE001
+                    self._remove_feature(part, stf, body)
+                    raise FeatureRejected(
+                        f"Stiffener added material opposite to material_direction and ReverseDepth failed: {exc}",
+                        rolled_back=True,
+                    ) from exc
+
+        # Closed-loop thickness_direction verification/flip for single-sided ribs.
+        if not symmetric and thk_vec is not None and mid_vec is not None and added_cog is not None:
+            proj_t = sum((added_cog[i] - mid_vec[i]) * thk_vec[i] for i in range(3))
+            if proj_t < -1e-4:
+                try:
+                    stf.ReverseThickness()
+                    thk_flipped = not thk_flipped
+                    self._safe_update(part, stf)
+                    self.conn.refresh_display()
+                    after, cog_after = self._body_vol_and_cog_mm(part, body)
+                    added_cog = self._added_cog_mm(before, cog_before, after, cog_after)
+                except Exception as exc:  # noqa: BLE001
+                    self._remove_feature(part, stf, body)
+                    raise FeatureRejected(
+                        f"Stiffener thickness landed opposite to thickness_direction and ReverseThickness failed: {exc}",
+                        rolled_back=True,
+                    ) from exc
+                if added_cog is not None:
+                    proj_t2 = sum((added_cog[i] - mid_vec[i]) * thk_vec[i] for i in range(3))
+                    if proj_t2 < 0.05:
+                        self._remove_feature(part, stf, body)
+                        raise FeatureRejected(
+                            f"Stiffener ReverseThickness did not shift material onto thickness_direction "
+                            f"(proj_before={proj_t:.4f} mm, proj_after={proj_t2:.4f} mm).",
+                            rolled_back=True,
+                        )
+            elif abs(proj_t) < 0.05:
+                try:
+                    stf.ReverseThickness()
+                    thk_flipped = not thk_flipped
+                    self._safe_update(part, stf)
+                    self.conn.refresh_display()
+                    after2, cog_after2 = self._body_vol_and_cog_mm(part, body)
+                    added_cog2 = self._added_cog_mm(before, cog_before, after2, cog_after2)
+                    proj_t2 = (
+                        sum((added_cog2[i] - mid_vec[i]) * thk_vec[i] for i in range(3))
+                        if added_cog2 is not None
+                        else 0.0
+                    )
+                    if proj_t2 >= 0.05:
+                        after, cog_after, added_cog = after2, cog_after2, added_cog2
+                    else:
+                        self._remove_feature(part, stf, body)
+                        raise FeatureRejected(
+                            f"Single-sided stiffener showed no lateral thickness offset along "
+                            f"thickness_direction (proj_before={proj_t:.4f} mm, proj_after={proj_t2:.4f} mm).",
+                            rolled_back=True,
+                        )
+                except FeatureRejected:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    self._remove_feature(part, stf, body)
+                    raise FeatureRejected(
+                        f"Single-sided stiffener ReverseThickness probe failed: {exc}",
+                        rolled_back=True,
+                    ) from exc
+
         delta = (after - before) if (before is not None and after is not None) else None
         return success_result(
             "catia_stiffener",
@@ -940,9 +1087,12 @@ class PartDesignRevolveStiffenerMixin:
                 "thickness_mm": thickness,
                 "mode": mode,
                 "symmetric": symmetric,
+                "depth_flipped": depth_flipped,
+                "thickness_flipped": thk_flipped,
                 "volume_before_mm3": before,
                 "volume_after_mm3": after,
                 "delta_volume_mm3": delta,
+                "added_cog_mm": added_cog,
             },
             modified=True,
         )

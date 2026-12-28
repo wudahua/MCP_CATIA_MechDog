@@ -176,20 +176,171 @@ def lower_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
     }]
 
 
+def _sketch_midpoint_world_mm(sk_node: dict[str, Any] | None, frame: dict[str, Any] | None) -> list[float] | None:
+    if not isinstance(sk_node, dict) or not isinstance(frame, dict):
+        return None
+    prof = sk_node.get("profile") or []
+    pts_2d: list[tuple[float, float]] = []
+    for ent in prof:
+        if not isinstance(ent, dict):
+            continue
+        if ent.get("kind") == "line" and all(_is_num(ent.get(k)) for k in ("x1", "y1", "x2", "y2")):
+            pts_2d.append((float(ent["x1"]), float(ent["y1"])))
+            pts_2d.append((float(ent["x2"]), float(ent["y2"])))
+    if not pts_2d:
+        return None
+    mx = sum(p[0] for p in pts_2d) / len(pts_2d)
+    my = sum(p[1] for p in pts_2d) / len(pts_2d)
+    org = frame.get("origin") or [0.0, 0.0, 0.0]
+    u = frame.get("xdir") or [1.0, 0.0, 0.0]
+    v = frame.get("ydir") or [0.0, 1.0, 0.0]
+    return [
+        m_to_mm(float(org[i]) + mx * float(u[i]) + my * float(v[i]))
+        for i in range(3)
+    ]
+
+
+def _sketch_normal(frame: dict[str, Any] | None) -> list[float] | None:
+    if not isinstance(frame, dict):
+        return None
+    u = frame.get("xdir")
+    v = frame.get("ydir")
+    if not (isinstance(u, (list, tuple)) and len(u) == 3 and isinstance(v, (list, tuple)) and len(v) == 3):
+        return None
+    ux, uy, uz = float(u[0]), float(u[1]), float(u[2])
+    vx, vy, vz = float(v[0]), float(v[1]), float(v[2])
+    nx = uy * vz - uz * vy
+    ny = uz * vx - ux * vz
+    nz = ux * vy - uy * vx
+    mag = (nx * nx + ny * ny + nz * nz) ** 0.5
+    if mag <= 1e-12:
+        return None
+    return [nx / mag, ny / mag, nz / mag]
+
+
+def orient_sketch_for_single_side_normal_rib(
+    sk_node: dict[str, Any],
+    rib_node: dict[str, Any],
+) -> dict[str, Any]:
+    """Ensure a single-sided ``normal_to_sketch`` rib sketch line faces ``thickness_direction``.
+
+    Measured on CATIA V5-6R2020 (B30 SP0): ``AddNewStiffener(IsFromTop=True,
+    IsSymmetric=False)`` ignores ``ReverseThickness()`` and always thickens to
+    the **left** of the open sketch line (``n_left = n_sketch x t_line``).
+    Reversing the line direction ``(x1, y1) <-> (x2, y2)`` deterministically
+    flips the single-sided thickness across the sketch centerline.
+    """
+    if str(rib_node.get("direction") or "").strip().lower() != "normal_to_sketch":
+        return sk_node
+    if str(rib_node.get("thickness_side") or "").strip().lower() not in ("side1", "side2"):
+        return sk_node
+    thk_dir = rib_node.get("thickness_direction")
+    if not (isinstance(thk_dir, (list, tuple)) and len(thk_dir) == 3):
+        return sk_node
+    frame = sk_node.get("frame")
+    sk_norm = _sketch_normal(frame)
+    if sk_norm is None or not isinstance(frame, dict):
+        return sk_node
+    prof = sk_node.get("profile") or []
+    first_line = next(
+        (
+            e for e in prof
+            if isinstance(e, dict)
+            and e.get("kind") == "line"
+            and all(_is_num(e.get(k)) for k in ("x1", "y1", "x2", "y2"))
+        ),
+        None,
+    )
+    if first_line is None:
+        return sk_node
+    u = frame.get("xdir") or [1.0, 0.0, 0.0]
+    v = frame.get("ydir") or [0.0, 1.0, 0.0]
+    du = float(first_line["x2"]) - float(first_line["x1"])
+    dv = float(first_line["y2"]) - float(first_line["y1"])
+    tw = [du * float(u[i]) + dv * float(v[i]) for i in range(3)]
+    tmag = (tw[0] * tw[0] + tw[1] * tw[1] + tw[2] * tw[2]) ** 0.5
+    if tmag <= 1e-12:
+        return sk_node
+    tx, ty, tz = tw[0] / tmag, tw[1] / tmag, tw[2] / tmag
+    # n_left = n_sketch x t_world
+    lx = sk_norm[1] * tz - sk_norm[2] * ty
+    ly = sk_norm[2] * tx - sk_norm[0] * tz
+    lz = sk_norm[0] * ty - sk_norm[1] * tx
+    dot_val = lx * float(thk_dir[0]) + ly * float(thk_dir[1]) + lz * float(thk_dir[2])
+    if dot_val >= 0.0:
+        return sk_node
+
+    rev_prof: list[Any] = []
+    for ent in reversed(prof):
+        if isinstance(ent, dict) and ent.get("kind") == "line":
+            cp = dict(ent)
+            cp["x1"], cp["y1"], cp["x2"], cp["y2"] = ent["x2"], ent["y2"], ent["x1"], ent["y1"]
+            rev_prof.append(cp)
+        else:
+            rev_prof.append(ent)
+    updated = dict(sk_node)
+    updated["profile"] = rev_prof
+    return updated
+
+
 def lower_rib(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
-    """Lower CrossCAD-IR ``rib`` (``sketch`` + ``thickness``) to ``catia_stiffener``."""
+    """Lower CrossCAD-IR ``rib`` (1.0–1.2 legacy & 1.3 explicit direction/thickness) to ``catia_stiffener``."""
     nid = str(node["id"])
     sk_id = str(node["sketch"])
     thk_mm = m_to_mm(float(node["thickness"]))
+
+    direction = str(node.get("direction") or "").strip().lower()
+    if direction == "parallel_to_sketch":
+        mode = "from_side"
+    elif direction == "normal_to_sketch":
+        mode = "from_top"
+    else:
+        mode = str(node.get("mode") or "from_top").strip().lower()
+
+    tside = str(node.get("thickness_side") or "").strip().lower()
+    if tside == "both":
+        symmetric = True
+    elif tside in ("side1", "side2"):
+        symmetric = False
+    else:
+        symmetric = True if node.get("symmetric") is None else bool(node.get("symmetric"))
+
+    frame = (ctx.get("sketch_frames") or {}).get(sk_id)
+    sk_node = (ctx.get("sketch_nodes") or {}).get(sk_id)
+    sk_norm = _sketch_normal(frame)
+    mid_mm = _sketch_midpoint_world_mm(sk_node, frame)
+
     args: dict[str, Any] = {
         "sketch_name": sk_id,
         "thickness": thk_mm,
-        "symmetric": True if node.get("symmetric") is None else bool(node.get("symmetric")),
-        "mode": str(node.get("mode") or "from_top").strip().lower(),
+        "symmetric": symmetric,
+        "mode": mode,
         "name": nid,
     }
     if node.get("reversed") is not None:
         args["reverse_direction"] = bool(node["reversed"])
+
+    # Profile 1.3 explicit world-space material & thickness vectors.
+    mat_dir = node.get("material_direction")
+    if isinstance(mat_dir, (list, tuple)) and len(mat_dir) == 3:
+        args["material_direction"] = [float(c) for c in mat_dir]
+    elif direction == "normal_to_sketch" and sk_norm is not None:
+        args["material_direction"] = [-c for c in sk_norm]
+
+    thk_dir = node.get("thickness_direction")
+    if not symmetric:
+        if isinstance(thk_dir, (list, tuple)) and len(thk_dir) == 3:
+            # RFC-001 disambiguation: thickness_direction ALWAYS points directly
+            # to the actual thickened side — NEVER re-negate for side1 vs side2.
+            args["thickness_direction"] = [float(c) for c in thk_dir]
+        elif direction == "parallel_to_sketch" and sk_norm is not None:
+            args["thickness_direction"] = (
+                list(sk_norm) if tside == "side1" else [-c for c in sk_norm]
+            )
+
+    if mid_mm is not None and ("material_direction" in args or "thickness_direction" in args):
+        args["sketch_midpoint_mm"] = mid_mm
+
     return [{
         "id": nid,
         "node_id": nid,

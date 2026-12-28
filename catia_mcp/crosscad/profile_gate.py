@@ -9,7 +9,7 @@ from crosscad_ir import validate as cx_validate
 
 CATIA_EXTENSION_NAMESPACE = "catia"
 
-#: Solid, Profile 1.2 surface/var_fillet, and assembly nodes supported by the offline CATIA compiler.
+#: Solid, Profile 1.2/1.3 surface/var_fillet/draft, and assembly nodes supported by the offline CATIA compiler.
 BATCH1_NODE_TYPES = frozenset({
     "box",
     "sketch",
@@ -22,12 +22,14 @@ BATCH1_NODE_TYPES = frozenset({
     "shell",
     "loft",
     "rib",
+    "draft",
     "linear_pattern",
     "circular_pattern",
     "mirror",
     "combine",
     "surface_planar",
     "surface_revolve",
+    "surface_offset",
     "surface_cut",
     "sweep",
     "component",

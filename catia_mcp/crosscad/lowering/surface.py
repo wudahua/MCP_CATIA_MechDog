@@ -211,15 +211,17 @@ def lower_sweep(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any
 
 
 def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
-    """Lower Profile 1.2 ``surface_planar`` to a GSD datum plane.
+    """Lower Profile 1.2/1.3 ``surface_planar``.
 
-    ``catia_gsd_fill`` rejects raw 4-line rectangle sketches on B30 SP0; an
-    infinite datum plane splits any solid cleanly with ``catia_split_solid``.
+    When referenced by ``surface_offset`` (Profile 1.3 open offset sheet) and
+    backed by a rectangular sketch, emits a bounded planar sheet via
+    ``catia_gsd_line`` + ``catia_gsd_extrude`` so its measured surface area is
+    exact. Otherwise keeps the infinite datum plane path used by ``surface_cut``.
     """
     nid = str(node["id"])
+    sk_id = str(node["sketch"]) if node.get("sketch") else ""
     frame = node.get("frame")
-    if frame is None and node.get("sketch"):
-        sk_id = str(node["sketch"])
+    if frame is None and sk_id:
         frame = (ctx.get("sketch_frames") or {}).get(sk_id)
     if not isinstance(frame, dict):
         raise ArgumentRejected(
@@ -233,6 +235,46 @@ def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
     v_vec = [float(x) for x in frame["ydir"]]
     normal = _norm(_cross(u_vec, v_vec))
     ctx.setdefault("surface_normals", {})[nid] = normal
+
+    # Bounded open sheet path for surface_offset consumers.
+    if nid in (ctx.get("bounded_planar_surfaces") or set()) and sk_id:
+        sk_node = (ctx.get("sketch_nodes") or {}).get(sk_id) or {}
+        prof = sk_node.get("profile") or []
+        if len(prof) == 1 and isinstance(prof[0], dict) and prof[0].get("kind") == "rectangle":
+            rect = prof[0]
+            cx = m_to_mm(float(rect.get("cx", 0.0)))
+            cy = m_to_mm(float(rect.get("cy", 0.0)))
+            w_mm = m_to_mm(float(rect["width"]))
+            h_mm = m_to_mm(float(rect["height"]))
+            u_min = cx - w_mm * 0.5
+            u_max = cx + w_mm * 0.5
+            v_min = cy - h_mm * 0.5
+            p1 = [origin_mm[i] + u_min * u_vec[i] + v_min * v_vec[i] for i in range(3)]
+            p2 = [origin_mm[i] + u_max * u_vec[i] + v_min * v_vec[i] for i in range(3)]
+            edge_name = f"{nid}_edge"
+            ctx.setdefault("bounded_surface_normals", {})[nid] = normal
+            return [
+                {
+                    "id": edge_name,
+                    "node_id": nid,
+                    "tool": "catia_gsd_line",
+                    "args": {"point1": p1, "point2": p2, "name": edge_name},
+                    "expect": {},
+                },
+                {
+                    "id": nid,
+                    "node_id": nid,
+                    "tool": "catia_gsd_extrude",
+                    "args": {
+                        "profile": edge_name,
+                        "direction": v_vec,
+                        "limit1": h_mm,
+                        "limit2": 0.0,
+                        "name": nid,
+                    },
+                    "expect": {},
+                },
+            ]
 
     for plane_name, canonical_n, axis_idx in _CANONICAL_PLANES:
         dot_val = _dot(normal, canonical_n)
@@ -264,6 +306,47 @@ def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
             "node_id": nid,
             "tool": "catia_gsd_plane_3points",
             "args": {"point1": p1, "point2": p2, "point3": p3, "name": nid},
+            "expect": {},
+        }
+    ]
+
+
+def lower_surface_offset(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Profile 1.3 open ``surface_offset`` (``closed=false``) to ``catia_gsd_offset_surface``."""
+    nid = str(node["id"])
+    surface = str(node.get("surface") or "")
+    if not surface:
+        raise ArgumentRejected(
+            f"surface_offset node {nid!r} missing required 'surface' reference.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    if node.get("closed") is True:
+        raise ArgumentRejected(
+            f"surface_offset node {nid!r} forbids closed=true (Profile 1.3 requires open offset sheet).",
+            code="CROSSCAD_PROFILE_INVALID",
+            stage="validate",
+        )
+    dist_mm = m_to_mm(float(node["distance"]))
+    reverse = bool(node.get("reverse", False))
+    if surface in (ctx.get("bounded_surface_normals") or {}):
+        # B30 SP0 measured: HybridShapeExtrude sheet from edge+v has -sketch_normal
+        # orientation, so AddNewOffset(reverse=True) moves along +sketch_normal.
+        reverse = not reverse
+    if dist_mm < 0.0:
+        dist_mm = abs(dist_mm)
+        reverse = not reverse
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_offset_surface",
+            "args": {
+                "surface": surface,
+                "offset": dist_mm,
+                "reverse": reverse,
+                "name": nid,
+            },
             "expect": {},
         }
     ]

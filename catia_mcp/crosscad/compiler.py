@@ -13,6 +13,7 @@ from catia_mcp.crosscad.lowering import (
     lower_circular_pattern,
     lower_combine,
     lower_component,
+    lower_draft,
     lower_extrude,
     lower_fillet,
     lower_hole,
@@ -25,11 +26,13 @@ from catia_mcp.crosscad.lowering import (
     lower_shell,
     lower_sketch,
     lower_surface_cut,
+    lower_surface_offset,
     lower_surface_planar,
     lower_surface_revolve,
     lower_sweep,
     lower_var_fillet,
 )
+from catia_mcp.crosscad.lowering.extrude import orient_sketch_for_single_side_normal_rib
 from catia_mcp.crosscad.lowering.region_filter import filter_sketch_for_region_anchors
 from catia_mcp.crosscad.profile_gate import check_catia_profile
 
@@ -47,12 +50,14 @@ _LOWERERS = {
     "shell": lower_shell,
     "loft": lower_loft,
     "rib": lower_rib,
+    "draft": lower_draft,
     "linear_pattern": lower_linear_pattern,
     "circular_pattern": lower_circular_pattern,
     "mirror": lower_mirror,
     "combine": lower_combine,
     "surface_planar": lower_surface_planar,
     "surface_revolve": lower_surface_revolve,
+    "surface_offset": lower_surface_offset,
     "surface_cut": lower_surface_cut,
     "sweep": lower_sweep,
     "component": lower_component,
@@ -110,13 +115,22 @@ def compile_ir_to_plan(
         "sketch_frames": {},
         "sketch_datum_hints": {},
         "sketch_offsets": {},
+        "sketch_nodes": {},
         "node_to_body": {},
+        "bounded_planar_surfaces": set(),
+        "bounded_surface_normals": {},
         "warnings": list(gate["warnings"]),
         "extrude_direction_basis": graph.get("extrude_direction_basis"),
     }
     tool_body_ids: set[str] = set()
     for n in graph.get("nodes") or []:
-        if isinstance(n, dict) and n.get("type") == "combine":
+        if not isinstance(n, dict):
+            continue
+        if n.get("type") == "sketch" and n.get("id"):
+            ctx["sketch_nodes"][str(n["id"])] = n
+        elif n.get("type") == "surface_offset" and n.get("surface"):
+            ctx["bounded_planar_surfaces"].add(str(n["surface"]))
+        elif n.get("type") == "combine":
             for tb in n.get("tool_bodies") or []:
                 if isinstance(tb, str):
                     tool_body_ids.add(tb)
@@ -199,6 +213,12 @@ def compile_ir_to_plan(
                         ),
                         "detail": rf_meta,
                     })
+            elif (
+                isinstance(nxt, dict)
+                and str(nxt.get("type") or "") == "rib"
+                and str(nxt.get("sketch") or "") == nid
+            ):
+                target_node = orient_sketch_for_single_side_normal_rib(target_node, nxt)
 
         lowered = fn(target_node, ctx)
         if ntype in _BODY_PRODUCERS and nid not in ctx["node_to_body"]:
