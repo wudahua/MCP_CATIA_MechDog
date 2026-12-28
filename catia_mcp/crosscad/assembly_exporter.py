@@ -62,7 +62,7 @@ _ORIENT_CODE_TO_ALIGNMENT: dict[int, str] = {
     1: "anti_aligned",
 }
 
-_ALIGNED_MATE_TYPES = frozenset({"coincident", "distance", "angle"})
+_ALIGNED_MATE_TYPES = frozenset({"coincident", "distance", "angle", "tangent"})
 _BRP_RE = re.compile(r"Brp:\([^)]+\)")
 
 

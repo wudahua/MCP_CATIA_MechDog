@@ -2,6 +2,53 @@
 
 All notable changes to this project are documented here.
 
+## [1.9.2] — 2026-12-28 · PR #38 `assembly_metrics` Alignment, `tangent` Alignment Export Fix & Phase 2 Handoff Packages
+
+A PATCH release aligning `scripts/crosscad_replay_handoff.py` with the newly
+merged PR #38 `crosscad-evidence/1` `assembly_metrics` schema, fixing a real
+cross-kernel export bug where `tangent` mates dropped their
+`aligned`/`anti_aligned` orientation, and certifying two new pure Layer 1
+Phase 2 assembly handoff packages (`catia_tangent_angle_assembly` and
+`catia_nested_subasm_datum_assembly`) at exact `0.0` across all 4 core metrics
+on CATIA V5-6R2020 (B30 SP0).
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2 conformance: **38/38**.
+
+### Fixed
+
+* **`tangent` `alignment` dropped during assembly export**
+  (`catia_mcp/crosscad/assembly_exporter.py`):
+  * Added `"tangent"` to `_ALIGNED_MATE_TYPES` (previously only
+    `{"coincident", "distance", "angle"}`). Without it, an external tangent
+    (`anti_aligned`, `x=40 mm`) lost its orientation on export and replayed as
+    an internal tangent (`aligned`, `x=20 mm`, `20 mm` bbox error).
+
+### Changed
+
+* **PR #38 `assembly_metrics` support** (`scripts/crosscad_replay_handoff.py`):
+  * Added `build_assembly_metrics()` producing `component_pose_errors`,
+    `constraint_summary`, and `part_sha256_map` matching
+    `CrossCAD-IR` PR #38 `schema/crosscad-evidence.schema.json`.
+  * Added `schema_supports_assembly_metrics()` auto-detection plus
+    `--emit-assembly-metrics` / `--no-assembly-metrics` flags; default
+    `--server-version` bumped to `"1.9.2"`.
+* **Tests**: added `tests/test_v192_assembly_metrics_2026_12_28.py`
+  (**3 tests**, incl. live PR #38 schema validation and `tangent` export
+  regression check).
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **`catia_tangent_angle_assembly`** (3 parts / 7 mates: `lock`, `coincident`,
+  `concentric`, `datum_plane`, `tangent`, `angle`): **`PASS_CORE_STRICT`**,
+  all 4 metrics **`0.0`**, `warnings=[]`, `gaps=[]`,
+  `ROLLER_PIN.1=[40.0, 0.0, 0.0]` (external tangent),
+  `ANGLED_ARM.1=[-15.0, 0.0, 10.0]` (`rotZ=+30.0°`, `dim_readback=30.0°`),
+  `DOCS: 0 -> 0`.
+* **`catia_nested_subasm_datum_assembly`** (2-level nested sub-assembly,
+  6 orthogonal `datum_plane` mates): **`PASS_CORE_STRICT`**, all 4 metrics
+  **`0.0`**, `warnings=[]`, `gaps=[]`, analytical match to 8–10 sig figs
+  (`V=3.14345134e-5 m³`), `DOCS: 0 -> 0`.
+
 ## [1.9.1] — 2026-12-28 · Off-Centroid Planar Face Anchor Matching & `sw_multi_mate_bracket_assembly` L3
 
 A PATCH release enabling exact matching of off-centroid interior planar face

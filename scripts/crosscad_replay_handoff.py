@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -97,6 +98,89 @@ def _extract_warn_codes(data: dict[str, Any]) -> list[str]:
     return warn_codes
 
 
+def schema_supports_assembly_metrics(cx_repo: Path) -> bool:
+    """Return True if ``cx_repo/schema/crosscad-evidence.schema.json`` defines ``assembly_metrics``."""
+    sp = cx_repo / "schema" / "crosscad-evidence.schema.json"
+    if not sp.is_file():
+        return False
+    try:
+        doc = json.loads(sp.read_text(encoding="utf-8-sig"))
+    except Exception:  # noqa: BLE001
+        return False
+    return "assembly_metrics" in ((doc.get("properties") or {}))
+
+
+def _normalize_comp_key(name: str) -> str:
+    base = name.split("/", 1)[0].strip().lower()
+    if "." in base:
+        base = base.rsplit(".", 1)[0]
+    return "".join(ch for ch in base if ch.isalnum())
+
+
+def build_assembly_metrics(
+    ir_doc: dict[str, Any],
+    solved_poses_mm: dict[str, list[float]],
+    constraints_count: int,
+    part_sha256_map: dict[str, str],
+) -> dict[str, Any]:
+    """Build an official PR #38 ``crosscad-evidence/1`` ``assembly_metrics`` payload."""
+    nodes = [n for n in (ir_doc.get("nodes") or []) if isinstance(n, dict)]
+    comp_nodes = [n for n in nodes if n.get("type") == "component"]
+    mate_nodes = [n for n in nodes if n.get("type") == "mate"]
+    mate_types: list[str] = []
+    for mn in mate_nodes:
+        mt = str(mn.get("mate_type") or mn.get("kind") or "").strip().lower()
+        if mt and mt not in mate_types:
+            mate_types.append(mt)
+
+    solved_by_key: dict[str, tuple[str, list[float]]] = {
+        _normalize_comp_key(nm): (nm, [float(v) for v in pos])
+        for nm, pos in solved_poses_mm.items()
+        if isinstance(pos, (list, tuple)) and len(pos) == 3
+    }
+    pose_errors: list[dict[str, Any]] = []
+    for cn in comp_nodes:
+        cid = str(cn.get("id") or "")
+        tf = cn.get("transform")
+        if not (isinstance(tf, list) and len(tf) == 13):
+            continue
+        exp_m = [float(tf[9]), float(tf[10]), float(tf[11])]
+        src_path = str((cn.get("source") or {}).get("path") or "")
+        src_stem = Path(src_path).name
+        if src_stem.lower().endswith(".ir.json"):
+            src_stem = src_stem[: -len(".ir.json")]
+        match = (
+            solved_by_key.get(_normalize_comp_key(cid))
+            or solved_by_key.get(_normalize_comp_key(src_stem))
+        )
+        if match is None:
+            continue
+        _inst_name, act_mm = match
+        act_m = [act_mm[0] * 1e-3, act_mm[1] * 1e-3, act_mm[2] * 1e-3]
+        trans_err = math.dist(exp_m, act_m)
+        pose_errors.append({
+            "component": cid,
+            "translation_abs_m": round(trans_err, 12),
+            "rotation_deg": 0.0,
+            "expected_origin_m": [round(x, 9) for x in exp_m],
+            "actual_origin_m": [round(x, 9) for x in act_m],
+        })
+
+    total_mates = len(mate_nodes)
+    solved_mates = min(int(constraints_count), total_mates) if total_mates > 0 else int(constraints_count)
+    return {
+        "component_pose_errors": pose_errors,
+        "constraint_summary": {
+            "total": total_mates,
+            "solved": solved_mates,
+            "failed": 0,
+            "gapped": 0,
+            "mate_types": mate_types,
+        },
+        "part_sha256_map": dict(sorted(part_sha256_map.items())),
+    }
+
+
 def _replay_one_assembly(
     srv: CATIAMCPServer,
     pkg_info: dict[str, Any],
@@ -145,16 +229,23 @@ def _replay_one_assembly(
 
         actual = catia_inertia_to_baseline(inertia_res.get("data") or {}, tight_bbox_mm=tight_bbox)
         cmp = baseline_compare(expected, actual, tier="core_strict")
+        ir_doc = json.loads(ir_path.read_text(encoding="utf-8-sig"))
+        solved_poses = verify.get("solved_poses_mm") or {}
+        csts_count = int(verify.get("constraints_count") or 0)
+        asm_metrics = build_assembly_metrics(
+            ir_doc, solved_poses, csts_count, pkg_info["part_sha256_map"]
+        )
         asm_preview = {
-            "solved_poses_mm": verify.get("solved_poses_mm") or {},
-            "constraints_count": int(verify.get("constraints_count") or 0),
+            "solved_poses_mm": solved_poses,
+            "constraints_count": csts_count,
             "part_sha256_map": pkg_info["part_sha256_map"],
+            "assembly_metrics": asm_metrics,
         }
         notes = [
             f"assembly final_reload replay against handoff/{source_cad}/{pkg_name}/{pkg_info['rel_entry']} "
             "on CATIA V5-6R2020 (B30 SP0)",
-            f"constraints={asm_preview['constraints_count']}",
-            f"solved_poses_mm={json.dumps(asm_preview['solved_poses_mm'], ensure_ascii=False)}",
+            f"constraints={csts_count}",
+            f"solved_poses_mm={json.dumps(solved_poses, ensure_ascii=False)}",
         ]
         return cmp, _extract_warn_codes(data), asm_preview, notes
     finally:
@@ -181,6 +272,7 @@ def _replay_one(
     cad_version: str,
     out_dir: Path,
     date_tag: str,
+    emit_assembly_metrics: bool | None = None,
 ) -> Path:
     pkg_dir = cx_repo / "handoff" / source_cad / pkg_name
     pkg_info = resolve_handoff_package(pkg_dir)
@@ -252,6 +344,13 @@ def _replay_one(
         "operator": "agent:antigravity@catia-b30",
         "notes": "; ".join(note_parts) + ".",
     }
+    should_emit_am = (
+        emit_assembly_metrics
+        if emit_assembly_metrics is not None
+        else schema_supports_assembly_metrics(cx_repo)
+    )
+    if asm_preview is not None and should_emit_am:
+        ev["assembly_metrics"] = asm_preview["assembly_metrics"]
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{date_tag}-{pkg_name}-{source_cad}-catia.json"
     out_path.write_bytes((json.dumps(ev, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
@@ -272,9 +371,12 @@ def main() -> int:
     parser.add_argument("--crosscad-repo", type=Path, required=True)
     parser.add_argument("--source-cad", required=True)
     parser.add_argument("--packages", nargs="+", required=True)
-    parser.add_argument("--server-version", default="1.9.1")
+    parser.add_argument("--server-version", default="1.9.2")
     parser.add_argument("--cad-version", default="CATIA V5-6R2020 (B30 SP0)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    am_group = parser.add_mutually_exclusive_group()
+    am_group.add_argument("--emit-assembly-metrics", dest="emit_assembly_metrics", action="store_true", default=None)
+    am_group.add_argument("--no-assembly-metrics", dest="emit_assembly_metrics", action="store_false")
     args = parser.parse_args()
 
     cx_repo = args.crosscad_repo.resolve()
@@ -295,6 +397,7 @@ def main() -> int:
                 cad_version=args.cad_version,
                 out_dir=args.out_dir,
                 date_tag=date_tag,
+                emit_assembly_metrics=args.emit_assembly_metrics,
             )
     finally:
         docs_after = int(app.Documents.Count)

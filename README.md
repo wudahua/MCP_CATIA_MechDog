@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.9.1
+# MCP_CATIA_MechDog 1.9.2
 
-![version](https://img.shields.io/badge/version-1.9.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.9.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.9.1**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,298` 离线测试全绿**）：修复 `assembly_refs.py` 对 SW 导出的偏心平面内点锚点匹配缺陷，在 B30 SP0 一次 `final_reload` 跑通 `sw_multi_mate_bracket_assembly`（3 组件 / 7 配合 / 6 类配合：`lock`、`concentric`、`coincident`、`distance`、`parallel`、`perpendicular`），`PASS_CORE_STRICT`、`volume_rel=0.0`、`bbox_abs_m=0.0`、`warnings=[]`。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.9.1)
+当前正式版 **1.9.2**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,301` 离线测试全绿**）：对齐 `CrossCAD-IR` PR #38 官方 **`assembly_metrics`** Schema，修复 `assembly_exporter.py` 导出 `tangent` 配合漏写 `alignment`（导致外切变内切）的真缺陷，并通过 B30 SP0 `final_reload` 实机自回放认证 2 套二期纯 Layer 1 装配交接包（`catia_tangent_angle_assembly`、`catia_nested_subasm_datum_assembly`，均 **`0.0` 全指标 `PASS_CORE_STRICT`**）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.9.2)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
