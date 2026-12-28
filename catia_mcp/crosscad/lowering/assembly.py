@@ -43,6 +43,31 @@ _ANCHOR_KIND_TO_GEOM_NAME: dict[str, int] = {
     "plane": 7,
 }
 
+_ORIGIN_DATUM_NORMALS: tuple[tuple[str, tuple[float, float, float]], ...] = (
+    ("xy", (0.0, 0.0, 1.0)),
+    ("yz", (1.0, 0.0, 0.0)),
+    ("zx", (0.0, 1.0, 0.0)),
+)
+
+
+def _match_origin_plane_key(near_mm: Any, dir_vec: Any) -> str | None:
+    if not (isinstance(near_mm, (list, tuple)) and len(near_mm) == 3):
+        return None
+    if not (isinstance(dir_vec, (list, tuple)) and len(dir_vec) == 3):
+        return None
+    nx, ny, nz = float(near_mm[0]), float(near_mm[1]), float(near_mm[2])
+    if (nx * nx + ny * ny + nz * nz) > 1e-6:
+        return None
+    dx, dy, dz = float(dir_vec[0]), float(dir_vec[1]), float(dir_vec[2])
+    mag = (dx * dx + dy * dy + dz * dz) ** 0.5
+    if mag <= 1e-12:
+        return None
+    ux, uy, uz = dx / mag, dy / mag, dz / mag
+    for pkey, (ax, ay, az) in _ORIGIN_DATUM_NORMALS:
+        if abs(ux * ax + uy * ay + uz * az) >= 1.0 - 1e-4:
+            return pkey
+    return None
+
 
 def mate_stage_for_type(mate_type: str) -> int:
     """Return deterministic solve stage (1..4) for a mate type."""
@@ -95,9 +120,15 @@ def _normalize_mate_element(
 ) -> dict[str, Any]:
     out = dict(elem)
     comp = out.get("component")
-    if isinstance(comp, str) and not comp.startswith("$") and comp in component_ids:
-        out["component"] = f"${comp}_add.data.component"
+    if isinstance(comp, str) and not comp.startswith("$"):
+        if "/" in comp:
+            head, rest = comp.split("/", 1)
+            if head in component_ids:
+                out["component"] = f"${head}_add.data.component/{rest}"
+        elif comp in component_ids:
+            out["component"] = f"${comp}_add.data.component"
 
+    raw_elem_kind = str(out.get("kind") or "").lower()
     raw_anc_kind = ""
     if isinstance(out.get("anchor"), dict):
         anc = dict(out["anchor"])
@@ -118,7 +149,15 @@ def _normalize_mate_element(
             raw_anc_kind = str(anc.get("kind") or "").lower()
         out["anchor"] = anc
 
-    if not out.get("kind"):
+    is_datum_plane = raw_elem_kind in ("datum", "datum_plane") or raw_anc_kind == "datum_plane"
+    if is_datum_plane:
+        out["kind"] = "datum"
+        if not out.get("plane") and isinstance(out.get("anchor"), dict):
+            pkey = _match_origin_plane_key(out["anchor"].get("near"), out["anchor"].get("dir"))
+            if pkey is not None:
+                out["plane"] = pkey
+                out.pop("anchor", None)
+    elif not out.get("kind"):
         if mtype == "fix":
             out["kind"] = "component"
         elif mtype == "concentric" or raw_anc_kind == "cylinder":

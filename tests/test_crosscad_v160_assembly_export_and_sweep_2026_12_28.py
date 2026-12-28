@@ -259,7 +259,7 @@ def test_export_assembly_to_ir_all_mates_package_and_subasm_gap(
     assert "-0.0" not in json.dumps(ir)
     assert crosscad_ir.validate(ir).errors == []
     assert len(data["parts"]) == 2
-    assert any(g["code"] == "SUBASSEMBLY_EXPORT_NOT_SUPPORTED" for g in data["gaps"])
+    assert any(g["code"] == "EMPTY_SUBASSEMBLY" for g in data["gaps"])
 
     # Components precede all mates
     node_types = [n["type"] for n in ir["nodes"]]

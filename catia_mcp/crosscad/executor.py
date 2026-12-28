@@ -249,9 +249,40 @@ def _rollback_features(part: Any, created_names: list[str]) -> None:
         pass
 
 
-def _resolve_step_refs(obj: Any, step_outputs: dict[str, dict[str, Any]]) -> Any:
-    """Resolve simple ``$step_id.data.field`` references emitted by assembly lowering."""
+def _resolve_nested_comp_path(
+    raw: str,
+    step_outputs: dict[str, dict[str, Any]],
+    comp_step_to_node: dict[str, str],
+    comp_sub_maps: dict[str, dict[str, Any]],
+) -> str:
+    """Resolve ``$sub_1_add.data.component/block_1`` -> ``SUB.1/BLOCK.1`` recursively."""
+    if not raw.startswith("$"):
+        return raw
+    if "/" not in raw:
+        return str(_resolve_step_refs(raw, step_outputs))
+    head, rest = raw.split("/", 1)
+    resolved_head = str(_resolve_step_refs(head, step_outputs))
+    sid = head[1:].split(".", 1)[0]
+    comp_nid = comp_step_to_node.get(sid)
+    cur_meta = comp_sub_maps.get(comp_nid or "") or {}
+    out_segs = [resolved_head]
+    for seg in [s for s in rest.split("/") if s]:
+        nf_map = cur_meta.get("node_features") or {}
+        out_segs.append(str(nf_map.get(seg, seg)))
+        cur_meta = (cur_meta.get("sub_node_maps") or {}).get(seg) or {}
+    return "/".join(out_segs)
+
+
+def _resolve_step_refs(
+    obj: Any,
+    step_outputs: dict[str, dict[str, Any]],
+    comp_step_to_node: dict[str, str] | None = None,
+    comp_sub_maps: dict[str, dict[str, Any]] | None = None,
+) -> Any:
+    """Resolve simple ``$step_id.data.field`` and nested ``$sub_add.data.component/child`` refs."""
     if isinstance(obj, str) and obj.startswith("$") and "." in obj:
+        if "/" in obj and comp_step_to_node is not None and comp_sub_maps is not None:
+            return _resolve_nested_comp_path(obj, step_outputs, comp_step_to_node, comp_sub_maps)
         parts = obj[1:].split(".")
         sid = parts[0]
         cur: Any = step_outputs.get(sid)
@@ -262,9 +293,9 @@ def _resolve_step_refs(obj: Any, step_outputs: dict[str, dict[str, Any]]) -> Any
                 return obj
         return cur
     if isinstance(obj, dict):
-        return {k: _resolve_step_refs(v, step_outputs) for k, v in obj.items()}
+        return {k: _resolve_step_refs(v, step_outputs, comp_step_to_node, comp_sub_maps) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [_resolve_step_refs(v, step_outputs) for v in obj]
+        return [_resolve_step_refs(v, step_outputs, comp_step_to_node, comp_sub_maps) for v in obj]
     return obj
 
 
@@ -301,7 +332,11 @@ def _resolve_node_refs(obj: Any, node_features: dict[str, str]) -> Any:
 
 
 def _close_product_then_parts(app: Any, target_part_paths: set[str] | None = None, product_doc: Any = None) -> None:
-    """Close ``.CATProduct`` BEFORE child ``.CATPart`` documents to avoid COM hangs."""
+    """Close ``.CATProduct`` BEFORE child ``.CATPart`` documents to avoid COM hangs.
+
+    Handles cascading child closes when closing a parent ``.CATProduct`` shrinks
+    ``app.Documents.Count`` dynamically.
+    """
     if product_doc is not None:
         try:
             product_doc.Close()
@@ -309,33 +344,57 @@ def _close_product_then_parts(app: Any, target_part_paths: set[str] | None = Non
             pass
     if app is None:
         return
-    try:
-        count = int(app.Documents.Count)
-    except Exception:  # noqa: BLE001
-        return
-    for idx in range(count, 0, -1):
+    tried_prods: set[str] = set()
+    for _ in range(64):
         try:
-            d = app.Documents.Item(idx)
-            dname = str(getattr(d, "Name", ""))
-            if dname.endswith(".CATProduct"):
-                d.Close()
+            count = int(app.Documents.Count)
         except Exception:  # noqa: BLE001
-            pass
+            return
+        if count <= 0:
+            return
+        closed_one = False
+        for idx in range(1, count + 1):
+            try:
+                d = app.Documents.Item(idx)
+                dname = str(getattr(d, "Name", ""))
+                if not dname.lower().endswith(".catproduct"):
+                    continue
+                dkey = (str(getattr(d, "FullName", "") or "") or dname).lower()
+                if dkey in tried_prods:
+                    continue
+                tried_prods.add(dkey)
+                d.Close()
+                after = int(app.Documents.Count)
+                if after < count:
+                    closed_one = True
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if not closed_one:
+            break
     if target_part_paths is None:
         return
     norm_targets = {str(Path(p).resolve()).lower() for p in target_part_paths}
-    try:
-        count = int(app.Documents.Count)
-    except Exception:  # noqa: BLE001
-        return
-    for idx in range(count, 0, -1):
+    for _ in range(128):
         try:
-            d = app.Documents.Item(idx)
-            full = str(getattr(d, "FullName", "") or "")
-            if full and str(Path(full).resolve()).lower() in norm_targets:
-                d.Close()
+            count = int(app.Documents.Count)
         except Exception:  # noqa: BLE001
-            pass
+            return
+        if count <= 0:
+            return
+        closed_one = False
+        for idx in range(count, 0, -1):
+            try:
+                d = app.Documents.Item(idx)
+                full = str(getattr(d, "FullName", "") or "")
+                if full and str(Path(full).resolve()).lower() in norm_targets:
+                    d.Close()
+                    closed_one = True
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+        if not closed_one:
+            break
 
 
 def _resolve_child_ir_path(raw_path: str, base_dir: Path | None) -> Path:
@@ -352,6 +411,21 @@ def _resolve_child_ir_path(raw_path: str, base_dir: Path | None) -> Path:
     return p.resolve()
 
 
+def _is_assembly_json_file(path: Path) -> bool:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:  # noqa: BLE001
+        return False
+    if not isinstance(raw, dict):
+        return False
+    if str(raw.get("document_type") or "").strip().lower() == "assembly":
+        return True
+    return any(
+        isinstance(n, dict) and n.get("type") in ("component", "mate")
+        for n in (raw.get("nodes") or [])
+    )
+
+
 def _execute_assembly_ir(
     conn: Any,
     tool_router: dict[str, Any],
@@ -363,6 +437,9 @@ def _execute_assembly_ir(
     model_name: Any,
     verify_mode: str = "final_reload",
     base_dir: Path | None = None,
+    _shared_parts_dir: Path | None = None,
+    _child_cache: dict[str, dict[str, Any]] | None = None,
+    _is_nested_call: bool = False,
 ) -> dict[str, Any]:
     """Execute an assembly CrossCAD-IR graph with recursive pure-IR child build & 5-stage mates."""
     conn.ensure_connected()
@@ -371,8 +448,12 @@ def _execute_assembly_ir(
     product = None
     step_outputs: dict[str, dict[str, Any]] = {}
     node_features: dict[str, str] = {}
+    comp_step_to_node: dict[str, str] = {}
+    comp_sub_maps: dict[str, dict[str, Any]] = {}
     built_child_parts: dict[str, str] = {}
-    tmp_parts_dir: Path | None = None
+    child_cache: dict[str, dict[str, Any]] = _child_cache if _child_cache is not None else {}
+    tmp_parts_dir: Path | None = _shared_parts_dir
+    owns_tmp_parts_dir = False
     tmp_asm_dir: Path | None = None
     executed_steps = 0
     stage_results: list[dict[str, Any]] = []
@@ -384,12 +465,12 @@ def _execute_assembly_ir(
         non_mate_steps = [dict(s) for s in plan.steps if s["tool"] != "catia_add_assembly_constraint"]
         mate_steps = [s for s in plan.steps if s["tool"] == "catia_add_assembly_constraint"]
 
-        # 2A: Pre-build any .ir.json child component references into temp .CATParts
-        child_cache: dict[str, Path] = {}
+        # 2A: Pre-build any .ir.json child component references (parts or nested sub-assemblies).
         rewritten_non_mate: list[dict[str, Any]] = []
         for step in non_mate_steps:
             args_copy = dict(step["args"])
             if step["tool"] == "catia_add_component":
+                comp_step_to_node[step["id"]] = step["node_id"]
                 raw_fp = str(args_copy.get("file_path") or "")
                 if raw_fp.lower().endswith(".json"):
                     child_ir_path = _resolve_child_ir_path(raw_fp, base_dir)
@@ -404,34 +485,55 @@ def _execute_assembly_ir(
                     if key not in child_cache:
                         if tmp_parts_dir is None:
                             tmp_parts_dir = Path(tempfile.mkdtemp(prefix="crosscad_asm_parts_"))
+                            owns_tmp_parts_dir = True
                         stem = child_ir_path.name
                         if stem.lower().endswith(".ir.json"):
                             stem = stem[: -len(".ir.json")]
                         else:
                             stem = child_ir_path.stem
                         safe_stem = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in stem).strip("_") or "PART"
-                        child_catpart = tmp_parts_dir / f"{safe_stem.upper()}.CATPart"
-                        child_res = execute_ir(
-                            conn,
-                            tool_router,
-                            {
-                                "ir_file": str(child_ir_path),
-                                "save_path": str(child_catpart),
-                                "verify_mode": "memory",
-                                "keep_open": False,
-                                "model_name": safe_stem.upper(),
-                            },
-                        )
+                        is_child_asm = _is_assembly_json_file(child_ir_path)
+                        ext = ".CATProduct" if is_child_asm else ".CATPart"
+                        child_catfile = tmp_parts_dir / f"{safe_stem.upper()}{ext}"
+                        child_args: dict[str, Any] = {
+                            "ir_file": str(child_ir_path),
+                            "save_path": str(child_catfile),
+                            "verify_mode": "memory",
+                            "keep_open": False,
+                            "model_name": safe_stem.upper(),
+                        }
+                        if is_child_asm:
+                            child_args["base_dir"] = str(child_ir_path.parent)
+                            child_res = execute_ir(
+                                conn,
+                                tool_router,
+                                child_args,
+                                _shared_parts_dir=tmp_parts_dir,
+                                _child_cache=child_cache,
+                                _is_nested_call=True,
+                            )
+                        else:
+                            child_res = execute_ir(conn, tool_router, child_args)
                         if not child_res.get("ok"):
                             raise CodedError(
-                                f"Failed to build child part from '{child_ir_path}': {child_res.get('message')}",
+                                f"Failed to build child {'sub-assembly' if is_child_asm else 'part'} "
+                                f"from '{child_ir_path}': {child_res.get('message')}",
                                 code="CHILD_PART_BUILD_FAILED",
                                 stage="execute",
                                 modified=True,
                             )
-                        child_cache[key] = child_catpart
-                        built_child_parts[raw_fp] = str(child_catpart)
-                    args_copy["file_path"] = str(child_cache[key])
+                        cdata = child_res.get("data") or {}
+                        child_cache[key] = {
+                            "file_path": child_catfile,
+                            "is_assembly": is_child_asm,
+                            "node_features": dict(cdata.get("node_features") or {}),
+                            "sub_node_maps": dict(cdata.get("comp_sub_maps") or {}),
+                        }
+                        built_child_parts[raw_fp] = str(child_catfile)
+                    cached = child_cache[key]
+                    if cached.get("is_assembly"):
+                        comp_sub_maps[step["node_id"]] = cached
+                    args_copy["file_path"] = str(cached["file_path"])
             rewritten_non_mate.append({**step, "args": args_copy})
 
         if create_part:
@@ -440,7 +542,9 @@ def _execute_assembly_ir(
         product = doc.Product
 
         for step in rewritten_non_mate:
-            resolved_args = _resolve_step_refs(dict(step["args"]), step_outputs)
+            resolved_args = _resolve_step_refs(
+                dict(step["args"]), step_outputs, comp_step_to_node, comp_sub_maps
+            )
             res = _invoke_tool(tool_router, step["tool"], resolved_args)
             if not res.get("ok", True):
                 raise CodedError(
@@ -467,7 +571,9 @@ def _execute_assembly_ir(
                 stage_csts_before = 0
             applied_in_stage = 0
             for step in batch:
-                resolved_args = _resolve_step_refs(dict(step["args"]), step_outputs)
+                resolved_args = _resolve_step_refs(
+                    dict(step["args"]), step_outputs, comp_step_to_node, comp_sub_maps
+                )
                 res = _invoke_tool(tool_router, step["tool"], resolved_args)
                 if not res.get("ok", True):
                     raise CodedError(
@@ -504,7 +610,8 @@ def _execute_assembly_ir(
                 safe_name = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in str(model_name or "crosscad_asm")) or "crosscad_asm"
                 saved_path = str(tmp_asm_dir / f"{safe_name}.CATProduct")
             _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
-            _close_product_then_parts(app, set(built_child_parts.values()), product_doc=doc)
+            all_built_paths = {str(v["file_path"]) for v in child_cache.values()}
+            _close_product_then_parts(app, all_built_paths, product_doc=doc)
             doc = None
             _invoke_tool(tool_router, "catia_open_document", {"file_path": saved_path})
             doc = conn.active_document
@@ -558,6 +665,7 @@ def _execute_assembly_ir(
                 "compatibility": plan.compatibility,
                 "warnings": plan.warnings,
                 "node_features": node_features,
+                "comp_sub_maps": comp_sub_maps,
                 "transfer_tier": plan.transfer_tier,
                 "model_path": saved_path if save_path_arg else None,
             },
@@ -575,7 +683,8 @@ def _execute_assembly_ir(
         document_discarded = False
         if doc is not None and create_part and not keep_open and not save_path_arg:
             try:
-                _close_product_then_parts(app, set(built_child_parts.values()), product_doc=doc)
+                all_built_paths = {str(v["file_path"]) for v in child_cache.values()}
+                _close_product_then_parts(app, all_built_paths, product_doc=doc)
                 document_discarded = True
                 doc = None
             except Exception:  # noqa: BLE001
@@ -606,21 +715,26 @@ def _execute_assembly_ir(
             },
         }
     finally:
+        all_built_paths = {str(v["file_path"]) for v in child_cache.values()}
         if not keep_open and not save_path_arg:
-            if doc is not None or built_child_parts:
-                _close_product_then_parts(app, set(built_child_parts.values()), product_doc=doc)
+            if doc is not None or all_built_paths:
+                _close_product_then_parts(app, all_built_paths, product_doc=doc)
             if tmp_asm_dir is not None and tmp_asm_dir.is_dir():
                 shutil.rmtree(tmp_asm_dir, ignore_errors=True)
-            if tmp_parts_dir is not None and tmp_parts_dir.is_dir():
+            if not _is_nested_call and owns_tmp_parts_dir and tmp_parts_dir is not None and tmp_parts_dir.is_dir():
                 shutil.rmtree(tmp_parts_dir, ignore_errors=True)
         elif not keep_open and doc is not None:
-            _close_product_then_parts(app, set(built_child_parts.values()), product_doc=doc)
+            _close_product_then_parts(app, all_built_paths, product_doc=doc)
 
 
 def execute_ir(
     conn: Any,
     tool_router: dict[str, Any],
     args: dict[str, Any],
+    *,
+    _shared_parts_dir: Path | None = None,
+    _child_cache: dict[str, dict[str, Any]] | None = None,
+    _is_nested_call: bool = False,
 ) -> dict[str, Any]:
     """Execute a CrossCAD-IR graph deterministically on CATIA V5."""
     graph, baseline = _load_ir_payload(args)
@@ -687,6 +801,9 @@ def execute_ir(
             model_name=model_name,
             verify_mode=verify_mode,
             base_dir=base_dir,
+            _shared_parts_dir=_shared_parts_dir,
+            _child_cache=_child_cache,
+            _is_nested_call=_is_nested_call,
         )
 
     conn.ensure_connected()

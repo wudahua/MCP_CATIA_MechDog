@@ -24,6 +24,8 @@ from catia_mcp.assembly_refs import (
     ORIENTATION_CODES,
     assembly_constraints_enabled,
     make_assembly_reference,
+    normalize_instance_path,
+    resolve_lca_owner,
 )
 from catia_mcp.results import (
     ArgumentRejected,
@@ -170,19 +172,15 @@ class AssemblyConstraintsMixin:
             orient_code = ORIENTATION_CODES[ok]
 
         root_product = self.conn.get_active_product()
-        ref1 = make_assembly_reference(self.conn, root_product, elem1)
-        ref2 = None
-        if not is_monary:
-            ref2 = make_assembly_reference(self.conn, root_product, elem2)
-            if ref1.owner_name != ref2.owner_name:
-                raise CodedError(
-                    f"Cross-level constraint elements have different owning products "
-                    f"('{ref1.owner_name}' vs '{ref2.owner_name}'). Place both instances "
-                    "under the same parent Product/sub-assembly.",
-                    code="BAD_ARGUMENT",
-                    stage="validate",
-                    modified=False,
-                )
+        if is_monary:
+            ref1 = make_assembly_reference(self.conn, root_product, elem1)
+            ref2 = None
+        else:
+            p1 = normalize_instance_path(elem1.get("component"))
+            p2 = normalize_instance_path(elem2.get("component"))
+            lca_override = resolve_lca_owner(root_product, p1, p2)
+            ref1 = make_assembly_reference(self.conn, root_product, elem1, owner_override=lca_override)
+            ref2 = make_assembly_reference(self.conn, root_product, elem2, owner_override=lca_override)
 
         owner_product = ref1.owner_product
         constraints = owner_product.Connections("CATIAConstraints")

@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.7.0
+# MCP_CATIA_MechDog 1.8.0
 
-![version](https://img.shields.io/badge/version-1.7.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.8.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.7.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：完成 **`dressup.py`（→ 3 文件）与 `sketch_features.py`（→ 2 文件）拆包清债**；新增标准 **MCP Prompts（6 个）+ Resources（6 个）**（`catia://server/capabilities`、`catia://guides/*`、`catia://profiles/summary`）；新增 **`catia-mcp audit-step <file.stp>`** 外部 STEP 一键体检 CLI（支持干涉装配 BVH 体检 + 红蓝干涉特写 + `.md`/`.csv`/`.json` 输出，及单件体积/面积/包围盒/拓扑核验）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.7.0)
+当前正式版 **1.8.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,279` 离线测试全绿**）：严守冻结版 CrossCAD-IR Profile 1.2.0 新增**多级嵌套子装配 `catia_export_ir`/`catia_execute_ir` 递归去重导出与回放**、**原点及 GSD 偏移基准面配合导出/降阶/解析**与 **LCA 跨层装配约束**（B30 SP0 2 级嵌套总装实机回放 **`PASS_CORE_STRICT` 精确 `0.0`**），并修复 B30 子 `.CATProduct` 逆序关闭静默 no-op 的 COM 坑。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.8.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

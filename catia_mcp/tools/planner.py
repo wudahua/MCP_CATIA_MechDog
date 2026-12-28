@@ -427,7 +427,8 @@ class PlannerTools:
                 "name": "catia_export_ir",
                 "description": (
                     "Export the active .CATPart (PartBody feature tree) or .CATProduct "
-                    "(assembly components, row_major poses, and CATIAConstraints mates) "
+                    "(recursive multi-level sub-assemblies, row_major poses, datum plane "
+                    "and BRep face/axis CATIAConstraints mates) "
                     "to a validated CrossCAD-IR Layer 1 graph (units='meters', "
                     "source_cad='catia', extrude_direction_basis='sketch_frame') using "
                     "exact GetAbsoluteAxisData frames, CATScript 2D sketch geometry, "

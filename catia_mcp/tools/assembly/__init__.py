@@ -235,8 +235,9 @@ class AssemblyTools(
                         "element1": {
                             "type": "object",
                             "description": (
-                                "Target descriptor: {component, kind: 'component'|'datum'|'face'|'axis', "
-                                "plane?: 'xy'|'yz'|'zx', anchor?: {near:[x,y,z], area_mm2?, geometry_name?, tol_mm?}}."
+                                "Target descriptor: {component, kind: 'component'|'datum'|'datum_plane'|'face'|'axis', "
+                                "plane?: 'xy'|'yz'|'zx'|'front'|'top'|'right', "
+                                "anchor?: {near:[x,y,z], dir?:[nx,ny,nz], area_mm2?, geometry_name?, tol_mm?}}."
                             ),
                         },
                         "element2": {

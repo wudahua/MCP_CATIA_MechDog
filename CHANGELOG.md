@@ -2,6 +2,98 @@
 
 All notable changes to this project are documented here.
 
+## [1.8.0] — 2026-12-28 · Multi-Level Nested Sub-Assembly `catia_export_ir`/`catia_execute_ir`, Datum Plane Mates & B30 Forward-Close Fix
+
+A MINOR release strictly aligned with frozen **CrossCAD-IR Profile 1.2.0**
+(zero invented node types or non-standard fields) bringing recursive
+multi-level `.CATProduct` sub-assembly export/replay, origin & GSD offset datum
+plane mate export/lowering/resolution, and lowest-common-ancestor (LCA)
+cross-level assembly constraint support.
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2 conformance: **38/38**.
+
+### Added
+
+* **Datum plane enumeration, matching & LCA cross-level constraints**
+  (`catia_mcp/assembly_refs.py`, `catia_mcp/tools/assembly/constraints.py`,
+  `catia_mcp/tools/assembly/__init__.py`):
+  * Added `PLANE_INFO_SCRIPT` (`SPAWorkbench.GetMeasurable(ref).GetPlane`, verified
+    live on B30 SP0 to return 9 values in **mm**: `[ox, oy, oz, ux, uy, uz, vx, vy, vz]`),
+    `_enumerate_part_datum_planes` (origin `PlaneXY`/`PlaneYZ`/`PlaneZX` + recursive
+    GSD `HybridBodies` planes with `hb_path`), and `match_datum_plane_anchor`
+    (`near` + optional `dir` normal filter, unique scoring, `ANCHOR_UNRESOLVED` on
+    miss or tie).
+  * Added `resolve_lca_owner` so sibling mates inside a sub-assembly stay on
+    `sub.ReferenceProduct.Connections("CATIAConstraints")` while cross-level mates
+    (e.g. `BASE.1` ↔ `SUB.1/BLOCK.1`) attach to their lowest common ancestor
+    (`TOP.Product.Connections("CATIAConstraints")`, verified `Status=0` on B30 SP0).
+  * Extended `make_assembly_reference` with `kind="datum_plane"`, canonical plane
+    aliases (`front`→`xy`, `top`→`zx`, `right`→`yz`), GSD `anchor` resolution, and
+    `owner_override`.
+* **Datum plane & nested component path lowering**
+  (`catia_mcp/crosscad/lowering/assembly.py`):
+  * Rewrites nested paths such as `"sub_1/block_1"` to
+    `"$sub_1_add.data.component/block_1"` for recursive resolution at replay time.
+  * Normalizes `kind="datum_plane"` with `anchor: {near, dir}` to fast origin
+    `plane` refs when sitting at `[0,0,0]` along a principal axis, and preserves
+    the metric-to-mm `anchor` for GSD offset datum planes.
+* **Recursive multi-level sub-assembly & datum plane export**
+  (`catia_mcp/crosscad/assembly_exporter.py`, `catia_mcp/tools/planner.py`):
+  * Upgraded `_parse_display_name_path` to parse arbitrary-depth
+    `<root>/<seg1>/.../<leaf>/!<tail>` paths while preserving backward-compatible
+    `_parse_display_name`.
+  * Added `_match_datum_plane_by_display_name` (supports English, Simplified
+    Chinese `xy 平面`, and `HybridBody/Plane` readbacks, guarded against `Brp:(`
+    solid face false hits), checked before BRep face fallback; emits standard
+    Profile 1.2.0 `datum_plane` anchors with `origin_anchor_verified=True` at `[0,0,0]`.
+  * Replaced flat single-level export with recursive `_export_product_to_graph`:
+    deduplicates nested `.CATProduct` sub-assemblies into `assemblies/<slug>.ir.json`
+    with cycle guard (`SUBASSEMBLY_CYCLE_DETECTED`) and empty guard
+    (`EMPTY_SUBASSEMBLY`), writes `subassembly_count` into `crosscad-package/1`
+    `manifest.json`, and supports multi-level `assemblies/` + `parts/` layouts.
+* **Recursive multi-level sub-assembly replay** (`catia_mcp/crosscad/executor.py`):
+  * Added `_is_assembly_json_file` and `_resolve_nested_comp_path` (with
+    `comp_sub_maps` across 3+ levels).
+  * Extended `_execute_assembly_ir` / `execute_ir` with shared `_shared_parts_dir`,
+    `_child_cache`, and `_is_nested_call` lifecycle so sub-assemblies compile to
+    `.CATProduct` with shared deduplicated leaf `.CATPart`s and only the root call
+    cleans up the temp directory.
+* **Tests**: updated `tests/test_crosscad_v160_assembly_export_and_sweep_2026_12_28.py`
+  (`EMPTY_SUBASSEMBLY`) and added
+  `tests/test_crosscad_v180_nested_subasm_and_datum_mates_2026_12_28.py` (**9 tests**
+  covering multi-level parsing, origin/GSD datum matching, anchor miss/tie, lowering,
+  LCA, 3-level dedup export + official `crosscad-ir validate` CLI `rc=0`, cycle
+  guard, 3-level ref resolution, and recursive replay). Full suite: **`3,279 passed`**.
+
+### Fixed
+
+* **CATIA B30 `.CATProduct` forward-close fix** (`catia_mcp/crosscad/executor.py`):
+  * On B30 SP0, calling `d.Close()` on a child `.CATProduct` while its parent
+    `.CATProduct` is still open silently returns `S_OK` without decrementing
+    `app.Documents.Count`, causing reverse-index close loops to spin without ever
+    closing the root container. `_close_product_then_parts` now iterates forward
+    with a `tried_prods` set and `after < count` check so root containers close
+    first and cascade cleanly.
+  * Hardened `final_reload`, error rollback, and `finally:` to close
+    `all_built_paths` across the entire recursive `child_cache`.
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **2-level nested sub-assembly round-trip** (`TOP`: `BASE.1` + deduplicated
+  `SUB.1`/`SUB.2`, origin datum plane mates within `SUB` and cross-level `TOP`
+  `distance=8 mm` on `xy` planes):
+  * Export: `gaps=[]`, `subassembly_count=1`, `parts=3`; official
+    `crosscad-ir validate <pkg_dir>` returned **`rc=0`** (`5/5 [VALID]`).
+  * Replay (`catia_execute_ir`, `verify_mode="final_reload"`): `8 step(s), 2 mate
+    stage(s)`, `solved_poses_mm={'BASE.1': [0,0,0], 'Product1.1': [12,0,8],
+    'Product1.2': [-16,4,8]}`, `constraints_count=2`.
+  * Baseline comparison: **`PASS_CORE_STRICT`** (`volume_rel=0.0`,
+    `surface_area_rel=0.0`, `bbox_abs_m=0.0`, `cg_dist_m=0.0`).
+* **GSD offset datum plane (`OffsetPlane15`, `z=+15 mm`) export**: `gaps=[]`,
+  emitted `near=[0.0, 0.0, 0.015], kind="datum_plane", dir=[0.0, 0.0, 1.0]`,
+  `crosscad-ir validate` **`rc=0`** (`3/3 [VALID]`).
+* **Cleanup**: `CATIA_OPEN_DOCS: 0`.
+
 ## [1.7.0] — 2026-12-28 · Subpackage Splits (`< 3,000` Lines), MCP Prompts/Resources & `catia-mcp audit-step` CLI
 
 A MINOR release clearing the remaining `< 3,500`-line source file debt (every
