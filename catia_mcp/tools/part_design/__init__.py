@@ -48,7 +48,10 @@ from catia_mcp.tools.part_design.helpers import (
     _sketch_point_world,
 )
 from catia_mcp.tools.part_design.sketch_features import PartDesignSketchFeaturesMixin
+from catia_mcp.tools.part_design.revolve_and_stiffener import PartDesignRevolveStiffenerMixin
+from catia_mcp.tools.part_design.dressup_anchors import PartDesignDressupAnchorsMixin
 from catia_mcp.tools.part_design.dressup import PartDesignDressupMixin
+from catia_mcp.tools.part_design.chamfer_and_var_fillet import PartDesignChamferVarFilletMixin
 from catia_mcp.tools.part_design.holes_and_patterns import PartDesignHolesPatternsMixin
 from catia_mcp.tools.part_design.tree_and_delete import PartDesignTreeDeleteMixin
 from catia_mcp.tools.part_design.bodies_and_booleans import PartDesignBodiesBooleansMixin
@@ -57,7 +60,10 @@ from catia_mcp.tools.part_design.topology import PartDesignTopologyMixin
 
 class PartDesignTools(
     PartDesignSketchFeaturesMixin,
+    PartDesignRevolveStiffenerMixin,
+    PartDesignDressupAnchorsMixin,
     PartDesignDressupMixin,
+    PartDesignChamferVarFilletMixin,
     PartDesignHolesPatternsMixin,
     PartDesignTreeDeleteMixin,
     PartDesignBodiesBooleansMixin,

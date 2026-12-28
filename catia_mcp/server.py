@@ -14,7 +14,16 @@ from typing import Any
 from jsonschema import ValidationError, validate
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolResult, TextContent, Tool
+from mcp.server.lowlevel.helper_types import ReadResourceContents
+from mcp.types import (
+    CallToolResult,
+    GetPromptResult,
+    Prompt,
+    Resource,
+    TextContent,
+    Tool,
+)
+from pydantic import AnyUrl
 
 from catia_mcp import __version__
 from catia_mcp.connection import CATIAConnection, is_com_disconnect_error
@@ -244,6 +253,69 @@ class CATIAMCPServer:
         @self.server.call_tool(validate_input=False)
         async def handle_call_tool(name: str, arguments: dict[str, Any] | None) -> CallToolResult:
             return await self.call_tool(name, arguments or {})
+
+        from catia_mcp.prompts_and_resources import (
+            list_prompts_spec,
+            list_resources_spec,
+            read_resource_content,
+            render_prompt,
+        )
+
+        @self.server.list_prompts()
+        async def handle_list_prompts() -> list[Prompt]:
+            return list_prompts_spec()
+
+        @self.server.get_prompt()
+        async def handle_get_prompt(
+            name: str, arguments: dict[str, str] | None
+        ) -> GetPromptResult:
+            return render_prompt(name, arguments)
+
+        @self.server.list_resources()
+        async def handle_list_resources() -> list[Resource]:
+            return list_resources_spec()
+
+        @self.server.read_resource()
+        async def handle_read_resource(uri: AnyUrl) -> list[ReadResourceContents]:
+            profiles_summary = self._profiles_summary()
+            text, mime = read_resource_content(
+                str(uri),
+                version=__version__,
+                profile=self.profile,
+                tool_count=len(self._tool_router),
+                profiles_summary=profiles_summary,
+            )
+            return [ReadResourceContents(content=text, mime_type=mime)]
+
+    def _profiles_summary(self) -> dict[str, Any]:
+        """Static summary of tool counts per named profile without building extra servers."""
+        module_counts = {
+            attr: len(getattr(self, attr).get_tool_definitions())
+            for attr in (
+                "document_tools",
+                "sketcher_tools",
+                "part_design_tools",
+                "gsd_tools",
+                "diagnostics_tools",
+                "assembly_tools",
+                "appearance_tools",
+                "measurement_tools",
+                "export_tools",
+                "knowledge_tools",
+                "drafting_tools",
+                "blueprint_tools",
+                "sheetmetal_tools",
+                "planner_tools",
+            )
+        }
+        out: dict[str, Any] = {}
+        for pname, attrs in TOOL_PROFILES.items():
+            chosen = list(module_counts) if attrs is None else list(attrs)
+            out[pname] = {
+                "tool_count": sum(module_counts[a] for a in chosen),
+                "modules": chosen,
+            }
+        return out
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
         future = asyncio.get_running_loop().run_in_executor(

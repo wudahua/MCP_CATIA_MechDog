@@ -537,10 +537,51 @@ def _parse_doctor_args(args: list[str], *, is_init: bool = False) -> argparse.Na
     return parser.parse_args(args)
 
 
+def _parse_audit_step_args(args: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="catia-mcp audit-step")
+    parser.add_argument("step_path", help="Path to external .stp / .step file")
+    parser.add_argument("--output-dir", default=None, dest="output_dir")
+    parser.add_argument("--report", default=None, dest="report_path")
+    parser.add_argument("--bom-csv", default=None, dest="bom_csv_path")
+    parser.add_argument("--closeup-dir", default=None, dest="closeup_dir")
+    parser.add_argument("--closeup-top-k", type=int, default=3, dest="closeup_top_k")
+    parser.add_argument("--clearance-threshold", type=float, default=1.0, dest="clearance_threshold_mm")
+    parser.add_argument("--touch-tol", type=float, default=0.05, dest="touch_tol_mm")
+    parser.add_argument("--interference-tol", type=float, default=0.05, dest="interference_tol_mm")
+    parser.add_argument("--no-narrowphase", action="store_false", dest="verify_overlaps", default=True)
+    parser.add_argument("--keep-open", action="store_true", dest="keep_open")
+    parser.add_argument("--no-fail-on-interference", action="store_false", dest="fail_on_interference", default=True)
+    parser.add_argument("--json", action="store_true", dest="as_json")
+    return parser.parse_args(args)
+
+
 def main(argv: list[str] | None = None) -> None:
     from catia_mcp import __version__
 
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "audit-step":
+        from catia_mcp.step_audit import audit_step_file, format_step_audit_summary
+
+        opts = _parse_audit_step_args(args[1:])
+        code, report = audit_step_file(
+            opts.step_path,
+            output_dir=opts.output_dir,
+            report_path=opts.report_path,
+            bom_csv_path=opts.bom_csv_path,
+            closeup_dir=opts.closeup_dir,
+            closeup_top_k=opts.closeup_top_k,
+            clearance_threshold_mm=opts.clearance_threshold_mm,
+            touch_tol_mm=opts.touch_tol_mm,
+            interference_tol_mm=opts.interference_tol_mm,
+            verify_overlaps=opts.verify_overlaps,
+            keep_open=opts.keep_open,
+            fail_on_interference=opts.fail_on_interference,
+        )
+        if opts.as_json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print(format_step_audit_summary(report))
+        raise SystemExit(code)
     if args and args[0] in ("doctor", "init"):
         is_init = args[0] == "init"
         opts = _parse_doctor_args(args[1:], is_init=is_init)

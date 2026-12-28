@@ -2,6 +2,42 @@
 
 All notable changes to this project are documented here.
 
+## [1.7.0] — 2026-12-28 · Subpackage Splits (`< 3,000` Lines), MCP Prompts/Resources & `catia-mcp audit-step` CLI
+
+A MINOR release clearing the remaining `< 3,500`-line source file debt (every
+file under `catia_mcp/` is now **`< 3,000` lines**), adding standard **MCP
+Prompts (6) and Resources (6)**, and shipping the one-command external STEP
+audit CLI **`catia-mcp audit-step`**.
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2 conformance: **38/38**.
+
+### Changed / Refactored
+
+* **Split `dressup.py` (3,367 lines → 3 files)** and **`sketch_features.py` (3,267 lines → 2 files)**:
+  * `catia_mcp/tools/part_design/dressup_anchors.py` (`773` lines): edge anchor resolution & fingerprint matching (`PartDesignDressupAnchorsMixin`).
+  * `catia_mcp/tools/part_design/dressup.py` (`1,884` lines): fillet core & overcut-budget rollback (`PartDesignDressupMixin`, re-exporting `_canonicalize_edge_endpoints` for backward compat).
+  * `catia_mcp/tools/part_design/chamfer_and_var_fillet.py` (`811` lines): chamfer & `var_fillet` (`PartDesignChamferVarFilletMixin`).
+  * `catia_mcp/tools/part_design/sketch_features.py` (`2,364` lines): pad & pocket (`PartDesignSketchFeaturesMixin`).
+  * `catia_mcp/tools/part_design/revolve_and_stiffener.py` (`953` lines): `shaft`/`groove`, rollback/sketch recovery & `catia_stiffener` (`PartDesignRevolveStiffenerMixin`).
+  * Fixed one stale mixin self-reference in `revolve_and_stiffener.py:288` (`PartDesignRevolveStiffenerMixin._axis_direction`).
+
+### Added
+
+* **6 MCP Prompts & 6 MCP Resources** (`catia_mcp/prompts_and_resources.py`,
+  `catia_mcp/server.py`):
+  * Prompts: `part_from_spec`, `assembly_build_and_audit`, `crosscad_roundtrip`, `audit_step_assembly`, `involute_gear_pair`, `debug_catia_failure`.
+  * Resources (`ReadResourceContents`, zero deprecation warnings): `catia://server/capabilities`, `catia://guides/modeling-playbook`, `catia://guides/assembly-constraints`, `catia://guides/crosscad-ir`, `catia://guides/error-codes`, `catia://profiles/summary`.
+* **External STEP one-click audit CLI: `catia-mcp audit-step`**
+  (`catia_mcp/step_audit.py`, `catia_mcp/cli.py`):
+  * Opens `.stp`/`.step`, auto-detects single `.CATPart` vs `.CATProduct` assembly (checking `Part` first since CATIA `PartDocument` also exposes `.Product`), saves temporary copies of unsaved STEP-imported child `.CATPart`s so BVH narrow-phase interference & red/blue closeups work out of the box, writes `.md`/`.csv`/`.json`/closeup outputs, closes only newly opened documents (containers before child parts), and returns exit code `2` on true interference (`0` clean, `1` error).
+* **Tests**: added `tests/test_v170_splits_prompts_resources_step_audit_2026_12_28.py` (**9/9 passed**).
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **Split smoke test**: `pad` + `fillet` + `chamfer` + `shell` + `stiffener` (`7,529.3026 mm³`) & `shaft` (`7,476.9905 mm³`, exact analytic match).
+* **Interfering 2-part STEP assembly (`catia-mcp audit-step`)**: `exit_code=2`, `TRUE_INTERFERENCE`, `true_interferences=1`, `engine=bvh`, `temp_saved=2`, generated `.md` / `.csv` / `.json` and `interference_1_BLOCK_INT.1_vs_PIN_INT.1.jpg`, `DOCS: 0 -> 0`.
+* **Single-part STEP (`catia-mcp audit-step`)**: `exit_code=0`, `volume_mm3=7200.0`, `area_mm2=2400.0`, generated `.md` / `.json`, `DOCS: 0 -> 0`.
+
 ## [1.6.2] — 2026-12-28 · CrossCAD-IR PR #25 Review Fixes (`rib`, `merge_result`, `document_type`, `-0.0`)
 
 A PATCH release fixing 3 cross-kernel interoperability items raised in
