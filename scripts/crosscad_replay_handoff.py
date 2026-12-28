@@ -135,7 +135,7 @@ def main() -> int:
     parser.add_argument("--crosscad-repo", type=Path, required=True)
     parser.add_argument("--source-cad", required=True)
     parser.add_argument("--packages", nargs="+", required=True)
-    parser.add_argument("--server-version", default="1.6.1")
+    parser.add_argument("--server-version", default="1.8.1")
     parser.add_argument("--cad-version", default="CATIA V5-6R2020 (B30 SP0)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     args = parser.parse_args()

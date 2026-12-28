@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.8.0
+# MCP_CATIA_MechDog 1.8.1
 
-![version](https://img.shields.io/badge/version-1.8.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.8.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.8.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,279` 离线测试全绿**）：严守冻结版 CrossCAD-IR Profile 1.2.0 新增**多级嵌套子装配 `catia_export_ir`/`catia_execute_ir` 递归去重导出与回放**、**原点及 GSD 偏移基准面配合导出/降阶/解析**与 **LCA 跨层装配约束**（B30 SP0 2 级嵌套总装实机回放 **`PASS_CORE_STRICT` 精确 `0.0`**），并修复 B30 子 `.CATProduct` 逆序关闭静默 no-op 的 COM 坑。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.8.0)
+当前正式版 **1.8.1**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,284` 离线测试全绿**）：升锁 **`crosscad-ir@v1.2.1`**，修复 Creo 10 交接包暴露的 `lower_hole`（`on`+`center`）与 `lower_chamfer`（弧度→角度）两处降阶 Bug；B30 SP0 首次 `final_reload` 回放通 **`handoff/creo/` 2/2（6/6 `PASS_CORE_STRICT`、零警告）**，助力 `CrossCAD-IR` 点亮全矩阵 **9/9** 链路。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.8.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

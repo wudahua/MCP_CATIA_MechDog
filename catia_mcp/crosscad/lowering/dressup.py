@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from catia_mcp.crosscad.units import m_to_mm, vec_m_to_mm
+from catia_mcp.crosscad.units import m_to_mm, rad_to_deg, vec_m_to_mm
 
 
 def _anchor_points_mm(raw_anchors: list[dict[str, Any]]) -> list[list[float]]:
@@ -36,7 +36,7 @@ def lower_chamfer(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
     if node.get("distance2") is not None or node.get("length2") is not None:
         args["length2"] = m_to_mm(float(node.get("distance2", node.get("length2"))))
     if node.get("angle") is not None:
-        args["angle"] = float(node["angle"])
+        args["angle"] = round(rad_to_deg(float(node["angle"])), 6)
     if isinstance(node.get("edges"), list):
         pts = _anchor_points_mm(node["edges"])
         if pts:

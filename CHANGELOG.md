@@ -2,6 +2,53 @@
 
 All notable changes to this project are documented here.
 
+## [1.8.1] — 2026-12-28 · Lock `crosscad-ir@v1.2.1`, Creo Handoff Lowering Fixes & `creo -> catia` 2/2 (9/9 Matrix)
+
+A PATCH release locking `crosscad-ir` to **`v1.2.1`**, fixing two lowering bugs
+surfaced by the official Creo 10 native handoff packages (`handoff/creo/`), and
+certifying **`creo -> catia: 2/2`** (`6/6` metrics `PASS_CORE_STRICT`, zero
+warnings) on CATIA V5-6R2020 (B30 SP0).
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2 conformance: **38/38**.
+
+### Fixed
+
+* **`lower_hole` `on` + `center` datum placement**
+  (`catia_mcp/crosscad/lowering/hole.py`):
+  * Previously ignored `hole.on` + `hole.center` when `point`+`axis` were absent
+    (used by `handoff/creo/creo_plate_with_hole_fillet`).
+  * Added canonical datum frames (`front`/`top`/`right`) and `_resolve_hole_on_frame`
+    to emit self-contained 4-step `catia_create_sketch` + `catia_pocket` cuts
+    with `direction="reverse"` when `offset > 0` (`auto_flip=True`).
+* **`lower_chamfer` radians → degrees conversion**
+  (`catia_mcp/crosscad/lowering/dressup.py`):
+  * Converted `chamfer.angle` from IR radians (per `EXCHANGE_PROFILE.md §3.2`)
+    to `catia_chamfer` degrees via `rad_to_deg(...)` (fixes `pi/4` → `45.0°` on
+    `handoff/creo/creo_revolved_flanged_shaft`).
+
+### Changed
+
+* **Dependency lock**: upgraded `crosscad-ir` pin in `pyproject.toml` from
+  `@v1.2.0` to **`@v1.2.1`**.
+* **`scripts/crosscad_replay_handoff.py`**: bumped default `--server-version`
+  to `"1.8.1"`.
+* **Tests**: added `tests/test_crosscad_v181_creo_handoff_lowering_2026_12_28.py`
+  (**5 tests**) and updated `package_version` assertion in
+  `tests/test_crosscad_phase1_and_constraints_2026_12_27.py` to `"1.2.1"`.
+  Full suite: **`3,284 passed`**.
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **`handoff/creo/creo_plate_with_hole_fillet`** (`crosscad-ir/1.1`, +90° Z-rotated `sketch.frame`):
+  `PASS_CORE_STRICT` (`warnings=[]`, `final_reload`),
+  `volume_rel=2.66e-9`, `surface_area_rel=2.85e-9`, `bbox_abs_m=0.0`,
+  `cg_dist_m=2.31e-8 m`, `principal_inertia_rel=4.77e-7`, `principal_axis_deg=1.56e-5°`.
+* **`handoff/creo/creo_revolved_flanged_shaft`** (`crosscad-ir/1.2`, 180° split `kind="arc"` anchors):
+  `PASS_CORE_STRICT` (`warnings=[]`, `final_reload`),
+  `volume_rel=6.70e-10`, `surface_area_rel=4.48e-9`, `bbox_abs_m=3.11e-18 m`,
+  `cg_dist_m=1.75e-8 m`, `principal_inertia_rel=5.09e-6`, `principal_axis_deg=0.0°`.
+* **`DOCS: 0 -> 0`**. Official `CrossCAD-IR v1.2.1` L0–L2 conformance: **`38/38`**.
+
 ## [1.8.0] — 2026-12-28 · Multi-Level Nested Sub-Assembly `catia_export_ir`/`catia_execute_ir`, Datum Plane Mates & B30 Forward-Close Fix
 
 A MINOR release strictly aligned with frozen **CrossCAD-IR Profile 1.2.0**

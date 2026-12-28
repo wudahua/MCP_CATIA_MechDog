@@ -7,6 +7,12 @@ from typing import Any
 
 from catia_mcp.crosscad.units import _cross, _dot, _norm, m_to_mm, vec_m_to_mm
 
+_CANONICAL_DATUM_FRAMES: dict[str, tuple[list[float], list[float], list[float]]] = {
+    "front": ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+    "top": ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+    "right": ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+}
+
 
 def _orthonormal_uv_for_normal(axis: list[float] | tuple[float, ...]) -> tuple[list[float], list[float]]:
     """Build right-handed ``(u, v)`` with ``u × v == normalize(axis)``."""
@@ -15,6 +21,34 @@ def _orthonormal_uv_for_normal(axis: list[float] | tuple[float, ...]) -> tuple[l
     u = _norm(_cross(ref, n))
     v = _norm(_cross(n, u))
     return [round(x, 9) for x in u], [round(x, 9) for x in v]
+
+
+def _resolve_hole_on_frame(node: dict[str, Any]) -> tuple[list[float], list[float], list[float], float] | None:
+    """Resolve ``hole.on`` (``datum``/``offset`` or ``frame``) + ``center`` (m) to mm frame."""
+    on = node.get("on")
+    if not isinstance(on, dict):
+        return None
+    offset_m = 0.0
+    if isinstance(on.get("frame"), dict):
+        fr = on["frame"]
+        origin_m = [float(x) for x in fr["origin"]]
+        xdir = [float(x) for x in fr["xdir"]]
+        ydir = [float(x) for x in fr["ydir"]]
+        offset_m = float(on.get("offset", 0.0))
+    else:
+        datum = str(on.get("datum") or "").strip().lower()
+        spec = _CANONICAL_DATUM_FRAMES.get(datum)
+        if spec is None:
+            return None
+        xdir, ydir, normal = spec
+        offset_m = float(on.get("offset", 0.0))
+        origin_m = [offset_m * c for c in normal]
+
+    center = node.get("center")
+    if isinstance(center, (list, tuple)) and len(center) == 2:
+        u_m, v_m = float(center[0]), float(center[1])
+        origin_m = [origin_m[i] + u_m * xdir[i] + v_m * ydir[i] for i in range(3)]
+    return vec_m_to_mm(origin_m), list(xdir), list(ydir), offset_m
 
 
 def lower_hole(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
@@ -35,6 +69,51 @@ def lower_hole(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]
         pocket_args: dict[str, Any] = {
             "direction": "normal",
             "auto_flip": False,
+        }
+        if is_through:
+            pocket_args["through_all"] = True
+        else:
+            pocket_args["depth"] = m_to_mm(float(node.get("depth", 0.01)))
+        return [
+            {
+                "id": f"{nid}_sk",
+                "node_id": nid,
+                "tool": "catia_create_sketch",
+                "args": {
+                    "plane": {"type": "frame", "origin": origin_mm, "u": u_vec, "v": v_vec},
+                    "name": f"{nid}_sk",
+                },
+                "expect": {},
+            },
+            {
+                "id": f"{nid}_circ",
+                "node_id": nid,
+                "tool": "catia_sketch_circle",
+                "args": {"cx": 0.0, "cy": 0.0, "radius": diameter_mm * 0.5},
+                "expect": {},
+            },
+            {
+                "id": f"{nid}_close",
+                "node_id": nid,
+                "tool": "catia_close_sketch",
+                "args": {},
+                "expect": {},
+            },
+            {
+                "id": nid,
+                "node_id": nid,
+                "tool": "catia_pocket",
+                "args": pocket_args,
+                "expect": {"delta_volume_sign": "-"},
+            },
+        ]
+
+    on_frame = _resolve_hole_on_frame(node)
+    if on_frame is not None:
+        origin_mm, u_vec, v_vec, offset_m = on_frame
+        pocket_args = {
+            "direction": "reverse" if offset_m > 0.0 else "normal",
+            "auto_flip": True,
         }
         if is_through:
             pocket_args["through_all"] = True
