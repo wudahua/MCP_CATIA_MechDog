@@ -138,6 +138,8 @@ class PartDesignTools(
                 return self._mirror(arguments)
             case "catia_shell":
                 return self._shell(arguments)
+            case "catia_stiffener":
+                return self._stiffener(arguments)
             case "catia_draft":
                 return self._draft(arguments)
             case "catia_thickness":

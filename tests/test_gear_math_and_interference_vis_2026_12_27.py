@@ -84,7 +84,7 @@ def test_sketch_gear_registration_and_mocked_draw():
     srv = CATIAMCPServer(profile="full")
     all_names = list(srv._tool_router.keys())
     assert "catia_sketch_gear" in all_names
-    assert len(all_names) == 173
+    assert len(all_names) == 174
 
     sketcher_tools = SketcherTools(srv.connection)
     assert len(sketcher_tools.get_tool_definitions()) == 20

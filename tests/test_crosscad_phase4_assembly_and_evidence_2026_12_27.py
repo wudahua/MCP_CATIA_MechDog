@@ -170,7 +170,7 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
 
 def test_server_info_reports_l3_conformance() -> None:
     diag = DiagnosticsTools(connection=None)
-    diag.tool_count = 173
+    diag.tool_count = 174
     res = diag._server_info_tool()
     assert res["ok"] is True
     assert res["data"]["crosscad"]["conformance_level"] == "L3"

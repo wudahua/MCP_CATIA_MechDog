@@ -3188,6 +3188,80 @@ class PartDesignSketchFeaturesMixin:
 
 
 
+    def _stiffener(self, args: dict[str, Any]) -> str:
+        """Create a Part Design stiffener (rib) from an open profile sketch."""
+        try:
+            thickness = float(args["thickness"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ArgumentRejected(
+                "catia_stiffener requires a positive numeric 'thickness' (mm).",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            ) from exc
+        if not (math.isfinite(thickness) and thickness > 0.0):
+            raise ArgumentRejected(
+                f"'thickness' must be > 0 mm; got {thickness!r}.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        mode = str(args.get("mode") or "from_side").strip().lower()
+        if mode not in ("from_side", "from_top"):
+            raise ArgumentRejected(
+                f"'mode' must be 'from_side' or 'from_top'; got {mode!r}.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        symmetric = True if args.get("symmetric") is None else bool(args["symmetric"])
+        reverse_dir = bool(args.get("reverse_direction", False))
+
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        body = self._prepare_body(part)
+        sketch = self._get_last_sketch(args.get("sketch_name"))
+        before = self._body_volume_mm3(part, body)
+        stf = part.ShapeFactory.AddNewStiffener(sketch)
+        try:
+            stf.Thickness.Value = thickness
+            stf.IsSymmetric = symmetric
+            stf.IsFromTop = (mode == "from_top")
+            if reverse_dir:
+                stf.ReverseDepth()
+            if args.get("name"):
+                try:
+                    stf.Name = str(args["name"])
+                except Exception:  # noqa: BLE001
+                    pass
+            self._safe_update(part, stf)
+        except Exception:
+            self._remove_feature(part, stf, body)
+            raise
+
+        self.conn.refresh_display()
+        after = self._body_volume_mm3(part, body)
+        if before is not None and after is not None and abs(after - before) < 1e-6:
+            self._remove_feature(part, stf, body)
+            raise FeatureRejected(
+                f"Stiffener removed/added no material (volume stayed {before:.2f} mm3). "
+                "Check sketch plane, thickness, mode, or reverse_direction.",
+                rolled_back=True,
+            )
+        delta = (after - before) if (before is not None and after is not None) else None
+        return success_result(
+            "catia_stiffener",
+            f"Stiffener created: thickness={thickness} mm, mode={mode}. Feature: '{stf.Name}'",
+            data={
+                "feature_name": str(stf.Name),
+                "thickness_mm": thickness,
+                "mode": mode,
+                "symmetric": symmetric,
+                "volume_before_mm3": before,
+                "volume_after_mm3": after,
+                "delta_volume_mm3": delta,
+            },
+            modified=True,
+        )
+
+
 def _pkg_pd_pkg():
     import catia_mcp.tools.part_design as _mod
     return _mod

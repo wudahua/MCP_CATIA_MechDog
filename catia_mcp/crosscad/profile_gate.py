@@ -20,6 +20,8 @@ BATCH1_NODE_TYPES = frozenset({
     "var_fillet",
     "chamfer",
     "shell",
+    "loft",
+    "rib",
     "linear_pattern",
     "circular_pattern",
     "mirror",

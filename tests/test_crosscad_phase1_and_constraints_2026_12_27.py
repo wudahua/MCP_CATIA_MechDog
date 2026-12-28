@@ -122,7 +122,7 @@ def test_add_assembly_constraint_registration_and_opt_out(monkeypatch):
     srv = CATIAMCPServer(profile="full")
     all_names = list(srv._tool_router.keys())
     assert "catia_add_assembly_constraint" in all_names
-    assert len(all_names) == 173
+    assert len(all_names) == 174
     assert len(AssemblyTools(srv.connection).get_tool_definitions()) == 19
 
     tools = AssemblyTools(connection=None)
@@ -257,7 +257,7 @@ def test_crosscad_compiler_and_profile_gate_and_adapter_cli(tmp_path: Path):
     assert any(g["code"] == "GAP_NO_SHEET_METAL_GEOMETRY" for g in r_sm["gaps"])
 
     # Profile 1.2 surface_cut/var_fillet/box/sweep/surface_revolve are now supported in L2;
-    # test an unimplemented node type (loft) for GAP_UNSUPPORTED_NODE_V1.
+    # test an unimplemented node type (curve_pattern) for GAP_UNSUPPORTED_NODE_V1.
     v12_supported_graph = {
         "schema_version": "crosscad-ir/1.2",
         "units": "meters",
@@ -285,7 +285,7 @@ def test_crosscad_compiler_and_profile_gate_and_adapter_cli(tmp_path: Path):
         "nodes": [
             {"id": "sk1", "type": "sketch", "frame": {"origin": [0, 0, 0], "xdir": [1, 0, 0], "ydir": [0, 1, 0]}, "profile": [{"type": "circle", "center": [0, 0], "diameter": 0.01}]},
             {"id": "sk2", "type": "sketch", "frame": {"origin": [0, 0, 0.02], "xdir": [1, 0, 0], "ydir": [0, 1, 0]}, "profile": [{"type": "circle", "center": [0, 0], "diameter": 0.02}]},
-            {"id": "lf1", "type": "loft", "sections": ["sk1", "sk2"]},
+            {"id": "cp1", "type": "curve_pattern", "curve": "sk1", "feature": "sk2", "count": 3},
         ],
     }
     r_gap = evaluate_fixture(gap_graph, level="L2")
@@ -306,7 +306,7 @@ def test_catia_inertia_to_baseline_and_server_info():
     assert compare_baselines(b, b)["verdict"] == "PASS_CORE_STRICT"
 
     diag = DiagnosticsTools(connection=None)
-    diag.tool_count = 173
+    diag.tool_count = 174
     res = diag._server_info_tool()
     assert res["ok"] is True
     cx = res["data"]["crosscad"]

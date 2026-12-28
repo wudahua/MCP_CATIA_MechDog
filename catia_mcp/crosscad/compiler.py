@@ -17,9 +17,11 @@ from catia_mcp.crosscad.lowering import (
     lower_fillet,
     lower_hole,
     lower_linear_pattern,
+    lower_loft,
     lower_mate,
     lower_mirror,
     lower_revolve,
+    lower_rib,
     lower_shell,
     lower_sketch,
     lower_surface_cut,
@@ -29,6 +31,8 @@ from catia_mcp.crosscad.lowering import (
     lower_var_fillet,
 )
 from catia_mcp.crosscad.profile_gate import check_catia_profile
+
+_BODY_PRODUCERS = frozenset({"extrude", "revolve", "box", "loft", "sweep"})
 
 _LOWERERS = {
     "box": lower_box,
@@ -40,6 +44,8 @@ _LOWERERS = {
     "var_fillet": lower_var_fillet,
     "chamfer": lower_chamfer,
     "shell": lower_shell,
+    "loft": lower_loft,
+    "rib": lower_rib,
     "linear_pattern": lower_linear_pattern,
     "circular_pattern": lower_circular_pattern,
     "mirror": lower_mirror,
@@ -103,13 +109,22 @@ def compile_ir_to_plan(
         "sketch_frames": {},
         "sketch_datum_hints": {},
         "sketch_offsets": {},
+        "node_to_body": {},
         "warnings": list(gate["warnings"]),
         "extrude_direction_basis": graph.get("extrude_direction_basis"),
     }
+    tool_body_ids: set[str] = set()
+    for n in graph.get("nodes") or []:
+        if isinstance(n, dict) and n.get("type") == "combine":
+            for tb in n.get("tool_bodies") or []:
+                if isinstance(tb, str):
+                    tool_body_ids.add(tb)
+
     steps: list[dict[str, Any]] = []
     mate_steps: list[dict[str, Any]] = []
     compat: list[dict[str, Any]] = []
     prev_type: str | None = None
+    active_body = "PartBody"
     partial_used = False
 
     for node in graph.get("nodes") or []:
@@ -120,7 +135,35 @@ def compile_ir_to_plan(
             partial_used = True
             compat.append({"node_id": nid, "type": ntype, "status": "skipped_partial"})
             continue
-        if needs_body_reactivation(prev_type, ntype):
+
+        if nid in tool_body_ids and ntype in _BODY_PRODUCERS:
+            bname = f"Body_{nid}"
+            steps.append({
+                "id": f"{nid}_new_body",
+                "node_id": nid,
+                "tool": "catia_new_body",
+                "args": {"name": bname},
+                "expect": {},
+            })
+            steps.append({
+                "id": f"{nid}_use_body",
+                "node_id": nid,
+                "tool": "catia_set_active_body",
+                "args": {"name": bname},
+                "expect": {},
+            })
+            active_body = bname
+            ctx["node_to_body"][nid] = bname
+        elif ntype == "combine" and active_body != "PartBody":
+            steps.append({
+                "id": f"{nid}_main_body",
+                "node_id": nid,
+                "tool": "catia_set_active_body",
+                "args": {"name": "PartBody"},
+                "expect": {},
+            })
+            active_body = "PartBody"
+        elif needs_body_reactivation(prev_type, ntype):
             steps.append({
                 "id": f"{nid}_body_guard",
                 "node_id": nid,
@@ -128,7 +171,11 @@ def compile_ir_to_plan(
                 "args": {"name": "PartBody"},
                 "expect": {},
             })
+            active_body = "PartBody"
+
         lowered = fn(node, ctx)
+        if ntype in _BODY_PRODUCERS and nid not in ctx["node_to_body"]:
+            ctx["node_to_body"][nid] = active_body
         if ntype == "mate":
             mate_steps.extend(lowered)
             stage_nums = sorted({int(s.get("mate_stage", 4)) for s in lowered})

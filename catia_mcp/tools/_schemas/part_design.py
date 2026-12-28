@@ -1027,6 +1027,48 @@ def get_tool_definitions() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "catia_stiffener",
+            "description": (
+                "Create a Part Design stiffener (rib) from an open profile sketch "
+                "via ShapeFactory.AddNewStiffener. Measures body volume before and "
+                "after Update and rolls back if the stiffener adds zero material."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sketch_name": {
+                        "type": "string",
+                        "description": "Name of the profile sketch (defaults to the last sketch).",
+                    },
+                    "thickness": {
+                        "type": "number",
+                        "description": "Rib thickness in mm (> 0).",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["from_side", "from_top"],
+                        "default": "from_side",
+                        "description": "Extrude mode: from_side (parallel to sketch plane) or from_top.",
+                    },
+                    "symmetric": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Neutral fiber symmetric thickness (default True).",
+                    },
+                    "reverse_direction": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Flip depth direction toward/away from the parent solid.",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Optional feature name in the PartBody tree.",
+                    },
+                },
+                "required": ["thickness"],
+            },
+        },
+        {
             "name": "catia_chamfer",
             "description": (
                 "Add a chamfer (beveled edge) to one or more edges of the "

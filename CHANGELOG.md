@@ -2,6 +2,72 @@
 
 All notable changes to this project are documented here.
 
+## [1.5.0] — 2026-12-28 · CrossCAD-IR Profile 1.2.0 Batch 1 & Batch 2 Bidirectional Support + `catia_stiffener` (#174)
+
+A MINOR release completing **Batch 1 and Batch 2** bidirectional CrossCAD-IR
+support strictly within frozen **Profile 1.2.0** (zero invented nodes, fields,
+or dialects; standalone `Draft` remains excluded until upstream Profile
+standardizes it). Public tools: **174** (`core`: **82**, Part Design: **34**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2
+conformance: **38/38 passed, 0 failed, 0 skipped**.
+
+### Added
+
+* **Tool #174: `catia_stiffener`** (`catia_mcp/tools/part_design/sketch_features.py`,
+  `catia_mcp/tools/_schemas/part_design.py`, `catia_mcp/tools/part_design/__init__.py`):
+  creates Part Design stiffeners (ribs) via `ShapeFactory.AddNewStiffener(sketch)`
+  with `thickness` (mm), `symmetric`, `mode` (`from_side` / `from_top`), and
+  `reverse_direction`, verifying positive material delta and rolling back on
+  zero-delta failure. Included in `core` profile (`81 -> 82`).
+* **Batch 1 — Sketch curves, shell, sweep, split, and revolve axis**:
+  * `lower_sketch` (`catia_mcp/crosscad/lowering/sketch.py`): canonical
+    `arc_3point`, `arc` (`cx, cy, x1, y1, x2, y2, dir`), D3 `ellipse`, D18
+    `spline` (flat/nested points with closed trailing-duplicate stripping, or
+    NURBS `control_points`/`knots`/`degree`/`weights` strictly separated so
+    `catia_sketch_spline` never hits `CONTROL_POINTS_AND_POINTS`), and D2
+    `slot` (expanded to 2 lines + 2 semicircles).
+  * `lower_shell` + `topology.py` `near` selector
+    (`catia_mcp/crosscad/lowering/dressup.py`,
+    `catia_mcp/tools/part_design/topology.py`): reads canonical `remove_faces`
+    (fallback `faces_to_remove`) and matches face centroids within
+    `near_tolerance`.
+  * `exporter.py` (`catia_mcp/crosscad/exporter.py`): exports open `Circle2D`
+    arcs (`arc_3point`), `Ellipse2D` (`ellipse`), `Spline2D` (48-segment
+    sampling, dropping repeated closing point when `closed=True`),
+    `Shell.remove_faces` (via `cx_cog`), `Split`
+    (`sketch` + `surface_planar` + `surface_cut`), `Rib`/`Slot` (`sweep`,
+    handling COM `Sketch` directly or via `.Name`/`.DisplayName`), and
+    `Shaft`/`Groove` 2D line-dict `axis`. Reports an honest
+    `CLOSE_SURFACE_SWEEP_UNREADABLE` gap for GSD `CloseSurface` backed by
+    `HybridShapeSweepExplicit` (`E_NOINTERFACE` on B30 R30 Automation).
+* **Batch 2 — `loft`, `rib`, and multi-body `combine`**:
+  * `lower_loft` (`catia_mcp/crosscad/lowering/surface.py`) + exporter `Loft`
+    support via `owner_body.HybridShapes.Item(name)` + `GetSectionFromLoft`.
+  * `lower_rib` (`catia_mcp/crosscad/lowering/extrude.py`) + exporter
+    `Stiffener` support mapped to `catia_stiffener`.
+  * `lower_combine` + `compiler.py` multi-body pre-scan
+    (`catia_mcp/crosscad/lowering/combine.py`,
+    `catia_mcp/crosscad/compiler.py`): maps canonical `combine_type`
+    (`add`/`subtract`/`intersect`/`common`), auto-creates/activates tool bodies
+    (`Body_<id>`), returns to `PartBody` for `combine`, and exports
+    `Add`/`Assemble`/`Remove`/`Intersect` booleans.
+* **Tests**: added `tests/test_crosscad_v150_batch1_batch2_2026_12_28.py`
+  (**18/18 passed**).
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **11/11 `PASS_CORE_STRICT` (6/6 metrics)**: `arc_dshape`, `ellipse`, `shell`,
+  `split`, `shaft_axis`, `rib_sweep_single`, `loft`, `stiffener`,
+  `combine_remove`, `combine_add` (all exact `0.0`), and `spline`
+  (`volume_rel=4.94e-7`, `surface_area_rel=2.69e-6`, `bbox_abs_m=8e-8`).
+* **`slot` D2 lowering** (`final_reload`): `4.730973400e-06 m³` vs analytical
+  `4.730973355e-06 m³` (`rel = 9.45e-09`).
+* **`slot_cut` (`AddNewSlot` -> `sweep(cut)`)**: exported with 0 gaps and
+  replayed 5/6 exact `0.0` (`bbox_abs_m` not reported on source).
+* **Known B30 replay note**: multi-segment `sweep` paths export with 0 gaps
+  (valid for SolidWorks/Creo), while B30 GSD `AddNewSweepExplicit` rejects
+  multi-segment sketch guides (`SWEEP_GUIDE_NOT_SINGLE_CURVE`).
+
 ## [1.4.2] — 2026-12-28 · 2D `revolve.axis` Line-Dict Lowering & SW PR #23 Hand-off Replay
 
 A PATCH release teaching `lower_revolve` to resolve CrossCAD-IR 2D line-dict

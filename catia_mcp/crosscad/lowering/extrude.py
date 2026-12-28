@@ -174,3 +174,26 @@ def lower_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
         "args": args,
         "expect": expect,
     }]
+
+
+def lower_rib(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower CrossCAD-IR ``rib`` (``sketch`` + ``thickness``) to ``catia_stiffener``."""
+    nid = str(node["id"])
+    sk_id = str(node["sketch"])
+    thk_mm = m_to_mm(float(node["thickness"]))
+    args: dict[str, Any] = {
+        "sketch_name": sk_id,
+        "thickness": thk_mm,
+        "symmetric": True if node.get("symmetric") is None else bool(node.get("symmetric")),
+        "mode": str(node.get("mode") or "from_side").strip().lower(),
+        "name": nid,
+    }
+    if node.get("reversed") is not None:
+        args["reverse_direction"] = bool(node["reversed"])
+    return [{
+        "id": nid,
+        "node_id": nid,
+        "tool": "catia_stiffener",
+        "args": args,
+        "expect": {"delta_volume_sign": "+"},
+    }]

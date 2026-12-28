@@ -80,6 +80,42 @@ _VB_EXPORT_HELPERS = (
     "    m.GetPlane p\n"
     "    cx_plane_info = p\n"
     "End Function\n"
+    "Public Function cx_cog(m)\n"
+    "    Dim c(2)\n"
+    "    m.GetCOG c\n"
+    "    cx_cog = c\n"
+    "End Function\n"
+    "Public Function cx_param_ext(c)\n"
+    "    Dim a(1)\n"
+    "    c.GetParamExtents a\n"
+    "    cx_param_ext = a\n"
+    "End Function\n"
+    "Public Function cx_pt_at(c, t)\n"
+    "    Dim p(1)\n"
+    "    c.GetPointAtParam t, p\n"
+    "    cx_pt_at = p\n"
+    "End Function\n"
+    "Public Function cx_el_center(e)\n"
+    "    Dim o(1)\n"
+    "    e.GetCenter o\n"
+    "    cx_el_center = o\n"
+    "End Function\n"
+    "Public Function cx_el_major(e)\n"
+    "    Dim o(1)\n"
+    "    e.GetMajorAxis o\n"
+    "    cx_el_major = o\n"
+    "End Function\n"
+    "Public Function cx_loft_sec(h, idx)\n"
+    "    On Error Resume Next\n"
+    "    Dim r, o, pt\n"
+    "    Set r = Nothing\n"
+    "    h.GetSectionFromLoft idx, r, o, pt\n"
+    "    If Err.Number <> 0 Or r Is Nothing Then\n"
+    "        cx_loft_sec = \"\"\n"
+    "    Else\n"
+    "        cx_loft_sec = r.DisplayName\n"
+    "    End If\n"
+    "End Function\n"
 )
 
 _AXIS_TO_DATUM_PAIR = {
@@ -187,7 +223,7 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
     """Extract 2D profile entities from ``sketch.GeometricElements`` via CATScript."""
     warnings: list[dict[str, Any]] = []
     lines_mm: list[tuple[list[float], list[float]]] = []
-    circles: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
     ge = sketch.GeometricElements
     for j in range(1, int(ge.Count) + 1):
         g = ge.Item(j)
@@ -211,8 +247,27 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                 warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Line2D read failed: {exc}"})
         elif gtn == "Circle2D":
             try:
+                t0, t1 = [float(x) for x in _vb_eval(app, "cx_param_ext", [g])]
+                span = abs(t1 - t0)
+                if span < 2.0 * math.pi - 1e-4 and span > 1e-6:
+                    p0 = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, t0])]
+                    pm = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, 0.5 * (t0 + t1)])]
+                    p1 = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, t1])]
+                    others.append({
+                        "kind": "arc_3point",
+                        "x1": _round_m(mm_to_m(p0[0])),
+                        "y1": _round_m(mm_to_m(p0[1])),
+                        "xm": _round_m(mm_to_m(pm[0])),
+                        "ym": _round_m(mm_to_m(pm[1])),
+                        "x2": _round_m(mm_to_m(p1[0])),
+                        "y2": _round_m(mm_to_m(p1[1])),
+                    })
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+            try:
                 cx, cy, rad = [float(x) for x in _vb_eval(app, "cx_circ2d", [g])]
-                circles.append({
+                others.append({
                     "kind": "circle",
                     "cx": _round_m(mm_to_m(cx)),
                     "cy": _round_m(mm_to_m(cy)),
@@ -220,11 +275,57 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                 })
             except Exception as exc:  # noqa: BLE001
                 warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Circle2D read failed: {exc}"})
+        elif gtn == "Ellipse2D":
+            try:
+                cx, cy = [float(x) for x in _vb_eval(app, "cx_el_center", [g])]
+                mx, my = [float(x) for x in _vb_eval(app, "cx_el_major", [g])]
+                mn = math.hypot(mx, my)
+                if mn > 1e-12:
+                    mx, my = mx / mn, my / mn
+                else:
+                    mx, my = 1.0, 0.0
+                maj_r = float(g.MajorRadius)
+                min_r = float(g.MinorRadius)
+                # Canonical D3 ellipse: center + major endpoint (x1, y1) + minor endpoint (x2, y2)
+                others.append({
+                    "kind": "ellipse",
+                    "cx": _round_m(mm_to_m(cx)),
+                    "cy": _round_m(mm_to_m(cy)),
+                    "x1": _round_m(mm_to_m(cx + mx * maj_r)),
+                    "y1": _round_m(mm_to_m(cy + my * maj_r)),
+                    "x2": _round_m(mm_to_m(cx - my * min_r)),
+                    "y2": _round_m(mm_to_m(cy + mx * min_r)),
+                })
+            except Exception as exc:  # noqa: BLE001
+                warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Ellipse2D read failed: {exc}"})
+        elif gtn == "Spline2D":
+            try:
+                t0, t1 = [float(x) for x in _vb_eval(app, "cx_param_ext", [g])]
+                n_seg = 48
+                flat: list[float] = []
+                pts_mm: list[list[float]] = []
+                for k in range(n_seg + 1):
+                    tk = t0 + (t1 - t0) * (k / n_seg)
+                    px, py = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, tk])]
+                    pts_mm.append([px, py])
+                    flat.append(_round_m(mm_to_m(px)))
+                    flat.append(_round_m(mm_to_m(py)))
+                is_closed = math.hypot(pts_mm[0][0] - pts_mm[-1][0], pts_mm[0][1] - pts_mm[-1][1]) <= 1e-3
+                if is_closed and len(flat) >= 8:
+                    # Drop the repeated closing point; catia_sketch_spline(..., closed=True)
+                    # appends control[0] itself when building the closed spline.
+                    flat = flat[:-2]
+                sp_ent: dict[str, Any] = {"kind": "spline", "points": flat}
+                if is_closed:
+                    sp_ent["closed"] = True
+                others.append(sp_ent)
+            except Exception as exc:  # noqa: BLE001
+                warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Spline2D read failed: {exc}"})
         else:
             warnings.append({"code": "SKETCH_ENTITY_SKIPPED", "message": f"Unsupported sketch entity {gtn!r}."})
 
     entities: list[dict[str, Any]] = []
-    rect = _detect_axis_aligned_rectangle(lines_mm)
+    rect = _detect_axis_aligned_rectangle(lines_mm) if not others else None
     if rect is not None:
         entities.append(rect)
     else:
@@ -236,7 +337,7 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                 "x2": _round_m(mm_to_m(ep[0])),
                 "y2": _round_m(mm_to_m(ep[1])),
             })
-    entities.extend(circles)
+    entities.extend(others)
     return entities, warnings
 
 
@@ -319,44 +420,70 @@ def _build_baseline_from_tools(tool_router: dict[str, Any] | None) -> dict[str, 
     return catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox, source_cad="catia")
 
 
-def export_part_to_ir(
-    conn: Any,
-    tool_router: dict[str, Any] | None,
-    args: dict[str, Any],
-) -> dict[str, Any]:
-    """Export the active CATPart's ``MainBody.Shapes`` to CrossCAD-IR Layer 1."""
-    schema_version = str(args.get("schema_version") or "crosscad-ir/1.1").strip()
-    if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"):
-        raise CodedError(
-            f"Unsupported export schema_version {schema_version!r}.",
-            code="EXPORT_INVALID_INPUT",
-            stage="validate",
-            modified=False,
-        )
-    out_format = str(args.get("format") or "ir").strip().lower()
-    if out_format not in ("ir", "package"):
-        raise CodedError(
-            f"Unsupported export format {out_format!r}; expected 'ir' or 'package'.",
-            code="EXPORT_INVALID_INPUT",
-            stage="validate",
-            modified=False,
-        )
-    include_baseline = bool(args.get("include_baseline", True))
-    output_path_arg = args.get("output_path")
+_BOOLEAN_TYPE_MAP = {
+    "Add": "add",
+    "Assemble": "add",
+    "Remove": "subtract",
+    "Intersect": "common",
+}
 
-    conn.ensure_connected()
-    app = conn.app
-    doc = conn.active_document
-    part = conn.get_active_part()
-    spa = doc.GetWorkbench("SPAWorkbench")
-    shapes = part.MainBody.Shapes
 
-    nodes: list[dict[str, Any]] = []
-    warnings: list[dict[str, Any]] = []
-    gaps: list[dict[str, Any]] = []
-    used_ids: set[str] = set()
-    catia_name_to_node_id: dict[str, str] = {}
-    used_ext = False
+def _export_sketch_node(
+    app: Any,
+    sk: Any,
+    fallback_idx: int,
+    ctx: dict[str, Any],
+    *,
+    force_new: bool = False,
+) -> tuple[str | None, str | None]:
+    sk_name = str(getattr(sk, "Name", f"sk_{fallback_idx}"))
+    if not force_new and sk_name in ctx["sketch_name_to_id"]:
+        return ctx["sketch_name_to_id"][sk_name], None
+    axes_list = read_absolute_axes(app, [sk])
+    if not axes_list:
+        return None, f"Sketch {sk_name!r} GetAbsoluteAxisData failed."
+    origin_mm, u_raw, v_raw = axes_list[0]
+    origin_m = _round_vec_m(origin_mm)
+    xdir = _round_dir(u_raw)
+    ydir = _round_dir(v_raw)
+    entities, sk_warns = _read_sketch_profile_m(app, sk)
+    ctx["warnings"].extend(sk_warns)
+    if not entities:
+        return None, f"Sketch {sk_name!r} yielded no exportable 2D profile entities."
+    sk_id = _slug_id(sk_name, "sk", fallback_idx, ctx["used_ids"])
+    ctx["nodes"].append({
+        "id": sk_id,
+        "type": "sketch",
+        "ref": _classify_sketch_ref(origin_m, xdir, ydir),
+        "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
+        "profile": entities,
+    })
+    ctx["sketch_name_to_id"][sk_name] = sk_id
+    return sk_id, None
+
+
+def _find_loft_hybridshape(body: Any, sh_name: str) -> Any | None:
+    try:
+        return body.HybridShapes.Item(sh_name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _export_body_shapes(
+    app: Any,
+    part: Any,
+    spa: Any,
+    owner_body: Any,
+    ctx: dict[str, Any],
+) -> str | None:
+    """Export all shapes of ``owner_body`` into ``ctx['nodes']``, returning the last body node ID."""
+    shapes = owner_body.Shapes
+    nodes: list[dict[str, Any]] = ctx["nodes"]
+    warnings: list[dict[str, Any]] = ctx["warnings"]
+    gaps: list[dict[str, Any]] = ctx["gaps"]
+    used_ids: set[str] = ctx["used_ids"]
+    catia_name_to_node_id: dict[str, str] = ctx["name_to_node_id"]
+    last_body_node_id: str | None = None
 
     for i in range(1, int(shapes.Count) + 1):
         sh = shapes.Item(i)
@@ -368,37 +495,14 @@ def export_part_to_ir(
             continue
 
         if vb_type in ("Pad", "Pocket"):
-            sk = sh.Sketch
-            sk_name = str(getattr(sk, "Name", f"sk_{i}"))
-            axes_list = read_absolute_axes(app, [sk])
-            if not axes_list:
+            sk_id, sk_err = _export_sketch_node(app, sh.Sketch, i, ctx, force_new=True)
+            if sk_id is None:
                 gaps.append({
-                    "code": "SKETCH_FRAME_UNREADABLE",
+                    "code": "SKETCH_EMPTY_PROFILE" if "entities" in (sk_err or "") else "SKETCH_FRAME_UNREADABLE",
                     "feature": sh_name,
-                    "message": f"Sketch {sk_name!r} GetAbsoluteAxisData failed.",
+                    "message": sk_err or "Failed to export sketch.",
                 })
                 continue
-            origin_mm, u_raw, v_raw = axes_list[0]
-            origin_m = _round_vec_m(origin_mm)
-            xdir = _round_dir(u_raw)
-            ydir = _round_dir(v_raw)
-            entities, sk_warns = _read_sketch_profile_m(app, sk)
-            warnings.extend(sk_warns)
-            if not entities:
-                gaps.append({
-                    "code": "SKETCH_EMPTY_PROFILE",
-                    "feature": sh_name,
-                    "message": f"Sketch {sk_name!r} yielded no exportable 2D profile entities.",
-                })
-                continue
-            sk_id = _slug_id(sk_name, "sk", i, used_ids)
-            nodes.append({
-                "id": sk_id,
-                "type": "sketch",
-                "ref": _classify_sketch_ref(origin_m, xdir, ydir),
-                "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
-                "profile": entities,
-            })
 
             fl = sh.FirstLimit
             limit_mode = int(fl.LimitMode)
@@ -425,6 +529,7 @@ def export_part_to_ir(
                 ext_node["depth"] = _round_m(mm_to_m(dim_mm * (2.0 if is_sym else 1.0)))
             nodes.append(ext_node)
             catia_name_to_node_id[sh_name] = ext_id
+            last_body_node_id = ext_id
 
         elif vb_type == "ConstRadEdgeFillet":
             radius_mm = float(sh.Radius.Value)
@@ -461,13 +566,12 @@ def export_part_to_ir(
                 })
                 continue
             cid = _slug_id(sh_name, "chamfer", i, used_ids)
-            cnode: dict[str, Any] = {
+            nodes.append({
                 "id": cid,
                 "type": "chamfer",
                 "distance": _round_m(mm_to_m(len1_mm)),
                 "edges": anchors,
-            }
-            nodes.append(cnode)
+            })
 
         elif vb_type == "Shell":
             try:
@@ -476,53 +580,53 @@ def export_part_to_ir(
                 gaps.append({"code": "SHELL_READ_FAILED", "feature": sh_name, "message": str(exc)})
                 continue
             sid = _slug_id(sh_name, "shell", i, used_ids)
-            nodes.append({
+            snode: dict[str, Any] = {
                 "id": sid,
                 "type": "shell",
                 "thickness": _round_m(mm_to_m(thk_mm)),
-            })
+            }
+            remove_faces: list[dict[str, Any]] = []
+            try:
+                ftr = sh.FacesToRemove
+                for k in range(1, int(ftr.Count) + 1):
+                    fref = ftr.Item(k)
+                    cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [spa.GetMeasurable(fref)])]
+                    cog_m = _round_vec_m(cog_mm)
+                    if all(abs(c) <= 1e-12 for c in cog_m):
+                        warnings.append({
+                            "code": "SHELL_FACE_ANCHOR_ZERO_SKIPPED",
+                            "message": f"Shell {sh_name!r} removed face COG was [0,0,0]; skipped to avoid FAKE_ZERO_ANCHOR.",
+                        })
+                        continue
+                    remove_faces.append({"near": cog_m})
+            except Exception as exc:  # noqa: BLE001
+                warnings.append({
+                    "code": "SHELL_FACES_UNREADABLE",
+                    "message": f"Shell {sh_name!r} FacesToRemove read failed: {exc}",
+                })
+            if remove_faces:
+                snode["remove_faces"] = remove_faces
+            nodes.append(snode)
+            catia_name_to_node_id[sh_name] = sid
 
         elif vb_type in ("Shaft", "Groove"):
             try:
-                sk = sh.Sketch
-                sk_name = str(getattr(sk, "Name", f"sk_{i}"))
-                axes_list = read_absolute_axes(app, [sk])
-                if not axes_list:
+                sk_id, sk_err = _export_sketch_node(app, sh.Sketch, i, ctx, force_new=True)
+                if sk_id is None:
                     gaps.append({
-                        "code": "SKETCH_FRAME_UNREADABLE",
+                        "code": "SKETCH_EMPTY_PROFILE" if "entities" in (sk_err or "") else "SKETCH_FRAME_UNREADABLE",
                         "feature": sh_name,
-                        "message": f"Sketch {sk_name!r} GetAbsoluteAxisData failed.",
-                    })
-                    continue
-                origin_mm, u_raw, v_raw = axes_list[0]
-                origin_m = _round_vec_m(origin_mm)
-                xdir = _round_dir(u_raw)
-                ydir = _round_dir(v_raw)
-                entities, sk_warns = _read_sketch_profile_m(app, sk)
-                warnings.extend(sk_warns)
-                if not entities:
-                    gaps.append({
-                        "code": "SKETCH_EMPTY_PROFILE",
-                        "feature": sh_name,
-                        "message": f"Sketch {sk_name!r} yielded no exportable 2D profile entities.",
+                        "message": sk_err or "Failed to export revolve sketch.",
                     })
                     continue
                 angle_deg = float(sh.FirstAngle.Value)
-                axis_label = "horizontal"
+                axis_dict = {"x1": 0.0, "y1": 0.0, "x2": 0.05, "y2": 0.0}
                 try:
                     ra_name = str(getattr(sh.RevoluteAxis, "DisplayName", "") or "").lower()
                     if any(tok in ra_name for tok in ("纵向", "vert", "v dir", "vdirection")):
-                        axis_label = "vertical"
+                        axis_dict = {"x1": 0.0, "y1": 0.0, "x2": 0.0, "y2": 0.05}
                 except Exception:  # noqa: BLE001
                     pass
-                sk_id = _slug_id(sk_name, "sk", i, used_ids)
-                nodes.append({
-                    "id": sk_id,
-                    "type": "sketch",
-                    "ref": _classify_sketch_ref(origin_m, xdir, ydir),
-                    "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
-                    "profile": entities,
-                })
                 rid = _slug_id(sh_name, "shaft" if vb_type == "Shaft" else "groove", i, used_ids)
                 nodes.append({
                     "id": rid,
@@ -530,9 +634,10 @@ def export_part_to_ir(
                     "sketch": sk_id,
                     "operation": "boss" if vb_type == "Shaft" else "cut",
                     "angle": round(deg_to_rad(angle_deg), 9) if angle_deg > 0 else round(2.0 * math.pi, 9),
-                    "axis": axis_label,
+                    "axis": axis_dict,
                 })
                 catia_name_to_node_id[sh_name] = rid
+                last_body_node_id = rid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "REVOLVE_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
@@ -592,7 +697,7 @@ def export_part_to_ir(
                         "message": f"Expected >=2 imposed vertices, got {len(cps)}.",
                     })
                     continue
-                schema_version = "crosscad-ir/1.2"
+                ctx["schema_version"] = "crosscad-ir/1.2"
                 vfid = _slug_id(sh_name, "var_fillet", i, used_ids)
                 nodes.append({
                     "id": vfid,
@@ -602,6 +707,183 @@ def export_part_to_ir(
                 })
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "VAR_FILLET_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "Split":
+            try:
+                pinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [spa.GetMeasurable(sh.Surface)])]
+                if len(pinfo) < 9:
+                    gaps.append({
+                        "code": "SPLIT_SURFACE_UNREADABLE",
+                        "feature": sh_name,
+                        "message": "Split cutter did not report plane coordinates.",
+                    })
+                    continue
+                origin_m = _round_vec_m(pinfo[0:3])
+                xdir = _round_dir(pinfo[3:6])
+                ydir = _round_dir(pinfo[6:9])
+                split_side = int(sh.SplittingSide)
+                side = "positive" if split_side == 1 else "negative"
+                sk_id = _slug_id(f"sk_split_{i}", "sk_split", i, used_ids)
+                surf_id = _slug_id(f"surf_split_{i}", "surf_split", i, used_ids)
+                cut_id = _slug_id(sh_name, "split", i, used_ids)
+                nodes.append({
+                    "id": sk_id,
+                    "type": "sketch",
+                    "ref": _classify_sketch_ref(origin_m, xdir, ydir),
+                    "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
+                    "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.2, "height": 0.2}],
+                })
+                nodes.append({"id": surf_id, "type": "surface_planar", "sketch": sk_id})
+                nodes.append({"id": cut_id, "type": "surface_cut", "surface": surf_id, "side": side})
+                ctx["schema_version"] = "crosscad-ir/1.2"
+                catia_name_to_node_id[sh_name] = cut_id
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "SPLIT_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type in ("Rib", "Slot"):
+            try:
+                sk_id, sk_err = _export_sketch_node(app, sh.Sketch, i, ctx)
+                cc_ref = sh.CenterCurve
+                if hasattr(cc_ref, "GeometricElements"):
+                    cc_obj = cc_ref
+                else:
+                    cc_name = getattr(cc_ref, "Name", None) or getattr(cc_ref, "DisplayName", None)
+                    cc_obj = part.FindObjectByName(cc_name) if cc_name else cc_ref
+                path_id, path_err = _export_sketch_node(app, cc_obj, i + 100, ctx)
+                if not sk_id or not path_id or sk_id == path_id:
+                    gaps.append({
+                        "code": "SWEEP_READ_FAILED",
+                        "feature": sh_name,
+                        "message": sk_err or path_err or "Could not resolve distinct profile/path sketches.",
+                    })
+                    continue
+                sw_id = _slug_id(sh_name, "sweep", i, used_ids)
+                nodes.append({
+                    "id": sw_id,
+                    "type": "sweep",
+                    "sketch": sk_id,
+                    "path": path_id,
+                    "operation": "boss" if vb_type == "Rib" else "cut",
+                })
+                catia_name_to_node_id[sh_name] = sw_id
+                last_body_node_id = sw_id
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "SWEEP_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "Stiffener":
+            try:
+                sk_id, sk_err = _export_sketch_node(app, sh.Sketch, i, ctx, force_new=True)
+                if sk_id is None:
+                    gaps.append({
+                        "code": "STIFFENER_SKETCH_UNREADABLE",
+                        "feature": sh_name,
+                        "message": sk_err or "Failed to export stiffener sketch.",
+                    })
+                    continue
+                thk_mm = float(sh.Thickness.Value)
+                rid = _slug_id(sh_name, "rib", i, used_ids)
+                rnode: dict[str, Any] = {
+                    "id": rid,
+                    "type": "rib",
+                    "sketch": sk_id,
+                    "thickness": _round_m(mm_to_m(thk_mm)),
+                }
+                try:
+                    rnode["symmetric"] = bool(sh.IsSymmetric)
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    rnode["mode"] = "from_top" if bool(sh.IsFromTop) else "from_side"
+                except Exception:  # noqa: BLE001
+                    pass
+                nodes.append(rnode)
+                catia_name_to_node_id[sh_name] = rid
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "STIFFENER_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "AnyObject":
+            hs_loft = _find_loft_hybridshape(owner_body, sh_name)
+            if hs_loft is not None and "Loft" in str(_vb_eval(app, "cx_typename", [hs_loft])):
+                try:
+                    sec_ids: list[str] = []
+                    for sidx in range(1, 16):
+                        sec_name = str(_vb_eval(app, "cx_loft_sec", [hs_loft, sidx]) or "").strip()
+                        if not sec_name:
+                            break
+                        sec_obj = part.FindObjectByName(sec_name)
+                        sec_id, sec_err = _export_sketch_node(app, sec_obj, i * 10 + sidx, ctx)
+                        if sec_id is None:
+                            raise CodedError(
+                                sec_err or f"Loft section {sec_name!r} unreadable",
+                                code="LOFT_READ_FAILED",
+                                stage="export",
+                                modified=False,
+                            )
+                        sec_ids.append(sec_id)
+                    if len(sec_ids) < 2:
+                        gaps.append({
+                            "code": "LOFT_TOO_FEW_SECTIONS",
+                            "feature": sh_name,
+                            "message": f"Expected >=2 loft sections, got {len(sec_ids)}.",
+                        })
+                        continue
+                    lid = _slug_id(sh_name, "loft", i, used_ids)
+                    nodes.append({
+                        "id": lid,
+                        "type": "loft",
+                        "profiles": sec_ids,
+                    })
+                    catia_name_to_node_id[sh_name] = lid
+                    last_body_node_id = lid
+                except Exception as exc:  # noqa: BLE001
+                    gaps.append({"code": "LOFT_READ_FAILED", "feature": sh_name, "message": str(exc)})
+            else:
+                gaps.append({
+                    "code": "UNSUPPORTED_CATIA_FEATURE",
+                    "feature": sh_name,
+                    "message": f"Feature type {vb_type!r} is not yet exported to CrossCAD-IR Layer 1.",
+                })
+
+        elif vb_type in _BOOLEAN_TYPE_MAP:
+            try:
+                tool_body = sh.Body
+                if last_body_node_id is None:
+                    gaps.append({
+                        "code": "COMBINE_MISSING_MAIN_BODY",
+                        "feature": sh_name,
+                        "message": f"Boolean {vb_type!r} has no preceding body node on main body.",
+                    })
+                    continue
+                tool_last_id = _export_body_shapes(app, part, spa, tool_body, ctx)
+                if tool_last_id is None:
+                    gaps.append({
+                        "code": "COMBINE_EMPTY_TOOL_BODY",
+                        "feature": sh_name,
+                        "message": f"Tool body {getattr(tool_body, 'Name', '?')!r} produced no exportable solid node.",
+                    })
+                    continue
+                cid = _slug_id(sh_name, "comb", i, used_ids)
+                nodes.append({
+                    "id": cid,
+                    "type": "combine",
+                    "main_body": last_body_node_id,
+                    "tool_bodies": [tool_last_id],
+                    "combine_type": _BOOLEAN_TYPE_MAP[vb_type],
+                })
+                catia_name_to_node_id[sh_name] = cid
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "COMBINE_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "CloseSurface":
+            gaps.append({
+                "code": "CLOSE_SURFACE_SWEEP_UNREADABLE",
+                "feature": sh_name,
+                "message": (
+                    "CATIA V5 R30 Automation does not expose Profile/FirstGuideCrv on "
+                    "HybridShapeSweepExplicit (E_NOINTERFACE); export Part Design Rib/Slot "
+                    "or author sweep IR directly."
+                ),
+            })
 
         elif vb_type == "RectPattern":
             try:
@@ -709,6 +991,57 @@ def export_part_to_ir(
                 "feature": sh_name,
                 "message": f"Feature type {vb_type!r} is not yet exported to CrossCAD-IR Layer 1.",
             })
+
+    return last_body_node_id
+
+
+def export_part_to_ir(
+    conn: Any,
+    tool_router: dict[str, Any] | None,
+    args: dict[str, Any],
+) -> dict[str, Any]:
+    """Export the active CATPart's ``MainBody.Shapes`` (plus boolean tool bodies) to CrossCAD-IR Layer 1."""
+    schema_version = str(args.get("schema_version") or "crosscad-ir/1.1").strip()
+    if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"):
+        raise CodedError(
+            f"Unsupported export schema_version {schema_version!r}.",
+            code="EXPORT_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    out_format = str(args.get("format") or "ir").strip().lower()
+    if out_format not in ("ir", "package"):
+        raise CodedError(
+            f"Unsupported export format {out_format!r}; expected 'ir' or 'package'.",
+            code="EXPORT_INVALID_INPUT",
+            stage="validate",
+            modified=False,
+        )
+    include_baseline = bool(args.get("include_baseline", True))
+    output_path_arg = args.get("output_path")
+
+    conn.ensure_connected()
+    app = conn.app
+    doc = conn.active_document
+    part = conn.get_active_part()
+    spa = doc.GetWorkbench("SPAWorkbench")
+
+    ctx: dict[str, Any] = {
+        "nodes": [],
+        "warnings": [],
+        "gaps": [],
+        "used_ids": set(),
+        "name_to_node_id": {},
+        "sketch_name_to_id": {},
+        "schema_version": schema_version,
+        "used_ext": False,
+    }
+    _export_body_shapes(app, part, spa, part.MainBody, ctx)
+    nodes = ctx["nodes"]
+    warnings = ctx["warnings"]
+    gaps = ctx["gaps"]
+    schema_version = ctx["schema_version"]
+    used_ext = ctx["used_ext"]
 
     if not nodes:
         raise CodedError(

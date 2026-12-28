@@ -10,6 +10,146 @@ from catia_mcp.crosscad.units import m_to_mm, vec_m_to_mm
 from catia_mcp.results import ArgumentRejected
 
 
+def _arc_3point_to_catia(
+    p1_mm: list[float],
+    pm_mm: list[float],
+    p2_mm: list[float],
+) -> dict[str, Any]:
+    """Convert 3 non-collinear 2D points (mm) into ``catia_sketch_arc`` args."""
+    x1, y1 = float(p1_mm[0]), float(p1_mm[1])
+    xm, ym = float(pm_mm[0]), float(pm_mm[1])
+    x2, y2 = float(p2_mm[0]), float(p2_mm[1])
+    d = 2.0 * (x1 * (ym - y2) + xm * (y2 - y1) + x2 * (y1 - ym))
+    if abs(d) <= 1e-9:
+        raise ArgumentRejected(
+            f"Collinear arc_3point coordinates: p1={p1_mm}, pm={pm_mm}, p2={p2_mm}."
+        )
+    s1 = x1 * x1 + y1 * y1
+    sm = xm * xm + ym * ym
+    s2 = x2 * x2 + y2 * y2
+    cx = (s1 * (ym - y2) + sm * (y2 - y1) + s2 * (y1 - ym)) / d
+    cy = (s1 * (x2 - xm) + sm * (x1 - x2) + s2 * (xm - x1)) / d
+    radius = math.hypot(x1 - cx, y1 - cy)
+    cross = (xm - x1) * (y2 - ym) - (ym - y1) * (x2 - xm)
+    direction = "ccw" if cross > 0.0 else "cw"
+    # Inscribed angle at pm is < 90° iff dot(p1-pm, p2-pm) > 0 -> central angle > 180°.
+    dot_m = (x1 - xm) * (x2 - xm) + (y1 - ym) * (y2 - ym)
+    major = dot_m > 1e-9
+    return {
+        "cx": round(cx, 6),
+        "cy": round(cy, 6),
+        "radius": round(radius, 6),
+        "p1": [round(x1, 6), round(y1, 6)],
+        "p2": [round(x2, 6), round(y2, 6)],
+        "direction": direction,
+        "major": major,
+    }
+
+
+def _ellipse_d3_to_catia(ent: dict[str, Any], construction: bool) -> dict[str, Any]:
+    """Convert canonical D3 ``ellipse`` (cx, cy, x1, y1, x2, y2 in m) to ``catia_sketch_ellipse`` args."""
+    cx = float(ent.get("cx", 0.0))
+    cy = float(ent.get("cy", 0.0))
+    x1 = float(ent["x1"])
+    y1 = float(ent["y1"])
+    x2 = float(ent["x2"])
+    y2 = float(ent["y2"])
+    major_mm = m_to_mm(math.hypot(x1 - cx, y1 - cy))
+    minor_mm = m_to_mm(math.hypot(x2 - cx, y2 - cy))
+    angle_deg = math.degrees(math.atan2(y1 - cy, x1 - cx))
+    if minor_mm > major_mm:
+        major_mm, minor_mm = minor_mm, major_mm
+        angle_deg += 90.0
+    return {
+        "cx": round(m_to_mm(cx), 6),
+        "cy": round(m_to_mm(cy), 6),
+        "major": round(major_mm, 6),
+        "minor": round(minor_mm, 6),
+        "angle": round(angle_deg, 6),
+        "construction": construction,
+    }
+
+
+def _slot_d2_steps(
+    nid: str,
+    sid: str,
+    ent: dict[str, Any],
+    construction: bool,
+) -> list[dict[str, Any]]:
+    """Expand canonical D2 ``slot`` (x1, y1, x2, y2, width in m) to 2 lines + 2 semicircles."""
+    x1, y1 = m_to_mm(ent["x1"]), m_to_mm(ent["y1"])
+    x2, y2 = m_to_mm(ent["x2"]), m_to_mm(ent["y2"])
+    r = m_to_mm(ent["width"]) * 0.5
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy)
+    if length <= 1e-9 or r <= 0.0:
+        raise ArgumentRejected(f"Invalid slot primitive in sketch {nid!r}: {ent!r}")
+    nx, ny = -dy / length, dx / length
+    p1l = [round(x1 + nx * r, 6), round(y1 + ny * r, 6)]
+    p2l = [round(x2 + nx * r, 6), round(y2 + ny * r, 6)]
+    p2r = [round(x2 - nx * r, 6), round(y2 - ny * r, 6)]
+    p1r = [round(x1 - nx * r, 6), round(y1 - ny * r, 6)]
+    return [
+        {
+            "id": f"{sid}_l1",
+            "node_id": nid,
+            "tool": "catia_sketch_line",
+            "args": {"x1": p1l[0], "y1": p1l[1], "x2": p2l[0], "y2": p2l[1], "construction": construction},
+            "expect": {},
+        },
+        {
+            "id": f"{sid}_a1",
+            "node_id": nid,
+            "tool": "catia_sketch_arc",
+            "args": {
+                "cx": round(x2, 6),
+                "cy": round(y2, 6),
+                "radius": round(r, 6),
+                "p1": p2l,
+                "p2": p2r,
+                "direction": "cw",
+                "major": False,
+            },
+            "expect": {},
+        },
+        {
+            "id": f"{sid}_l2",
+            "node_id": nid,
+            "tool": "catia_sketch_line",
+            "args": {"x1": p2r[0], "y1": p2r[1], "x2": p1r[0], "y2": p1r[1], "construction": construction},
+            "expect": {},
+        },
+        {
+            "id": f"{sid}_a2",
+            "node_id": nid,
+            "tool": "catia_sketch_arc",
+            "args": {
+                "cx": round(x1, 6),
+                "cy": round(y1, 6),
+                "radius": round(r, 6),
+                "p1": p1r,
+                "p2": p1l,
+                "direction": "cw",
+                "major": False,
+            },
+            "expect": {},
+        },
+    ]
+
+
+def _normalize_spline_points_mm(raw_pts: Any) -> list[list[float]]:
+    if not isinstance(raw_pts, list) or not raw_pts:
+        return []
+    if isinstance(raw_pts[0], (list, tuple)):
+        return [[round(m_to_mm(p[0]), 6), round(m_to_mm(p[1]), 6)] for p in raw_pts]
+    if len(raw_pts) >= 4 and len(raw_pts) % 2 == 0:
+        return [
+            [round(m_to_mm(raw_pts[k]), 6), round(m_to_mm(raw_pts[k + 1]), 6)]
+            for k in range(0, len(raw_pts), 2)
+        ]
+    return []
+
+
 def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
     frame = node.get("frame") or (node.get("ref") or {}).get("frame")
@@ -122,20 +262,46 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                 },
                 "expect": {},
             })
-        elif etype in ("arc", "arc_3point"):
-            if etype == "arc_3point":
+        elif etype == "arc_3point":
+            if all(k in ent for k in ("x1", "y1", "xm", "ym", "x2", "y2")):
+                p1_mm = [m_to_mm(ent["x1"]), m_to_mm(ent["y1"])]
+                pm_mm = [m_to_mm(ent["xm"]), m_to_mm(ent["ym"])]
+                p2_mm = [m_to_mm(ent["x2"]), m_to_mm(ent["y2"])]
+            else:
                 p1, pm, p2 = ent["start"], ent["mid"], ent["end"]
+                p1_mm = [m_to_mm(p1[0]), m_to_mm(p1[1])]
+                pm_mm = [m_to_mm(pm[0]), m_to_mm(pm[1])]
+                p2_mm = [m_to_mm(p2[0]), m_to_mm(p2[1])]
+            steps.append({
+                "id": sid,
+                "node_id": nid,
+                "tool": "catia_sketch_arc",
+                "args": _arc_3point_to_catia(p1_mm, pm_mm, p2_mm),
+                "expect": {},
+            })
+        elif etype == "arc":
+            if all(k in ent for k in ("cx", "cy", "x1", "y1", "x2", "y2")):
+                cx_m, cy_m = float(ent["cx"]), float(ent["cy"])
+                x1_m, y1_m = float(ent["x1"]), float(ent["y1"])
+                x2_m, y2_m = float(ent["x2"]), float(ent["y2"])
+                dir_val = int(ent.get("dir", 1))
+                r_mm = m_to_mm(math.hypot(x1_m - cx_m, y1_m - cy_m))
+                a1 = math.atan2(y1_m - cy_m, x1_m - cx_m)
+                a2 = math.atan2(y2_m - cy_m, x2_m - cx_m)
+                delta_ccw = (a2 - a1) % (2.0 * math.pi)
+                sweep = delta_ccw if dir_val >= 0 else ((2.0 * math.pi - delta_ccw) % (2.0 * math.pi))
                 steps.append({
                     "id": sid,
                     "node_id": nid,
                     "tool": "catia_sketch_arc",
                     "args": {
-                        "x1": m_to_mm(p1[0]),
-                        "y1": m_to_mm(p1[1]),
-                        "xm": m_to_mm(pm[0]),
-                        "ym": m_to_mm(pm[1]),
-                        "x2": m_to_mm(p2[0]),
-                        "y2": m_to_mm(p2[1]),
+                        "cx": round(m_to_mm(cx_m), 6),
+                        "cy": round(m_to_mm(cy_m), 6),
+                        "radius": round(r_mm, 6),
+                        "p1": [round(m_to_mm(x1_m), 6), round(m_to_mm(y1_m), 6)],
+                        "p2": [round(m_to_mm(x2_m), 6), round(m_to_mm(y2_m), 6)],
+                        "direction": "ccw" if dir_val >= 0 else "cw",
+                        "major": sweep > math.pi + 1e-6,
                     },
                     "expect": {},
                 })
@@ -157,6 +323,28 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                     },
                     "expect": {},
                 })
+        elif etype == "ellipse":
+            if all(k in ent for k in ("x1", "y1", "x2", "y2")):
+                e_args = _ellipse_d3_to_catia(ent, construction)
+            else:
+                c = ent.get("center") or [0.0, 0.0]
+                e_args = {
+                    "cx": round(m_to_mm(ent.get("cx", c[0])), 6),
+                    "cy": round(m_to_mm(ent.get("cy", c[1])), 6),
+                    "major": round(m_to_mm(ent["major"]), 6),
+                    "minor": round(m_to_mm(ent["minor"]), 6),
+                    "angle": round(math.degrees(float(ent.get("angle", 0.0))), 6),
+                    "construction": construction,
+                }
+            steps.append({
+                "id": sid,
+                "node_id": nid,
+                "tool": "catia_sketch_ellipse",
+                "args": e_args,
+                "expect": {},
+            })
+        elif etype == "slot":
+            steps.extend(_slot_d2_steps(nid, sid, ent, construction))
         elif etype == "point":
             pt = ent.get("point") or ent.get("position") or [0.0, 0.0]
             steps.append({
@@ -167,15 +355,35 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                 "expect": {},
             })
         elif etype == "spline":
-            pts = ent.get("points") or ent.get("through_points") or []
+            is_closed = bool(ent.get("closed", False))
+            sp_args: dict[str, Any] = {
+                "closed": is_closed,
+            }
+            if (
+                isinstance(ent.get("control_points"), list)
+                and ent.get("knots") is not None
+                and ent.get("degree") is not None
+            ):
+                sp_args["control_points"] = _normalize_spline_points_mm(ent["control_points"])
+                sp_args["knots"] = [float(k) for k in ent["knots"]]
+                sp_args["degree"] = int(ent["degree"])
+                if isinstance(ent.get("weights"), list):
+                    sp_args["weights"] = [float(w) for w in ent["weights"]]
+            else:
+                pts_mm = _normalize_spline_points_mm(ent.get("points") or ent.get("through_points"))
+                if (
+                    is_closed
+                    and len(pts_mm) >= 4
+                    and math.hypot(pts_mm[0][0] - pts_mm[-1][0], pts_mm[0][1] - pts_mm[-1][1]) <= 1e-4
+                ):
+                    pts_mm = pts_mm[:-1]
+                if pts_mm:
+                    sp_args["points"] = pts_mm
             steps.append({
                 "id": sid,
                 "node_id": nid,
                 "tool": "catia_sketch_spline",
-                "args": {
-                    "points": [[m_to_mm(p[0]), m_to_mm(p[1])] for p in pts],
-                    "closed": bool(ent.get("closed", False)),
-                },
+                "args": sp_args,
                 "expect": {},
             })
         else:

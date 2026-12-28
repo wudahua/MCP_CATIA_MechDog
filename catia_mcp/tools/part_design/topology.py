@@ -183,7 +183,8 @@ class PartDesignTopologyMixin:
             if selector.get("area_mm2") is not None:
                 need["area"] = True
             if (selector.get("axis") is not None or selector.get("normal")
-                    or selector.get("offset") is not None):
+                    or selector.get("offset") is not None
+                    or selector.get("near") is not None):
                 need["position"] = True
         # A conical / toroidal / spherical selector can only be answered from
         # Radius and Angle, because Face.Type calls all three "Face".
@@ -254,6 +255,17 @@ class PartDesignTopologyMixin:
             tolerance = float(selector.get("position_tolerance") or 0.01)
             position = float(centre["xyz".index(axis)])
             if abs(position - float(offset)) > tolerance:
+                return False
+        near = selector.get("near")
+        if near is not None:
+            if not isinstance(near, (list, tuple)) or len(near) != 3:
+                return False
+            centre = facts.get("centroid")
+            if centre is None or len(centre) < 3:
+                return False
+            tol = float(selector.get("near_tolerance") or 1.0)
+            dist = math.sqrt(sum((float(centre[i]) - float(near[i])) ** 2 for i in range(3)))
+            if dist > tol:
                 return False
         return True
 

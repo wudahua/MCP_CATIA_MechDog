@@ -307,3 +307,24 @@ def lower_surface_cut(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[st
             "expect": {},
         }
     ]
+
+
+def lower_loft(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower CrossCAD-IR ``loft`` (``profiles[]``) to ``catia_solid_loft``."""
+    nid = str(node["id"])
+    profiles = node.get("profiles") or node.get("sections") or []
+    if not isinstance(profiles, list) or len(profiles) < 2:
+        raise ArgumentRejected(
+            f"loft node {nid!r} requires at least 2 profile sketch references.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_solid_loft",
+            "args": {"sections": [str(p) for p in profiles], "name": nid},
+            "expect": {"delta_volume_sign": "+"},
+        }
+    ]

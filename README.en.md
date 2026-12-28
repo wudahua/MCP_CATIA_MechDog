@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**1.4.2** · [what changed](CHANGELOG.md) · [examples](examples/) ·
+**1.5.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
 [benchmarks](benchmarks/) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
@@ -15,7 +15,7 @@ defects that make that loop lie to you. Most of the work since 0.3.0 came from
 people rebuilding real assemblies with it: the changelog is a list of things that
 produced a plausible number, a wrong number, or no explanation at all.
 
-**173 tools** (upstream 98 + 75 added, and nothing dropped any more: knowledge
+**174 tools** (upstream 98 + 76 added, and nothing dropped any more: knowledge
 came back in 0.3.63 and drafting in 0.3.64, each after its tools were measured on
 B30 rather than trusted). Nothing in the COM layer was rewritten — the value of upstream is
 the field-verified knowledge in its comments, so this fork is strictly add /
@@ -84,7 +84,7 @@ but the claim that it worked.
 same reason they always did: domain-neutral and cheap. See `FORK.md` §8 if you
 want to cut further.
 
-### Added (49 tools over upstream)
+### Added (50 tools over upstream)
 
 Five of them came with the fork, twenty-one were added while building parts
 from a spec (0.3.1: three, 0.3.2: four, 0.3.4: one, 0.3.5: one, 0.3.8: two, 0.3.17:
@@ -127,10 +127,11 @@ several documents.
 | `catia_sheetmetal_parameters` | 0.3.133 | The sheet-metal setup, read AND written: thickness, default bend radius, K factor, corner relief. The 2026-11-03 report asked for this and got "the parameters can be read and nothing can be built from them" - which was half wrong, because it looked at `SheetMetalParameters` (read-only, one `GetThickness`) and never at `part.Parameters`, where the same values sit as ordinary parameters and `Value` IS writable. Measured on B30 2026-11-15: `线宽 2.0 -> 1.5` moved `GetThickness()` to 1.5, and the K factor needed `DIN 一般公式\Activity = False` first (it is computed by the standard's rule) - the reply names the rule it switched off. It still cannot make a wall: `SheetMetalFactory` has no `AddNew*` at all |
 | `catia_new_sheetmetal` | 0.3.133 | `catia_new_part` plus the parameter set - the report's `new_sheetmetal`. It gives you a document that carries thickness / bend radius / K factor, not a partition: the geometry still has to be extruded and cut |
 
-#### Added while building parts from a spec (35 tools)
+#### Added while building parts from a spec (36 tools)
 
 | Tool | Version | Why it exists |
 |---|---|---|
+| `catia_stiffener` | 1.5.0 | Create a Part Design stiffener (rib) from an open profile sketch via `ShapeFactory.AddNewStiffener(sketch)` with configurable `thickness` (mm), `symmetric`, `mode` (`from_side` / `from_top`), and `reverse_direction`; validates positive material delta and powers CrossCAD-IR Profile 1.2.0 `rib` bidirectional support. |
 | `catia_var_fillet` | 1.1.0 | Create a variable-radius edge fillet via `ShapeFactory.AddNewEdgeFilletWithVaryingRadius` using geometric `edge_anchors` (mm) and either `start_radius`+`end_radius` or `control_points` (`[{radius, ratio|point}]`). Resolves curve endpoints via `GetPointsOnCurve` and `GetPoint` so `ratio=0` always maps to the curve start and `ratio=1` to the curve end; powers CrossCAD-IR Profile 1.2 `var_fillet` lowering. |
 | `catia_export_ir` | 0.13.0 | Export the active CATPart PartBody feature tree to a validated CrossCAD-IR Layer 1 graph (`units='meters'`, `source_cad='catia'`, `extrude_direction_basis='sketch_frame'`) using CATScript `TypeName`, `GetAbsoluteAxisData`, 2D sketch coordinates, and geometric edge midpoint anchors (never topology indices). Emits `.ir.json` + `.baseline.json` or `crosscad-package/1`. |
 | `catia_execute_ir` | 0.12.0 | Validate, compile offline, and execute a CrossCAD-IR Layer 1 graph (`crosscad-ir/1.0`, `1.1`, `1.2`) on CATIA V5 with deterministic direction basis (`auto_flip=False`), S0/S1 rollback hard assertions, `final_reload` save/close/reopen verification (including exact `tight_bbox_mm` via `catia_get_extreme_point`), and `crosscad_ir.baseline.compare()`. Rejects invalid/GAP graphs offline (`native_called=false`). |
@@ -2223,7 +2224,7 @@ asks, on that same file (297.011 x 210.016 mm per page, as a PDF reader reports)
 |---|---|---|
 | Document | 12 | new/open/save/close/list + `catia_save_as_copy`; `catia_save_document` retries around dialogs |
 | Sketcher | 20 | lines, rectangles, circles, constraints; reopen a closed sketch and delete one element; `catia_sketch_copy` replays a profile onto another plane; `catia_sketch_strokes` draws a whole letter outline in one call, and `catia_text_strokes` supplies those outlines from a built-in single-line font (it can hand the points back, and always reports the box the text occupies; its baseline runs along the sketch's own +H); `catia_sketch_ellipse` draws a slanted ellipse in one curve AND makes both semi-axes dimensional constraints (so a user parameter drives them - `set_parameter` on 7 undriven ellipses changed nothing, measured 2026-11-14); `catia_set_constraint_value` changes one sketch dimension and reports what moved; `catia_sketch_profile` draws a MIXED outline - straight runs and arcs, each with its own primitive - in one call, and checks the junctions on the endpoints that will be DRAWN (it rebuilds each arc's circle through them); `catia_sketch_gear` draws a closed CCW involute spur gear contour (with optional bore) from pure math |
-| Part Design | 33 | pad, pocket, groove, fillet, var_fillet, chamfer, hole, patterns, mirror, shell, solid loft, bodies (create / list / delete)… since 0.3.139 a fillet/chamfer that leaves a NAMED edge out is `PARTIAL_EDGES_FAILED` with the applied and rejected lists, instead of a `1/2 edge(s) done` sentence; `catia_face_loops` counts a planar face's outer and inner loops from the topology (closed rims read analytically, open loops sampled); since 0.6.0 `catia_resolve_face` / `catia_resolve_edge` resolve canonical face/edge fingerprints across rebuilds; since 1.1.0 `catia_var_fillet` builds variable-radius fillets |
+| Part Design | 34 | pad, pocket, groove, fillet, var_fillet, chamfer, hole, patterns, mirror, shell, solid loft, stiffener, bodies (create / list / delete)… since 0.3.139 a fillet/chamfer that leaves a NAMED edge out is `PARTIAL_EDGES_FAILED` with the applied and rejected lists, instead of a `1/2 edge(s) done` sentence; `catia_face_loops` counts a planar face's outer and inner loops from the topology (closed rims read analytically, open loops sampled); since 0.6.0 `catia_resolve_face` / `catia_resolve_edge` resolve canonical face/edge fingerprints across rebuilds; since 1.1.0 `catia_var_fillet` builds variable-radius fillets; since 1.5.0 `catia_stiffener` builds Part Design ribs |
 | Generative Shape Design | 43 | wireframe and surfaces, extract, `boundary`, `heal`, `fillet_surface`, `spine`, `rotate`, `translate`, `circ_pattern` (rotate+join), `plane_normal_to_curve`, `plane_angle`, revolve + close surface, and `catia_surface_engrave` (a constant-depth groove along a curve on a curved face, with `curves=[...]` for a whole word in one boolean); `catia_solid_tube` sweeps one circle along a curve into a closed solid (the six-step bend in one call); `catia_gsd_splines` builds a whole section chain in one call (17 calls become 1, a mid-chain refusal reports what exists instead of rolling back, and `source_file=` reads those sections from a JSON or CSV file); `catia_solid_sweep_variable` sweeps a RADIUS TABLE along a spine - one profile per station, one loft through them, judged against the ruled-cone sum (8 168.2 mm³ against 8 168.1 on a 50 mm cone); since 0.3.126 a station may be an ELLIPSE (`[[t, rx, ry], ...]`, semi-axes), built as a closed spline through 64 points that lie on it because GSD has no ellipse primitive - measured at -0.001 % of the exact perimeter, and 1 099.56 mm³ against the analytic 1 099.56 for a 10x6 -> 5x3 loft; `catia_measure_deviation` samples a curve along its length and reports how far each sample sits from a body or a face; `catia_surface_probe` answers the other direction - given points, it returns the CLOSEST POINT ON THE SURFACE, the distance and the normal there, and with `direction` the surface HEIGHT along that axis (verified against a cone whose radius is analytic, 0.0000 mm; the normal is the foot-to-probe vector, and every call re-reads one foot stepped 0.5 mm off before quoting anything); `catia_helix` builds a helix (pitch or turns, axis, start_angle, handedness) and `catia_sweep_cut` cuts material by sweeping a closed profile along a guide (profile_points builds the polygon and joins it; a multi-line sketch is not one curve); a GSD element or set is removed with `catia_delete_feature` |
 | Assembly | **19** | upstream 9 + get/set component transform, rename, list constraints, `catia_add_assembly_constraint` (B30/B32 verified 9 types + nested sub-assemblies), copy component, replace component, relative placement, solve alignment, assembly audit |
 | Appearance | **3** | `catia_colorize_assembly`, `catia_set_color`, `catia_get_color` - per-instance colour in an assembly, per-node in a part; since 0.3.138 the write flushes the part (a colour is not on screen until `part.Update()`) and `Face.N` is refused with the measurement, because on this build it colours the whole solid |

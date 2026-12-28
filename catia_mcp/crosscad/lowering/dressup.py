@@ -48,10 +48,13 @@ def lower_chamfer(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
 def lower_shell(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
     args: dict[str, Any] = {"thickness": m_to_mm(float(node.get("thickness", 0.002)))}
-    if isinstance(node.get("faces_to_remove"), list):
-        pts = _anchor_points_mm(node["faces_to_remove"])
+    raw_faces = node.get("remove_faces")
+    if raw_faces is None:
+        raw_faces = node.get("faces_to_remove")
+    if isinstance(raw_faces, list):
+        pts = _anchor_points_mm(raw_faces)
         if pts:
-            args["face_anchors"] = pts
+            args["faces_to_remove"] = [{"near": pt, "near_tolerance": 2.0} for pt in pts]
     return [{"id": nid, "node_id": nid, "tool": "catia_shell", "args": args, "expect": {}}]
 
 
