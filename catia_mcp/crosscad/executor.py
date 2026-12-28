@@ -524,7 +524,7 @@ def _execute_assembly_ir(
                             )
                         cdata = child_res.get("data") or {}
                         child_cache[key] = {
-                            "file_path": child_catfile,
+                            "file_path": str(child_catfile),
                             "is_assembly": is_child_asm,
                             "node_features": dict(cdata.get("node_features") or {}),
                             "sub_node_maps": dict(cdata.get("comp_sub_maps") or {}),

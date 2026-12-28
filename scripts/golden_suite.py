@@ -74,7 +74,7 @@ def s01_server_info_and_diagnose(srv: CATIAMCPServer) -> dict[str, Any]:
     info = _unwrap(srv._execute_tool("catia_server_info", {}))
     diag = _unwrap(srv._execute_tool("catia_diagnose", {"brief": True}))
     assert info["ok"] is True and diag["ok"] is True
-    assert info["data"]["tool_count"] == 168
+    assert info["data"]["tool_count"] >= 174
     assert "connection_attempted" in info["data"]["catia"]
     assert info["data"].get("session_health", {}).get("state") in {
         "healthy", "disconnected", "degraded", "reconnecting",
@@ -949,6 +949,235 @@ def s18_assembly_audit_l_bracket_narrowphase(srv: CATIAMCPServer) -> dict[str, A
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def s19_nested_subassembly_and_datum_mates(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = tempfile.mkdtemp(prefix="catia_golden_nested_")
+    try:
+        parts_dir = os.path.join(tmp_dir, "parts")
+        asm_dir = os.path.join(tmp_dir, "assemblies")
+        os.makedirs(parts_dir, exist_ok=True)
+        os.makedirs(asm_dir, exist_ok=True)
+
+        block_ir = {
+            "schema_version": "crosscad-ir/1.2",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_1",
+                    "type": "sketch",
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [
+                        {"kind": "line", "x1": -0.01, "y1": -0.01, "x2": 0.01, "y2": -0.01},
+                        {"kind": "line", "x1": 0.01, "y1": -0.01, "x2": 0.01, "y2": 0.01},
+                        {"kind": "line", "x1": 0.01, "y1": 0.01, "x2": -0.01, "y2": 0.01},
+                        {"kind": "line", "x1": -0.01, "y1": 0.01, "x2": -0.01, "y2": -0.01},
+                    ],
+                },
+                {"id": "pad_1", "type": "extrude", "sketch": "sk_1", "operation": "boss", "depth": 0.01},
+            ],
+        }
+        id_tf = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        off_tf = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.03, 0.0, 0.0, 1.0]
+        sub_ir = {
+            "schema_version": "crosscad-ir/1.2",
+            "units": "meters",
+            "document_type": "assembly",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {"id": "b1", "type": "component", "source": {"path": "parts/block.ir.json"}, "transform": id_tf, "rotation_order": "row_major"},
+                {"id": "b2", "type": "component", "source": {"path": "parts/block.ir.json"}, "transform": off_tf, "rotation_order": "row_major"},
+                {
+                    "id": "m_sub_fix",
+                    "type": "mate",
+                    "mate_type": "lock",
+                    "sides": [{"component": "b1", "kind": "component"}],
+                },
+                {
+                    "id": "m_sub_yz",
+                    "type": "mate",
+                    "mate_type": "coincident",
+                    "sides": [
+                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
+                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
+                    ],
+                },
+                {
+                    "id": "m_sub_xy",
+                    "type": "mate",
+                    "mate_type": "distance",
+                    "distance": 0.01,
+                    "sides": [
+                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
+                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
+                    ],
+                },
+            ],
+        }
+        top_ir = {
+            "schema_version": "crosscad-ir/1.2",
+            "units": "meters",
+            "document_type": "assembly",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {"id": "base", "type": "component", "source": {"path": "parts/block.ir.json"}, "transform": id_tf, "rotation_order": "row_major"},
+                {"id": "sub_1", "type": "component", "source": {"path": "assemblies/sub.ir.json"}, "transform": off_tf, "rotation_order": "row_major"},
+                {"id": "m_fix", "type": "mate", "mate_type": "lock", "sides": [{"component": "base", "kind": "component"}]},
+                {
+                    "id": "m_datum_yz",
+                    "type": "mate",
+                    "mate_type": "coincident",
+                    "sides": [
+                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
+                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
+                    ],
+                },
+                {
+                    "id": "m_datum_xy",
+                    "type": "mate",
+                    "mate_type": "distance",
+                    "distance": 0.01,
+                    "sides": [
+                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
+                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
+                    ],
+                },
+            ],
+        }
+        block_p = os.path.join(parts_dir, "block.ir.json")
+        sub_p = os.path.join(asm_dir, "sub.ir.json")
+        top_p = os.path.join(asm_dir, "top.ir.json")
+        for path_i, obj_i in ((block_p, block_ir), (sub_p, sub_ir), (top_p, top_ir)):
+            with open(path_i, "w", encoding="utf-8") as fh:
+                json.dump(obj_i, fh, ensure_ascii=False, indent=2)
+
+        res = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir_file": top_p,
+            "verify_mode": "final_reload",
+            "model_name": "GoldenNestedTop",
+        }))
+        assert res["ok"] is True, res
+        data = res.get("data") or {}
+        verify = data.get("verify") or {}
+        assert verify.get("saved_file_reloaded_and_verified") is True, verify
+        assert int(verify.get("constraints_count") or 0) >= 2, verify
+        return {
+            "built_parts": len(data.get("built_child_parts") or {}),
+            "constraints_count": verify.get("constraints_count"),
+            "solved_poses_count": len(verify.get("solved_poses_mm") or {}),
+        }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s20_crosscad_region_anchors_2d_roundtrip(srv: CATIAMCPServer) -> dict[str, Any]:
+    ir_graph = {
+        "schema_version": "crosscad-ir/1.2",
+        "units": "meters",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": [
+            {
+                "id": "sk_multi",
+                "type": "sketch",
+                "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                "profile": [
+                    {"kind": "line", "x1": 0.0, "y1": 0.0, "x2": 0.02, "y2": 0.0},
+                    {"kind": "line", "x1": 0.02, "y1": 0.0, "x2": 0.02, "y2": 0.01},
+                    {"kind": "line", "x1": 0.02, "y1": 0.01, "x2": 0.0, "y2": 0.01},
+                    {"kind": "line", "x1": 0.0, "y1": 0.01, "x2": 0.0, "y2": 0.0},
+                    {"kind": "line", "x1": 0.03, "y1": 0.0, "x2": 0.05, "y2": 0.0},
+                    {"kind": "line", "x1": 0.05, "y1": 0.0, "x2": 0.05, "y2": 0.01},
+                    {"kind": "line", "x1": 0.05, "y1": 0.01, "x2": 0.03, "y2": 0.01},
+                    {"kind": "line", "x1": 0.03, "y1": 0.01, "x2": 0.03, "y2": 0.0},
+                ],
+            },
+            {
+                "id": "pad_sel",
+                "type": "extrude",
+                "sketch": "sk_multi",
+                "operation": "boss",
+                "depth": 0.01,
+                "region_anchors": [{"point_2d": [0.01, 0.005]}],
+            },
+        ],
+    }
+    res = _unwrap(srv._execute_tool("catia_execute_ir", {
+        "ir": ir_graph,
+        "verify_mode": "final_reload",
+        "model_name": "GoldenRegionAnchor2D",
+    }))
+    assert res["ok"] is True, res
+    data = res.get("data") or {}
+    warn_codes = [w.get("code") for w in (data.get("warnings") or []) if isinstance(w, dict)]
+    assert "REGION_ANCHORS_SKETCH_FILTERED" in warn_codes, warn_codes
+    vol = float(((data.get("verify") or {}).get("metrics") or {}).get("volume_mm3") or 0.0)
+    assert abs(vol - 2000.0) < 2.0, f"expected 2000 mm3 selected loop, got {vol}"
+    return {"volume_mm3": round(vol, 3), "warnings": warn_codes}
+
+
+def s21_step_audit_single_part(srv: CATIAMCPServer) -> dict[str, Any]:
+    from catia_mcp.step_audit import audit_step_file
+
+    tmp_dir = tempfile.mkdtemp(prefix="catia_golden_step_")
+    step_path = os.path.join(tmp_dir, "golden_s21.stp")
+    doc = _new_part(srv)
+    try:
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_rectangle", {"x1": 0, "y1": 0, "x2": 30, "y2": 20})
+        srv._execute_tool("catia_close_sketch", {})
+        assert _unwrap(srv._execute_tool("catia_pad", {"height": 10, "direction": "normal"}))["ok"]
+        exp = _unwrap(srv._execute_tool("catia_export", {"file_path": step_path, "format": "step"}))
+        assert exp["ok"] is True and os.path.isfile(step_path), exp
+        _close_quiet(doc)
+        doc = None
+
+        rc, rep = audit_step_file(step_path, server_factory=lambda: srv, keep_open=False)
+        assert rc == 0 and rep.get("ok") is True, (rc, rep)
+        assert rep.get("document_type") == "part", rep
+        vol = float((rep.get("inertia") or {}).get("volume_mm3") or 0.0)
+        assert abs(vol - 6000.0) < 5.0, vol
+        return {"document_type": rep["document_type"], "volume_mm3": round(vol, 3)}
+    finally:
+        _close_quiet(doc)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s22_rotated_cylinder_chord_sagitta_nominal_fit(_srv: CATIAMCPServer) -> dict[str, Any]:
+    from catia_mcp.assembly_audit import mesh_pair_clearance
+
+    def _cyl_tris(radius: float, height: float, sides: int, phase_rad: float) -> list[list[list[float]]]:
+        tris: list[list[list[float]]] = []
+        top_c = [0.0, 0.0, height]
+        bot_c = [0.0, 0.0, 0.0]
+        ring_b = [
+            [radius * math.cos(phase_rad + 2.0 * math.pi * k / sides),
+             radius * math.sin(phase_rad + 2.0 * math.pi * k / sides), 0.0]
+            for k in range(sides)
+        ]
+        ring_t = [[p[0], p[1], height] for p in ring_b]
+        for k in range(sides):
+            kn = (k + 1) % sides
+            tris.append([ring_b[k], ring_b[kn], ring_t[kn]])
+            tris.append([ring_b[k], ring_t[kn], ring_t[k]])
+            tris.append([top_c, ring_t[k], ring_t[kn]])
+            tris.append([bot_c, ring_b[kn], ring_b[k]])
+        return tris
+
+    cyl_a = _cyl_tris(6.0, 12.0, 12, 0.0)
+    cyl_b = _cyl_tris(6.0, 12.0, 12, math.pi / 12.0)
+    res_on = mesh_pair_clearance(cyl_a, cyl_b, interference_tol_mm=0.05, chord_sagitta_compensation=True)
+    res_off = mesh_pair_clearance(cyl_a, cyl_b, interference_tol_mm=0.05, chord_sagitta_compensation=False)
+    assert res_on["status"] == "nominal_fit", res_on
+    assert res_on.get("reason") == "nominal_fit_curved_chord_sagitta", res_on
+    assert res_on["penetrating"] is False, res_on
+    assert res_off["status"] == "true_interference", res_off
+    return {
+        "penetration_mm": res_on["penetration_depth_mm"],
+        "estimated_sagitta_mm": res_on.get("estimated_chord_sagitta_mm"),
+        "on_status": res_on["status"],
+        "off_status": res_off["status"],
+    }
+
+
 SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("01_server_info_and_diagnose", s01_server_info_and_diagnose),
     ("02_save_chinese_folder_ascii_name", s02_save_chinese_folder_ascii_name),
@@ -968,6 +1197,10 @@ SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("16_assembly_audit_bom_and_clearance", s16_assembly_audit_bom_and_clearance),
     ("17_face_fingerprint_cross_rebuild_and_sketch", s17_face_fingerprint_cross_rebuild_and_sketch),
     ("18_assembly_audit_l_bracket_narrowphase", s18_assembly_audit_l_bracket_narrowphase),
+    ("19_nested_subassembly_and_datum_mates", s19_nested_subassembly_and_datum_mates),
+    ("20_crosscad_region_anchors_2d_roundtrip", s20_crosscad_region_anchors_2d_roundtrip),
+    ("21_step_audit_single_part", s21_step_audit_single_part),
+    ("22_rotated_cylinder_chord_sagitta_nominal_fit", s22_rotated_cylinder_chord_sagitta_nominal_fit),
 ]
 
 

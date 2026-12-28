@@ -2,6 +2,76 @@
 
 All notable changes to this project are documented here.
 
+## [1.9.0] — 2026-12-28 · Redline #6 `region_anchors` 2D Filter, STL Chord-Sagitta Audit, Replay Upgrade & Golden Suite 22
+
+A MINOR hardening & debt-paydown release syncing `CrossCAD-IR` to **`b8b604d`**
+(with `AGENTS.md` and merged PR #31), implementing Redline #6 multi-loop 2D
+`region_anchors[]` sketch filtering, eliminating false-positive STL curved-surface
+chord-sagitta interferences on rotated cylinders, upgrading
+`scripts/crosscad_replay_handoff.py` for assembly packages, expanding
+`scripts/golden_suite.py` from **18 → 22** scenarios, and fixing a real
+`WindowsPath` JSON serialization crash in nested assembly `catia_execute_ir`.
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2 conformance: **38/38**.
+
+### Added
+
+* **Redline #6 `region_anchors[]` 2D multi-loop sketch filter**
+  (`catia_mcp/crosscad/lowering/region_filter.py`,
+  `catia_mcp/crosscad/compiler.py`):
+  * Pure-math pre-pass reusing `_normalize_region_anchors` from `extrude.py`
+    (supporting `point_2d`/`interior_point`, `excluded_regions`/`exclude_points`,
+    and 3D `center`/`near` projection onto `sketch.frame`).
+  * Preserves `construction: true` entities, stitches open entities within
+    `1e-2 mm`, passes single-loop sketches through untouched, and filters
+    multi-loop sketches by innermost positive PIP plus direct-child hole
+    retention without mutating input IR graphs.
+* **Curved-surface STL chord-sagitta governance**
+  (`catia_mcp/assembly_audit.py`):
+  * Added `_estimate_curved_chord_sagitta_mm` and
+    `chord_sagitta_compensation: bool = True` to `_mesh_pair_clearance_bvh`,
+    `mesh_pair_clearance`, and `audit_assembly_records`.
+  * Uses perpendicular chord span `w = min(w1, w2)` across curved interior
+    manifold edges (`0.01 < alpha < 0.75 rad`) so tall cylinder axial edges
+    never inflate sagitta, preserving genuine interferences and flat-box
+    overlaps as `true_interference`.
+* **Handoff replay script assembly support**
+  (`scripts/crosscad_replay_handoff.py`):
+  * Auto-detects part vs `crosscad-package/1` assembly packages via
+    `manifest.json` / `assemblies/`, runs `final_reload` + inertia/bbox +
+    `baseline_compare`, emits `assembly_metrics` preview (`solved_poses_mm`,
+    `constraints_count`, `part_sha256_map`), normalizes LF UTF-8 output, and
+    cleans up temporary directories (`DOCS: 0 -> 0`). Default
+    `--server-version` bumped to `"1.9.0"`.
+* **Golden regression suite expanded `18 → 22`** (`scripts/golden_suite.py`):
+  * Fixed stale `s01` `tool_count == 168` assertion to `>= 174`.
+  * Added `s19_nested_subassembly_and_datum_mates`,
+    `s20_crosscad_region_anchors_2d_roundtrip`,
+    `s21_step_audit_single_part`, and
+    `s22_rotated_cylinder_chord_sagitta_nominal_fit`.
+* **Tests**: added
+  `tests/test_v190_region_anchors_chord_sagitta_and_replay_2026_12_28.py`
+  (**9 tests**).
+
+### Fixed
+
+* **Nested assembly `catia_execute_ir` JSON serialization crash**
+  (`catia_mcp/crosscad/executor.py`):
+  * Caught live by `s19_nested_subassembly_and_datum_mates`: `child_cache`
+    stored a `pathlib.Path` under `"file_path"`, causing `server.py`
+    `json.dumps(...)` to raise `TypeError: Object of type WindowsPath is not
+    JSON serializable` after a successful build. Converted to
+    `str(child_catfile)`.
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **`examples/09_involute_gear_pair_and_pump.py`**: `true_interferences=0`
+  (down from `1`), `nominal_fits=3`, `near=1`,
+  `aabb_false_positives_eliminated=2`, `verdict=NEAR_CLEARANCE`, `docs: 0 -> 0`.
+* **`golden_suite.py` (`s01` + `s19`–`s22`)**: **5/5 PASS** (`s19` 2 built
+  parts / 3 constraints, `s20` exact `2000.0 mm³`, `s21` exact `6000.0 mm³`,
+  `s22` `nominal_fit` vs `true_interference`), `DOCS: 0 -> 0`.
+
 ## [1.8.1] — 2026-12-28 · Lock `crosscad-ir@v1.2.1`, Creo Handoff Lowering Fixes & `creo -> catia` 2/2 (9/9 Matrix)
 
 A PATCH release locking `crosscad-ir` to **`v1.2.1`**, fixing two lowering bugs

@@ -759,6 +759,108 @@ def _estimate_penetration_depth_mm(
     return best
 
 
+def _estimate_curved_chord_sagitta_mm(
+    tris: list[Tri],
+    overlap_idxs: set[int] | list[int],
+) -> float:
+    """Estimate max local circular chord sagitta (mm) on curved overlapping facets.
+
+    Only considers interior manifold edges shared by exactly two non-degenerate
+    triangles where at least one triangle is in ``overlap_idxs`` and the dihedral
+    angle ``alpha`` satisfies ``0.01 < alpha < 0.75`` rad (excluding flat faces
+    and sharp corners). Uses perpendicular span ``w = min(w1, w2)`` across the
+    shared edge rather than raw edge length ``L`` so axial edges of tall cylinders
+    never inflate the sagitta estimate: ``s = (w / 2) * tan(alpha / 4)``.
+    """
+    ov_set = set(overlap_idxs)
+    if not tris or not ov_set:
+        return 0.0
+
+    def _quant(v: Vec3) -> tuple[float, float, float]:
+        return (round(v[0], 4), round(v[1], 4), round(v[2], 4))
+
+    def _tri_normal_and_opp(
+        t: Tri, qa: tuple[float, float, float], qb: tuple[float, float, float]
+    ) -> tuple[Vec3, Vec3] | None:
+        v0, v1, v2 = t
+        n = _cross(_sub(v1, v0), _sub(v2, v0))
+        mag = math.sqrt(_dot(n, n))
+        if mag <= 1e-12:
+            return None
+        un = (n[0] / mag, n[1] / mag, n[2] / mag)
+        for v in t:
+            qv = _quant(v)
+            if qv != qa and qv != qb:
+                return un, v
+        return None
+
+    edge_map: dict[tuple[tuple[float, float, float], tuple[float, float, float]], list[tuple[int, Vec3, Vec3]]] = {}
+    for ti, t in enumerate(tris):
+        for va, vb in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            qa, qb = _quant(va), _quant(vb)
+            if qa == qb:
+                continue
+            key = (qa, qb) if qa < qb else (qb, qa)
+            edge_map.setdefault(key, []).append((ti, va, vb))
+
+    max_s = 0.0
+    for (qa, qb), entries in edge_map.items():
+        if len(entries) != 2:
+            continue
+        t1_idx, va, vb = entries[0]
+        t2_idx, _va2, _vb2 = entries[1]
+        if t1_idx not in ov_set and t2_idx not in ov_set:
+            continue
+        info1 = _tri_normal_and_opp(tris[t1_idx], qa, qb)
+        info2 = _tri_normal_and_opp(tris[t2_idx], qa, qb)
+        if info1 is None or info2 is None:
+            continue
+        n1, opp1 = info1
+        n2, opp2 = info2
+        cos_a = max(-1.0, min(1.0, _dot(n1, n2)))
+        alpha = math.acos(cos_a)
+        if not (0.01 < alpha < 0.75):
+            continue
+        ev = _sub(vb, va)
+        el = math.sqrt(_dot(ev, ev))
+        if el <= 1e-9:
+            continue
+        e_hat = (ev[0] / el, ev[1] / el, ev[2] / el)
+        c1 = _cross(_sub(opp1, va), e_hat)
+        c2 = _cross(_sub(opp2, va), e_hat)
+        w1 = math.sqrt(_dot(c1, c1))
+        w2 = math.sqrt(_dot(c2, c2))
+        w = min(w1, w2)
+        if w <= 1e-6:
+            continue
+        s = 0.5 * w * math.tan(0.25 * alpha)
+        if s > max_s:
+            max_s = s
+    return max_s
+
+
+def _classify_curved_chord_sagitta(
+    bvh_a: _MeshBVH,
+    bvh_b: _MeshBVH,
+    overlap_pairs: list[tuple[int, int]],
+    pen: float,
+    *,
+    enabled: bool,
+) -> float | None:
+    """Return estimated chord sagitta (mm) if penetration is a curved-STL artifact."""
+    if not enabled or pen > 0.25 or not overlap_pairs:
+        return None
+    idxs_a = {ia for ia, _ib in overlap_pairs}
+    idxs_b = {ib for _ia, ib in overlap_pairs}
+    s_a = _estimate_curved_chord_sagitta_mm(bvh_a.tris, idxs_a)
+    s_b = _estimate_curved_chord_sagitta_mm(bvh_b.tris, idxs_b)
+    if s_a > 1e-4 and s_b > 1e-4:
+        s_est = max(s_a, s_b)
+        if pen <= min(0.20, 1.25 * s_est):
+            return s_est
+    return None
+
+
 def _mesh_pair_clearance_bvh(
     bvh_a: _MeshBVH,
     bvh_b: _MeshBVH,
@@ -766,6 +868,7 @@ def _mesh_pair_clearance_bvh(
     touch_tol_mm: float = 0.05,
     clearance_threshold_mm: float = 1.0,
     interference_tol_mm: float = 0.05,
+    chord_sagitta_compensation: bool = True,
 ) -> dict[str, Any]:
     """Exact Stage 2 narrow-phase distance, penetration depth, and fit check using BVH."""
     if bvh_a.root < 0 or bvh_b.root < 0 or bvh_a.whole_box is None or bvh_b.whole_box is None:
@@ -798,6 +901,21 @@ def _mesh_pair_clearance_bvh(
                         "method": "mesh_exact",
                         "engine": "bvh",
                         "reason": "nominal_fit_within_tol",
+                        "triangles_checked": checked,
+                    }
+                s_est = _classify_curved_chord_sagitta(
+                    bvh_a, bvh_b, overlap_pairs, pen, enabled=chord_sagitta_compensation
+                )
+                if s_est is not None:
+                    return {
+                        "status": "nominal_fit",
+                        "exact_clearance_mm": 0.0,
+                        "penetration_depth_mm": round(pen, 4),
+                        "penetrating": False,
+                        "method": "mesh_exact",
+                        "engine": "bvh",
+                        "reason": "nominal_fit_curved_chord_sagitta",
+                        "estimated_chord_sagitta_mm": round(s_est, 4),
                         "triangles_checked": checked,
                     }
                 return {
@@ -892,6 +1010,7 @@ def mesh_pair_clearance(
     touch_tol_mm: float = 0.05,
     clearance_threshold_mm: float = 1.0,
     interference_tol_mm: float = 0.05,
+    chord_sagitta_compensation: bool = True,
 ) -> dict[str, Any]:
     """Exact Stage 2 narrow-phase distance, penetration depth, and fit check."""
     tris_a = _normalize_triangles(raw_tris_a)
@@ -912,6 +1031,7 @@ def mesh_pair_clearance(
         touch_tol_mm=touch_tol_mm,
         clearance_threshold_mm=clearance_threshold_mm,
         interference_tol_mm=interference_tol_mm,
+        chord_sagitta_compensation=chord_sagitta_compensation,
     )
 
 
@@ -933,6 +1053,7 @@ def audit_assembly_records(
     interference_tol_mm: float = 0.05,
     include_clearance: bool = True,
     verify_overlaps: bool = True,
+    chord_sagitta_compensation: bool = True,
     max_pairs: int = 500,
 ) -> dict[str, Any]:
     """Compute BOM, totals/COG, Sweep-and-Prune AABB clearance, and Stage 2 mesh check."""
@@ -1116,6 +1237,7 @@ def audit_assembly_records(
                         touch_tol_mm=touch_tol_mm,
                         clearance_threshold_mm=clearance_threshold_mm,
                         interference_tol_mm=interference_tol_mm,
+                        chord_sagitta_compensation=chord_sagitta_compensation,
                     )
                     narrowphase_elapsed_s += time.perf_counter() - t_np
                     if narrow["status"] != "unverified":
@@ -1125,6 +1247,10 @@ def audit_assembly_records(
                         res["exact_clearance_mm"] = narrow["exact_clearance_mm"]
                         res["penetration_depth_mm"] = narrow["penetration_depth_mm"]
                         res["penetrating"] = narrow["penetrating"]
+                        if narrow.get("reason"):
+                            res["narrowphase_reason"] = narrow["reason"]
+                        if narrow.get("estimated_chord_sagitta_mm") is not None:
+                            res["estimated_chord_sagitta_mm"] = narrow["estimated_chord_sagitta_mm"]
                         ns = narrow["status"]
                         if ns == "true_interference":
                             res["status"] = "true_interference"

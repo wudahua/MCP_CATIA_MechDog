@@ -30,6 +30,7 @@ from catia_mcp.crosscad.lowering import (
     lower_sweep,
     lower_var_fillet,
 )
+from catia_mcp.crosscad.lowering.region_filter import filter_sketch_for_region_anchors
 from catia_mcp.crosscad.profile_gate import check_catia_profile
 
 _BODY_PRODUCERS = frozenset({"extrude", "revolve", "box", "loft", "sweep"})
@@ -127,7 +128,8 @@ def compile_ir_to_plan(
     active_body = "PartBody"
     partial_used = False
 
-    for node in graph.get("nodes") or []:
+    nodes_list = list(graph.get("nodes") or [])
+    for idx, node in enumerate(nodes_list):
         ntype = str(node.get("type") or "")
         nid = str(node.get("id") or "")
         fn = _LOWERERS.get(ntype)
@@ -173,7 +175,32 @@ def compile_ir_to_plan(
             })
             active_body = "PartBody"
 
-        lowered = fn(node, ctx)
+        target_node = node
+        if ntype == "sketch" and idx + 1 < len(nodes_list):
+            nxt = nodes_list[idx + 1]
+            if (
+                isinstance(nxt, dict)
+                and str(nxt.get("type") or "") == "extrude"
+                and str(nxt.get("sketch") or "") == nid
+                and nxt.get("region_anchors")
+            ):
+                filtered_node, rf_meta = filter_sketch_for_region_anchors(
+                    node, nxt["region_anchors"]
+                )
+                if rf_meta.get("applied"):
+                    target_node = filtered_node
+                    ctx.setdefault("warnings", []).append({
+                        "code": "REGION_ANCHORS_SKETCH_FILTERED",
+                        "node_id": nid,
+                        "message": (
+                            f"Filtered sketch '{nid}' to {len(rf_meta.get('kept_loops') or [])}/"
+                            f"{rf_meta.get('loop_count', 0)} closed loop(s) for "
+                            f"extrude '{nxt.get('id')}' region_anchors[]."
+                        ),
+                        "detail": rf_meta,
+                    })
+
+        lowered = fn(target_node, ctx)
         if ntype in _BODY_PRODUCERS and nid not in ctx["node_to_body"]:
             ctx["node_to_body"][nid] = active_body
         if ntype == "mate":

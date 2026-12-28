@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.8.1
+# MCP_CATIA_MechDog 1.9.0
 
-![version](https://img.shields.io/badge/version-1.8.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.9.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.8.1**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,284` 离线测试全绿**）：升锁 **`crosscad-ir@v1.2.1`**，修复 Creo 10 交接包暴露的 `lower_hole`（`on`+`center`）与 `lower_chamfer`（弧度→角度）两处降阶 Bug；B30 SP0 首次 `final_reload` 回放通 **`handoff/creo/` 2/2（6/6 `PASS_CORE_STRICT`、零警告）**，助力 `CrossCAD-IR` 点亮全矩阵 **9/9** 链路。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.8.1)
+当前正式版 **1.9.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,293` 离线测试全绿**）：同步 `CrossCAD-IR` 基线至 **`b8b604d`**（含 `AGENTS.md` 与已合并 PR #31），落地红线 #6 多环草图 `region_anchors[]` 2D 选区过滤、曲面 STL 弦高误报治理（齿轮副 `true_interferences=0`）、`crosscad_replay_handoff.py` 装配包支持、`golden_suite.py` **18 → 22** 场景扩容，并修复嵌套装配 `catia_execute_ir` 返回 `WindowsPath` 导致 JSON 序列化报错的真实缺陷。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.9.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
