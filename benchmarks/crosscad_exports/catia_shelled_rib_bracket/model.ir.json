@@ -1,0 +1,136 @@
+{
+  "schema_version": "crosscad-ir/1.2",
+  "units": "meters",
+  "source_cad": "catia",
+  "extrude_direction_basis": "sketch_frame",
+  "nodes": [
+    {
+      "id": "sk_box",
+      "type": "sketch",
+      "ref": {
+        "datum": "front"
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "rectangle",
+          "cx": 0.0,
+          "cy": 0.0,
+          "width": 0.06,
+          "height": 0.04
+        }
+      ]
+    },
+    {
+      "id": "pad_1",
+      "type": "extrude",
+      "sketch": "sk_box",
+      "operation": "boss",
+      "end": "blind",
+      "reversed": false,
+      "depth": 0.025
+    },
+    {
+      "id": "shell_2",
+      "type": "shell",
+      "thickness": 0.003,
+      "remove_faces": [
+        {
+          "near": [
+            0.0,
+            0.0,
+            0.025
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sk_rib",
+      "type": "sketch",
+      "ref": {
+        "datum": "front",
+        "offset": 0.012
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.012
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "line",
+          "x1": 0.0,
+          "y1": -0.017,
+          "x2": 0.0,
+          "y2": 0.017
+        }
+      ]
+    },
+    {
+      "id": "rib_3",
+      "type": "rib",
+      "sketch": "sk_rib",
+      "thickness": 0.003,
+      "symmetric": true,
+      "mode": "from_side"
+    },
+    {
+      "id": "fillet_4",
+      "type": "fillet",
+      "radius": 0.002,
+      "edges": [
+        {
+          "near": [
+            0.03,
+            0.02,
+            0.0125
+          ],
+          "length": 0.025
+        }
+      ]
+    },
+    {
+      "id": "fillet_5",
+      "type": "fillet",
+      "radius": 0.002,
+      "edges": [
+        {
+          "near": [
+            -0.03,
+            0.02,
+            0.0125
+          ],
+          "length": 0.025
+        }
+      ]
+    }
+  ]
+}

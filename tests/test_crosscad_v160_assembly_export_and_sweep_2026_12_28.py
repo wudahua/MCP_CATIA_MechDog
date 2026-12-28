@@ -18,7 +18,7 @@ from catia_mcp.crosscad.assembly_exporter import (
     _parse_display_name,
     export_assembly_to_ir,
 )
-from catia_mcp.crosscad.executor import _measure_tight_bbox_mm
+from catia_mcp.crosscad.executor import _measure_tight_bbox_mm, _resolve_child_ir_path
 from catia_mcp.crosscad.exporter import _build_baseline_from_tools, export_part_to_ir
 from catia_mcp.crosscad.lowering.assembly import lower_component
 from catia_mcp.results import CodedError
@@ -279,13 +279,21 @@ def test_export_assembly_to_ir_all_mates_package_and_subasm_gap(
     assert mates[3]["distance"] == pytest.approx(0.015)
     assert mates[7]["angle"] == pytest.approx(math.radians(30.0), rel=1e-6)
 
-    # Verify package files
-    assert (pkg_dir / "assembly.ir.json").is_file()
+    # Verify official crosscad-package/1 layout (assemblies/*.ir.json + parts/*.ir.json)
     manifest = json.loads((pkg_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["package_version"] == "crosscad-package/1"
+    assert manifest["kind"] == "assembly"
+    entry_rel = manifest["entry"]
+    assert entry_rel.startswith("assemblies/") and entry_rel.endswith(".ir.json")
+    assert (pkg_dir / entry_rel).is_file()
     assert manifest["component_count"] == 2
     assert manifest["mate_count"] == 8
+    assert len(manifest["assemblies"]) == 1
     assert len(manifest["parts"]) == 2
+    # Child path resolves cleanly from assemblies/ subdirectory
+    resolved_part = _resolve_child_ir_path("parts/block.ir.json", pkg_dir / "assemblies")
+    assert resolved_part == (pkg_dir / "parts" / "block.ir.json").resolve()
+    assert resolved_part.is_file()
 
 
 def test_export_assembly_empty_raises_coded_error() -> None:

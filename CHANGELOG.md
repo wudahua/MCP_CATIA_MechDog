@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented here.
 
+## [1.6.1] — 2026-12-28 · Official `assemblies/*.ir.json` Package Layout, Replay Notes Fix & 3 New Handoff Packages
+
+A PATCH release aligning assembly `crosscad-package/1` output with
+`crosscad-ir validate <pkg_dir>` (`assemblies/*.ir.json` + `parts/*.ir.json`),
+fixing `scripts/crosscad_replay_handoff.py` to emit `var_fillet` notes only
+when a graph actually contains `var_fillet`, and archiving 3 newly built &
+B30-verified handoff packages under `benchmarks/crosscad_exports/`.
+Public tools: **174** (`core`: **82**).
+
+### Fixed
+
+* **Canonical `crosscad-package/1` assembly layout**
+  (`catia_mcp/crosscad/assembly_exporter.py`,
+  `catia_mcp/crosscad/executor.py`): writes entry graph to
+  `assemblies/<slug>.ir.json` (with `kind: "assembly"`, `assemblies[]`,
+  `parts[]`, LF line endings) and lets `_resolve_child_ir_path()` resolve
+  `parts/*.ir.json` relative to the package root when executing an entry file
+  under `assemblies/`.
+* **Conditional `var_fillet` note in replay script**
+  (`scripts/crosscad_replay_handoff.py`): only includes the `var_fillet` ratio
+  ordering note when `"var_fillet"` appears in the fixture's nodes.
+
+### Added
+
+* **3 new native B30 SP0 handoff packages** (`benchmarks/crosscad_exports/`):
+  * `catia_shelled_rib_bracket` (`shell` + `rib` + `fillet`, **`PASS_CORE_STRICT` 6/6 exact `0.0`**)
+  * `catia_loft_combine_adapter` (`ellipse` + `loft` + `arc_3point` + `combine`, **`PASS_CORE_STRICT` 6/6 exact `0.0`**)
+  * `catia_block_pin_assembly_v16` (`assemblies/block_pin.ir.json` + `parts/{block,pin}.ir.json`, `gaps=[]`, `final_reload` `reloaded=True`, `constraints=3`, `PIN.1=[0,0,20.0]`)
+
 ## [1.6.0] — 2026-12-28 · Assembly-Level `catia_export_ir` (`.CATProduct`), Multi-Segment Sweep & `slot_cut` 6/6
 
 A MINOR release completing **full bidirectional CrossCAD-IR Profile 1.2.0

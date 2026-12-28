@@ -1,0 +1,30 @@
+{
+  "package_version": "crosscad-package/1",
+  "package_schema": "crosscad-package/1",
+  "kind": "assembly",
+  "schema_version": "crosscad-ir/1.2",
+  "source_cad": "catia",
+  "entry": "assemblies/block_pin.ir.json",
+  "entry_sha256": "d079fc8cf73ba66234fe28e2cb2c5621a0cd52a556cc888d242002787cc8a903",
+  "assemblies": [
+    {
+      "path": "assemblies/block_pin.ir.json",
+      "sha256": "d079fc8cf73ba66234fe28e2cb2c5621a0cd52a556cc888d242002787cc8a903"
+    }
+  ],
+  "parts": [
+    {
+      "path": "parts/block.ir.json",
+      "sha256": "c0c206d838d145884912ea11362d3731885dfcc26cafce61a669c1f56be12f93"
+    },
+    {
+      "path": "parts/pin.ir.json",
+      "sha256": "7dbb8db784706abd899ac27b0e0d44eb7ce02c8114cb85890c1ec82f672cfeab"
+    }
+  ],
+  "baseline_file": "baseline.json",
+  "baseline_sha256": "d08db835d471bfad2220ea118b97ec927fa6bf89b6bee2cd6fc085fcfcdb20af",
+  "component_count": 2,
+  "mate_count": 3,
+  "gaps": []
+}

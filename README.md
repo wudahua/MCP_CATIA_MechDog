@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.6.0
+# MCP_CATIA_MechDog 1.6.1
 
-![version](https://img.shields.io/badge/version-1.6.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.6.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.6.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：新增 **`.CATProduct` 装配级 `catia_export_ir` 导出**（严格遵循冻结版 **CrossCAD-IR Profile 1.2.0**：`component` `row_major` 米制位姿 + 去重子件 `.ir.json` + 8 类 `CATIAConstraints` → `mate.sides[]` 几何锚点 + `crosscad-package/1` 清单），修复 `lower_component` 的 `row_major` 旋转矩阵转置、多段扫掠草图自动 3D 线框拼接与 `_sweep_cut` 辅助曲面隐藏（`rib_sweep_multi` 与 `slot_cut` 双双 **6/6 精确 `0.0`**），实现 **零件 + 装配全双向 CrossCAD-IR 闭环**；官方 L0–L2 一致性 **38/38** 全绿。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.6.0)
+当前正式版 **1.6.1**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：将装配导出目录对齐官方 `crosscad-ir validate <pkg_dir>` 规范（`assemblies/*.ir.json` + `parts/*.ir.json`），`crosscad_replay_handoff.py` 改为按实际节点生成 `notes`，并在 B30 SP0 原生导出验证 3 套新交接包（`catia_shelled_rib_bracket`、`catia_loft_combine_adapter`、`catia_block_pin_assembly_v16`）；官方 L0–L2 一致性 **38/38** 全绿。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.6.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

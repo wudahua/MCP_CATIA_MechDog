@@ -1,0 +1,129 @@
+{
+  "schema_version": "crosscad-ir/1.2",
+  "units": "meters",
+  "source_cad": "catia",
+  "extrude_direction_basis": "sketch_frame",
+  "nodes": [
+    {
+      "id": "block_1",
+      "type": "component",
+      "source": {
+        "path": "parts/block.ir.json"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rotation_order": "row_major"
+    },
+    {
+      "id": "pin_1",
+      "type": "component",
+      "source": {
+        "path": "parts/pin.ir.json"
+      },
+      "transform": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.02,
+        1.0
+      ],
+      "rotation_order": "row_major"
+    },
+    {
+      "id": "mate_lock_1",
+      "type": "mate",
+      "mate_type": "lock",
+      "sides": [
+        {
+          "component": "block_1",
+          "kind": "component"
+        }
+      ]
+    },
+    {
+      "id": "mate_concentric_2",
+      "type": "mate",
+      "mate_type": "concentric",
+      "sides": [
+        {
+          "component": "block_1",
+          "kind": "axis",
+          "anchor": {
+            "near": [
+              0.0,
+              0.0,
+              0.01
+            ],
+            "kind": "cylinder"
+          }
+        },
+        {
+          "component": "pin_1",
+          "kind": "axis",
+          "anchor": {
+            "near": [
+              0.0,
+              0.0,
+              0.02
+            ],
+            "kind": "cylinder"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mate_coincident_3",
+      "type": "mate",
+      "mate_type": "coincident",
+      "sides": [
+        {
+          "component": "block_1",
+          "kind": "face",
+          "anchor": {
+            "near": [
+              -0.0,
+              0.0,
+              0.02
+            ],
+            "kind": "plane"
+          }
+        },
+        {
+          "component": "pin_1",
+          "kind": "face",
+          "anchor": {
+            "near": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "kind": "plane",
+            "origin_anchor_verified": true
+          }
+        }
+      ],
+      "alignment": "anti_aligned"
+    }
+  ]
+}

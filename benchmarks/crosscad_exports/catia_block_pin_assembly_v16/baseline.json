@@ -1,0 +1,23 @@
+{
+  "source_cad": "catia",
+  "units": "meters",
+  "volume_m3": 3.35707964e-05,
+  "surface_area_m2": 0.0082849556,
+  "center_of_mass_m": [
+    0.0,
+    0.0,
+    0.0128074
+  ],
+  "tight_bbox_m": {
+    "min": [
+      -0.02,
+      -0.02,
+      0.0
+    ],
+    "max": [
+      0.02,
+      0.02,
+      0.06
+    ]
+  }
+}

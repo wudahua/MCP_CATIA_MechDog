@@ -1,0 +1,144 @@
+{
+  "schema_version": "crosscad-ir/1.2",
+  "units": "meters",
+  "source_cad": "catia",
+  "extrude_direction_basis": "sketch_frame",
+  "nodes": [
+    {
+      "id": "sk_base",
+      "type": "sketch",
+      "ref": {
+        "datum": "front"
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "ellipse",
+          "cx": 0.0,
+          "cy": 0.0,
+          "x1": 0.022,
+          "y1": 0.0,
+          "x2": 0.0,
+          "y2": 0.014
+        }
+      ]
+    },
+    {
+      "id": "sk_top",
+      "type": "sketch",
+      "ref": {
+        "datum": "front",
+        "offset": 0.03
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.03
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "circle",
+          "cx": 0.0,
+          "cy": 0.0,
+          "radius": 0.012
+        }
+      ]
+    },
+    {
+      "id": "loft_body",
+      "type": "loft",
+      "profiles": [
+        "sk_base",
+        "sk_top"
+      ]
+    },
+    {
+      "id": "sk_d",
+      "type": "sketch",
+      "ref": {
+        "datum": "front"
+      },
+      "frame": {
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "xdir": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "ydir": [
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      "profile": [
+        {
+          "kind": "line",
+          "x1": 0.004,
+          "y1": -0.004472136,
+          "x2": 0.004,
+          "y2": 0.004472136
+        },
+        {
+          "kind": "arc_3point",
+          "x1": 0.004,
+          "y1": 0.004472136,
+          "xm": -0.006,
+          "ym": 0.0,
+          "x2": 0.004,
+          "y2": -0.004472136
+        }
+      ]
+    },
+    {
+      "id": "pad_1",
+      "type": "extrude",
+      "sketch": "sk_d",
+      "operation": "boss",
+      "end": "blind",
+      "reversed": false,
+      "depth": 0.035
+    },
+    {
+      "id": "comb_2",
+      "type": "combine",
+      "main_body": "loft_body",
+      "tool_bodies": [
+        "pad_1"
+      ],
+      "combine_type": "subtract"
+    }
+  ]
+}

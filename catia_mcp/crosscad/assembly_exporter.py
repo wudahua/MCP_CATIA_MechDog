@@ -410,10 +410,17 @@ def export_assembly_to_ir(
         out_path = Path(str(output_path_arg)).expanduser().resolve()
         if out_format == "package":
             out_path.mkdir(parents=True, exist_ok=True)
-            entry_file = out_path / "assembly.ir.json"
+            raw_root_name = str(getattr(root, "Name", "") or "").strip()
+            if not raw_root_name or re.fullmatch(r"product\d*", raw_root_name, re.I):
+                raw_root_name = out_path.name
+            asm_slug = _slug_id(raw_root_name, "assembly", 1, set())
+            entry_rel = f"assemblies/{asm_slug}.ir.json"
+            entry_file = out_path / entry_rel
+            entry_file.parent.mkdir(parents=True, exist_ok=True)
             entry_bytes = (json.dumps(graph, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             entry_file.write_bytes(entry_bytes)
             written_files.append(str(entry_file))
+            asm_entries = [{"path": entry_rel, "sha256": _sha256_bytes(entry_bytes)}]
             part_entries: list[dict[str, str]] = []
             for rel_path, p_graph in sorted(parts_map.items()):
                 pf = out_path / rel_path
@@ -432,10 +439,12 @@ def export_assembly_to_ir(
             manifest = {
                 "package_version": "crosscad-package/1",
                 "package_schema": "crosscad-package/1",
+                "kind": "assembly",
                 "schema_version": schema_version,
                 "source_cad": "catia",
-                "entry": "assembly.ir.json",
+                "entry": entry_rel,
                 "entry_sha256": _sha256_bytes(entry_bytes),
+                "assemblies": asm_entries,
                 "parts": part_entries,
                 "baseline_file": "baseline.json" if baseline is not None else None,
                 "baseline_sha256": b_sha,
@@ -444,7 +453,7 @@ def export_assembly_to_ir(
                 "gaps": gaps,
             }
             mf = out_path / "manifest.json"
-            mf.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            mf.write_bytes((json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
             written_files.append(str(mf))
         else:
             out_path.parent.mkdir(parents=True, exist_ok=True)

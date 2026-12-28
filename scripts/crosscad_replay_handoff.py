@@ -82,6 +82,18 @@ def _replay_one(
         if code and code not in warn_codes:
             warn_codes.append(str(code))
 
+    ir_doc = json.loads(ir_path.read_text(encoding="utf-8-sig"))
+    node_types = {n.get("type") for n in (ir_doc.get("nodes") or []) if isinstance(n, dict)}
+    note_parts = [
+        f"final_reload replay against handoff/{source_cad}/{pkg_name}/baseline.json "
+        "on CATIA V5-6R2020 (B30 SP0)",
+        "inertia product sign auto-converted by crosscad_ir.baseline.compare()",
+    ]
+    if "var_fillet" in node_types:
+        note_parts.append(
+            "var_fillet ratio follows canonical (x,y,z) ascending endpoint ordering "
+            "per spec/EXCHANGE_PROFILE.md §2.2.1"
+        )
     rel_fixture = f"handoff/{source_cad}/{pkg_name}/model.ir.json"
     ev = {
         "evidence_schema": "crosscad-evidence/1",
@@ -103,12 +115,7 @@ def _replay_one(
         "warnings": warn_codes,
         "run_at": datetime.now(timezone.utc).isoformat(),
         "operator": "agent:antigravity@catia-b30",
-        "notes": (
-            f"final_reload replay against handoff/{source_cad}/{pkg_name}/baseline.json "
-            "on CATIA V5-6R2020 (B30 SP0); inertia product sign auto-converted by "
-            "crosscad_ir.baseline.compare(); var_fillet ratio follows canonical (x,y,z) "
-            "ascending endpoint ordering per spec/EXCHANGE_PROFILE.md §2.2.1."
-        ),
+        "notes": "; ".join(note_parts) + ".",
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{date_tag}-{pkg_name}-{source_cad}-catia.json"
@@ -128,7 +135,7 @@ def main() -> int:
     parser.add_argument("--crosscad-repo", type=Path, required=True)
     parser.add_argument("--source-cad", required=True)
     parser.add_argument("--packages", nargs="+", required=True)
-    parser.add_argument("--server-version", default="1.4.1")
+    parser.add_argument("--server-version", default="1.6.1")
     parser.add_argument("--cad-version", default="CATIA V5-6R2020 (B30 SP0)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     args = parser.parse_args()

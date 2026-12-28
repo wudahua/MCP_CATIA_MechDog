@@ -343,7 +343,12 @@ def _resolve_child_ir_path(raw_path: str, base_dir: Path | None) -> Path:
     if p.is_absolute():
         return p.resolve()
     if base_dir is not None:
-        return (base_dir / p).resolve()
+        direct = (base_dir / p).resolve()
+        if not direct.is_file() and base_dir.name.lower() == "assemblies":
+            pkg_root_cand = (base_dir.parent / p).resolve()
+            if pkg_root_cand.is_file():
+                return pkg_root_cand
+        return direct
     return p.resolve()
 
 
