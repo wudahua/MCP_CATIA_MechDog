@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.5.0
+# MCP_CATIA_MechDog 1.6.0
 
-![version](https://img.shields.io/badge/version-1.5.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.6.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.5.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：在严格遵循冻结版 **CrossCAD-IR Profile 1.2.0**（零自定义节点/字段、不含未入规的独立 `Draft`）前提下，一次打通第一批（`arc_3point`/`arc`/`ellipse`/`spline`/`slot` 草图曲线、`shell.remove_faces`、`sweep` `Rib`/`Slot`、`surface_planar`+`surface_cut` `Split`、`Shaft`/`Groove` 2D 轴线字典）与第二批（`loft`、`rib` 筋特征 + 第 174 号工具 **`catia_stiffener`**、多体 `combine`）；B30 SP0 实机 11/11 核心场景 `PASS_CORE_STRICT` 6/6（含 `slot` D2 相对误差 `9.45e-9`），官方 L0–L2 一致性 **38/38** 全绿。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.5.0)
+当前正式版 **1.6.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：新增 **`.CATProduct` 装配级 `catia_export_ir` 导出**（严格遵循冻结版 **CrossCAD-IR Profile 1.2.0**：`component` `row_major` 米制位姿 + 去重子件 `.ir.json` + 8 类 `CATIAConstraints` → `mate.sides[]` 几何锚点 + `crosscad-package/1` 清单），修复 `lower_component` 的 `row_major` 旋转矩阵转置、多段扫掠草图自动 3D 线框拼接与 `_sweep_cut` 辅助曲面隐藏（`rib_sweep_multi` 与 `slot_cut` 双双 **6/6 精确 `0.0`**），实现 **零件 + 装配全双向 CrossCAD-IR 闭环**；官方 L0–L2 一致性 **38/38** 全绿。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.6.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -65,7 +65,7 @@
 | Export | 4 | STEP / STL / IGES 交付 |
 | Knowledge | 6 | 参数、公式、关系、设计表 |
 | Drawing | 13 | 新建图纸、生成视图（平面/面/实体）、投影、剖视、局部放大、文字、表格、自动与手动标注、图幅、图框与标题栏 |
-| Planner | 4 | `catia_run_plan`（预检 → 逐步执行 → 断言 → 回滚）、`catia_measure_topology`（面/棱/顶点计数 + 按面型与半径分组）、**`catia_execute_ir`**（CrossCAD-IR 离线校验编译、`auto_flip=False`、S0/S1 回滚硬断言、`final_reload` 重开测量与基线比对）、**`catia_export_ir`**（PartBody → Layer 1 IR / `crosscad-package/1` 反向导出与自校验） |
+| Planner | 4 | `catia_run_plan`（预检 → 逐步执行 → 断言 → 回滚）、`catia_measure_topology`（面/棱/顶点计数 + 按面型与半径分组）、**`catia_execute_ir`**（CrossCAD-IR 离线校验编译、`auto_flip=False`、S0/S1 回滚硬断言、`final_reload` 重开测量与基线比对）、**`catia_export_ir`**（`.CATPart` PartBody + `.CATProduct` 装配组件/`row_major` 位姿/`mate.sides[]` → Layer 1 IR / `crosscad-package/1` 反向导出与自校验） |
 | Diagnostics | 3 | `catia_diagnose`（工厂、类型库、能力边界全探针）、`catia_server_info`（版本、工具数、CATIA 版本，不连接）、`catia_probe_assembly_constraints`（判定本机能否建装配约束，临时文档即用即关） |
 | Blueprint | 2 | `catia_read_drawing`（DXF/SVG/矢量 PDF → 轮廓，离线）、`catia_import_drawing`（1:1 画进草图） |
 | Sheet Metal | 2 | 钣金参数读写（厚度、折弯半径、K 因子、止裂槽）与新建带参数的零件；**几何不在其中**：没有壁、翻边、折弯、展开 |

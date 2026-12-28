@@ -486,6 +486,137 @@ class GSDSweepsMixin:
             "against 90059.0 for the smooth loft - +22.86 %.",
         )
 
+    def _build_joined_wire_from_sketch(self, part: Any, geoset: Any, guide_name: str) -> tuple[Any | None, list[Any]]:
+        """Rebuild a multi-segment 2D sketch guide as one joined 3D GSD wire.
+
+        Returns ``(join_reference, created_objects)`` or ``(None, [])`` if the guide
+        is not a sketch with at least 2 exportable non-construction curve segments.
+        """
+        from catia_mcp.crosscad.exporter import _vb_eval
+        from catia_mcp.sketch_frames import read_absolute_axes
+
+        try:
+            guide_obj = part.FindObjectByName(guide_name)
+        except Exception:  # noqa: BLE001
+            return None, []
+        if not hasattr(guide_obj, "GeometricElements"):
+            return None, []
+        app = self.conn.app
+        axes = read_absolute_axes(app, [guide_obj])
+        if not axes:
+            return None, []
+        origin, u_vec, v_vec = axes[0]
+
+        def _to3d(x: float, y: float) -> list[float]:
+            return [
+                float(origin[0]) + x * float(u_vec[0]) + y * float(v_vec[0]),
+                float(origin[1]) + x * float(u_vec[1]) + y * float(v_vec[1]),
+                float(origin[2]) + x * float(u_vec[2]) + y * float(v_vec[2]),
+            ]
+
+        raw_curves: list[tuple[str, Any]] = []
+        ge = guide_obj.GeometricElements
+        for j in range(1, int(ge.Count) + 1):
+            g = ge.Item(j)
+            try:
+                tn = str(_vb_eval(app, "cx_typename", [g]))
+            except Exception:  # noqa: BLE001
+                continue
+            if tn in ("Axis2D", "Point2D"):
+                continue
+            try:
+                if bool(g.Construction):
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+            if tn in ("Line2D", "Circle2D", "Spline2D"):
+                raw_curves.append((tn, g))
+
+        if len(raw_curves) < 2:
+            return None, []
+
+        hsf = part.HybridShapeFactory
+        created: list[Any] = []
+        segs: list[Any] = []
+
+        def _mk_pt(p3: list[float]) -> Any:
+            pt = hsf.AddNewPointCoord(p3[0], p3[1], p3[2])
+            geoset.AppendHybridShape(pt)
+            part.UpdateObject(pt)
+            created.append(pt)
+            return part.CreateReferenceFromObject(pt)
+
+        try:
+            for tn, g in raw_curves:
+                if tn == "Line2D":
+                    p0 = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.StartPoint])]
+                    p1 = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.EndPoint])]
+                    seg = hsf.AddNewLinePtPt(_mk_pt(_to3d(*p0)), _mk_pt(_to3d(*p1)))
+                    geoset.AppendHybridShape(seg)
+                    part.UpdateObject(seg)
+                    created.append(seg)
+                    segs.append(seg)
+                elif tn == "Circle2D":
+                    t0, t1 = [float(x) for x in _vb_eval(app, "cx_param_ext", [g])]
+                    span = abs(t1 - t0)
+                    if span >= 2.0 * math.pi - 1e-4 or span <= 1e-6:
+                        continue
+                    p0 = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, t0])]
+                    pm = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, 0.5 * (t0 + t1)])]
+                    p1 = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, t1])]
+                    seg = hsf.AddNewCircle3Points(
+                        _mk_pt(_to3d(*p0)), _mk_pt(_to3d(*pm)), _mk_pt(_to3d(*p1))
+                    )
+                    seg.SetLimitation(2)
+                    geoset.AppendHybridShape(seg)
+                    part.UpdateObject(seg)
+                    created.append(seg)
+                    segs.append(seg)
+                elif tn == "Spline2D":
+                    t0, t1 = [float(x) for x in _vb_eval(app, "cx_param_ext", [g])]
+                    spl = hsf.AddNewSpline()
+                    for k in range(25):
+                        tk = t0 + (t1 - t0) * (k / 24.0)
+                        px, py = [float(x) for x in _vb_eval(app, "cx_pt_at", [g, tk])]
+                        spl.AddPoint(_mk_pt(_to3d(px, py)))
+                    geoset.AppendHybridShape(spl)
+                    part.UpdateObject(spl)
+                    created.append(spl)
+                    segs.append(spl)
+
+            if len(segs) < 2:
+                self._cleanup_created_shapes(part, created)
+                return None, []
+            joined = hsf.AddNewJoin(
+                part.CreateReferenceFromObject(segs[0]),
+                part.CreateReferenceFromObject(segs[1]),
+            )
+            for seg in segs[2:]:
+                joined.AddElement(part.CreateReferenceFromObject(seg))
+            geoset.AppendHybridShape(joined)
+            part.UpdateObject(joined)
+            created.append(joined)
+            return part.CreateReferenceFromObject(joined), created
+        except Exception:  # noqa: BLE001
+            self._cleanup_created_shapes(part, created)
+            return None, []
+
+    def _cleanup_created_shapes(self, part: Any, created: list[Any]) -> None:
+        if not created:
+            return
+        try:
+            sel = part.Parent.Selection
+            for obj in reversed(created):
+                try:
+                    sel.Clear()
+                    sel.Add(obj)
+                    sel.Delete()
+                except Exception:  # noqa: BLE001
+                    continue
+            sel.Clear()
+        except Exception:  # noqa: BLE001
+            pass
+
     def _sweep(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
         profile_ref = self._ref(args["profile"])
@@ -497,6 +628,29 @@ class GSDSweepsMixin:
                 f"Swept surface created: profile '{args['profile']}' along guide '{args['guide']}'.",
             )
         except RuntimeError as error:
+            # Multi-segment sketch guide fallback (verified B30: 3D wire join rel=5.81e-9).
+            joined_ref = None
+            created_helpers: list[Any] = []
+            part = None
+            if hasattr(self.conn, "get_active_part"):
+                try:
+                    part = self.conn.get_active_part()
+                    geoset = self._get_geoset()
+                    joined_ref, created_helpers = self._build_joined_wire_from_sketch(
+                        part, geoset, str(args["guide"])
+                    )
+                except Exception:  # noqa: BLE001
+                    joined_ref = None
+            if joined_ref is not None and part is not None:
+                try:
+                    sweep2 = self._factory().AddNewSweepExplicit(profile_ref, joined_ref)
+                    return self._finish(
+                        sweep2, args.get("name"),
+                        f"Swept surface created (multi-segment guide joined into 3D wire): "
+                        f"profile '{args['profile']}' along guide '{args['guide']}'.",
+                    )
+                except RuntimeError:
+                    self._cleanup_created_shapes(part, created_helpers)
             raise PreconditionRejected(
                 f"CATIA rejected the explicit sweep of '{args['profile']}' along "
                 f"'{args['guide']}' at update and the feature was removed again. "
@@ -867,6 +1021,21 @@ class GSDSweepsMixin:
                 "operation": "remove", "tool_body": cutter_name,
                 "target_body": target_name}))
             after = pd._body_volume_mm3(part, target)
+            # Hide the helper GSD sweep/profile geometry so STL envelopes and
+            # screenshots measure only the resulting solid (SetShow(1) = Hide).
+            try:
+                sel = part.Parent.Selection
+                sel.Clear()
+                for obj in created:
+                    try:
+                        sel.Add(obj)
+                    except Exception:  # noqa: BLE001
+                        continue
+                if int(sel.Count) > 0:
+                    sel.VisProperties.SetShow(1)
+                sel.Clear()
+            except Exception:  # noqa: BLE001
+                pass
             self.conn.refresh_display()
             delta = None
             if before is not None and after is not None:

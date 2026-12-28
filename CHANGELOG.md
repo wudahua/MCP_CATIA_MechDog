@@ -2,6 +2,70 @@
 
 All notable changes to this project are documented here.
 
+## [1.6.0] — 2026-12-28 · Assembly-Level `catia_export_ir` (`.CATProduct`), Multi-Segment Sweep & `slot_cut` 6/6
+
+A MINOR release completing **full bidirectional CrossCAD-IR Profile 1.2.0
+part + assembly roundtrips** by adding `.CATProduct` assembly export to
+`catia_export_ir`, fixing `lower_component`'s `row_major` rotation matrix
+transpose, enabling multi-segment sketch guides in `catia_gsd_sweep`, and
+hiding helper GSD geometry in `catia_sweep_cut` so STL envelopes match the
+true solid (`slot_cut` **6/6 exact `0.0`**). Public tools: **174** (`core`:
+**82**). `bare_tools`: **0**. `scan_bare_raises`: **0**. Official CrossCAD-IR
+L0–L2 conformance: **38/38 passed, 0 failed, 0 skipped**.
+
+### Added
+
+* **Assembly-level `catia_export_ir` (`.CATProduct` → CrossCAD-IR Profile 1.2.0)**
+  (`catia_mcp/crosscad/assembly_exporter.py`, `catia_mcp/crosscad/exporter.py`,
+  `catia_mcp/tools/planner.py`):
+  * Refactored `_export_part_doc_to_graph(app, part_doc, ...)` so child
+    `.CATPart` documents export directly without switching active documents.
+  * Auto-dispatches `.CATProduct` documents to `export_assembly_to_ir()`,
+    converting CATIA column-major mm poses to canonical `row_major` meters
+    13-tuples, deduplicating unique child parts under `parts/<slug>.ir.json`,
+    emitting all `component` nodes before any `mate` node, and resolving
+    `CATIAConstraints` BRep `DisplayName` references via
+    `_enumerate_part_faces()` for all 8 mapped types (`lock`, `concentric`,
+    `coincident`, `distance`, `parallel`, `perpendicular`, `tangent`, `angle`),
+    setting `origin_anchor_verified=True` on exact `[0,0,0]` anchors.
+  * Reports honest gaps for nested sub-assemblies
+    (`SUBASSEMBLY_EXPORT_NOT_SUPPORTED`), unmapped constraint codes, or
+    unresolvable anchors. Supports `format="package"` (`assembly.ir.json`,
+    `parts/*.ir.json`, optional `baseline.json`, and SHA-256 `manifest.json`).
+* **Tests**: added `tests/test_crosscad_v160_assembly_export_and_sweep_2026_12_28.py`
+  (**6/6 passed**).
+
+### Fixed
+
+* **`component.transform` `row_major` transpose**
+  (`catia_mcp/crosscad/lowering/assembly.py`): transposes the 3×3 rotation
+  block when `rotation_order` is `"row_major"` (the CrossCAD-IR default) before
+  calling `catia_set_component_transform(transform_13=...)`, keeping
+  `"column_major"` verbatim.
+* **Multi-segment sketch guide fallback in `catia_gsd_sweep`**
+  (`catia_mcp/tools/gsd/sweeps_and_engrave.py`): rebuilds multi-segment 2D
+  sketch guides (`Line2D`, open `Circle2D` arcs via `SetLimitation(2)`,
+  `Spline2D`) into one joined 3D GSD wire when `AddNewSweepExplicit` rejects a
+  raw multi-segment sketch (`rib_sweep_multi` B30 roundtrip **6/6 exact `0.0`**).
+* **Helper GSD surface hiding in `catia_sweep_cut` & tight-bbox fallback**
+  (`catia_mcp/tools/gsd/sweeps_and_engrave.py`,
+  `catia_mcp/crosscad/executor.py`, `catia_mcp/crosscad/exporter.py`):
+  hides helper GSD sweep/profile geometry with `SetShow(1)` after boolean
+  removal and falls back to `catia_get_bounding_box` when
+  `catia_get_extreme_point` returns `box=None` (`slot_cut` upgraded from 5/6
+  to **6/6 exact `0.0`**).
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **`rib_sweep_multi`** (`line + arc + line` guide): **`PASS_CORE_STRICT` 6/6 exact `0.0`**.
+* **`slot_cut`** (`AddNewSlot` → `sweep(cut)`): **`PASS_CORE_STRICT` 6/6 exact `0.0`**.
+* **`assembly_block_pin`** (`fix` + `concentric` + `coincident(anti_aligned)`):
+  `gaps=[]`, `errs=[]`, `final_reload` `reloaded=True`, `constraints=3`,
+  `BLOCK.1=[0,0,0]`, `PIN.1=[0,0,20.0]`.
+* **`assembly_rotated_distance`** (`fix` + `distance(15 mm)` + `parallel`):
+  `gaps=[]`, `errs=[]`, `rotation_order="row_major"`, `final_reload`
+  `reloaded=True`, `constraints=3`, `BASE_PLATE.1=[0,0,0]`, `TOP_BAR.1=[0,0,25.0]`.
+
 ## [1.5.0] — 2026-12-28 · CrossCAD-IR Profile 1.2.0 Batch 1 & Batch 2 Bidirectional Support + `catia_stiffener` (#174)
 
 A MINOR release completing **Batch 1 and Batch 2** bidirectional CrossCAD-IR

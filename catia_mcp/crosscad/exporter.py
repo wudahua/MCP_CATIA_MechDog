@@ -417,6 +417,21 @@ def _build_baseline_from_tools(tool_router: dict[str, Any] | None) -> dict[str, 
                     out_min[ax] = min(out_min[ax], float(m_low[i]))
                     out_max[ax] = max(out_max[ax], float(m_high[i]))
             tight_bbox = {"min": out_min, "max": out_max}
+    if tight_bbox is None:
+        bb_res = _invoke_tool(tool_router, "catia_get_bounding_box", {})
+        if bb_res and bb_res.get("ok", True):
+            bb_data = bb_res.get("data") or {}
+            mn = bb_data.get("min")
+            mx = bb_data.get("max")
+            if (
+                isinstance(mn, dict)
+                and isinstance(mx, dict)
+                and all(ax in mn and ax in mx for ax in "xyz")
+            ):
+                tight_bbox = {
+                    "min": {ax: float(mn[ax]) for ax in "xyz"},
+                    "max": {ax: float(mx[ax]) for ax in "xyz"},
+                }
     return catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox, source_cad="catia")
 
 
@@ -995,13 +1010,70 @@ def _export_body_shapes(
     return last_body_node_id
 
 
+def _export_part_doc_to_graph(
+    app: Any,
+    part_doc: Any,
+    *,
+    schema_version: str = "crosscad-ir/1.1",
+    part_obj: Any = None,
+) -> dict[str, Any]:
+    """Export a ``CATPart`` document's ``MainBody.Shapes`` to a validated CrossCAD-IR dict."""
+    part = part_obj if part_obj is not None else part_doc.Part
+    spa = part_doc.GetWorkbench("SPAWorkbench")
+    ctx: dict[str, Any] = {
+        "nodes": [],
+        "warnings": [],
+        "gaps": [],
+        "used_ids": set(),
+        "name_to_node_id": {},
+        "sketch_name_to_id": {},
+        "schema_version": schema_version,
+        "used_ext": False,
+    }
+    _export_body_shapes(app, part, spa, part.MainBody, ctx)
+    nodes = ctx["nodes"]
+    if not nodes:
+        raise CodedError(
+            f"No exportable PartBody features found in CATPart {getattr(part_doc, 'Name', '?')!r}.",
+            code="EXPORT_EMPTY_GRAPH",
+            stage="validate",
+            modified=False,
+        )
+    out_schema = ctx["schema_version"]
+    graph: dict[str, Any] = {
+        "schema_version": out_schema,
+        "units": "meters",
+        "source_cad": "catia",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": nodes,
+    }
+    if ctx["used_ext"]:
+        graph["extensions_used"] = ["catia"]
+    rep = cx_validate(graph)
+    if rep.errors:
+        raise CodedError(
+            f"Exported CrossCAD-IR failed validation ({len(rep.errors)} error(s)): {rep.errors[0].get('message')}",
+            code="EXPORT_INVALID_IR",
+            stage="validate",
+            modified=False,
+        )
+    return {
+        "graph": graph,
+        "validation": rep,
+        "warnings": ctx["warnings"],
+        "gaps": ctx["gaps"],
+        "schema_version": out_schema,
+    }
+
+
 def export_part_to_ir(
     conn: Any,
     tool_router: dict[str, Any] | None,
     args: dict[str, Any],
 ) -> dict[str, Any]:
-    """Export the active CATPart's ``MainBody.Shapes`` (plus boolean tool bodies) to CrossCAD-IR Layer 1."""
-    schema_version = str(args.get("schema_version") or "crosscad-ir/1.1").strip()
+    """Export active ``.CATPart`` or ``.CATProduct`` to validated CrossCAD-IR Layer 1."""
+    raw_sv = args.get("schema_version")
+    schema_version = str(raw_sv or "crosscad-ir/1.1").strip()
     if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"):
         raise CodedError(
             f"Unsupported export schema_version {schema_version!r}.",
@@ -1023,52 +1095,22 @@ def export_part_to_ir(
     conn.ensure_connected()
     app = conn.app
     doc = conn.active_document
-    part = conn.get_active_part()
-    spa = doc.GetWorkbench("SPAWorkbench")
+    doc_name = str(getattr(doc, "Name", "") or "").lower()
+    if doc_name.endswith(".catproduct") or (hasattr(doc, "Product") and not hasattr(doc, "Part")):
+        from catia_mcp.crosscad.assembly_exporter import export_assembly_to_ir
 
-    ctx: dict[str, Any] = {
-        "nodes": [],
-        "warnings": [],
-        "gaps": [],
-        "used_ids": set(),
-        "name_to_node_id": {},
-        "sketch_name_to_id": {},
-        "schema_version": schema_version,
-        "used_ext": False,
-    }
-    _export_body_shapes(app, part, spa, part.MainBody, ctx)
-    nodes = ctx["nodes"]
-    warnings = ctx["warnings"]
-    gaps = ctx["gaps"]
-    schema_version = ctx["schema_version"]
-    used_ext = ctx["used_ext"]
+        return export_assembly_to_ir(conn, tool_router, args)
 
-    if not nodes:
-        raise CodedError(
-            "No exportable PartBody features found in active CATPart.",
-            code="EXPORT_EMPTY_GRAPH",
-            stage="validate",
-            modified=False,
-        )
-
-    graph: dict[str, Any] = {
-        "schema_version": schema_version,
-        "units": "meters",
-        "source_cad": "catia",
-        "extrude_direction_basis": "sketch_frame",
-        "nodes": nodes,
-    }
-    if used_ext:
-        graph["extensions_used"] = ["catia"]
-
-    rep = cx_validate(graph)
-    if rep.errors:
-        raise CodedError(
-            f"Exported CrossCAD-IR failed validation ({len(rep.errors)} error(s)): {rep.errors[0].get('message')}",
-            code="EXPORT_INVALID_IR",
-            stage="validate",
-            modified=False,
-        )
+    part_obj = conn.get_active_part() if hasattr(conn, "get_active_part") else None
+    exported = _export_part_doc_to_graph(
+        app, doc, schema_version=schema_version, part_obj=part_obj
+    )
+    graph = exported["graph"]
+    rep = exported["validation"]
+    warnings = exported["warnings"]
+    gaps = exported["gaps"]
+    schema_version = exported["schema_version"]
+    nodes = graph["nodes"]
 
     baseline = _build_baseline_from_tools(tool_router) if include_baseline else None
     written_files: list[str] = []

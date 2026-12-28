@@ -66,13 +66,20 @@ def lower_component(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str,
     ]
     tf = node.get("transform")
     if isinstance(tf, list) and len(tf) == 13:
+        t = [float(x) for x in tf]
+        rot_order = str(node.get("rotation_order") or "row_major").strip().lower()
+        if rot_order != "column_major":
+            # CrossCAD-IR default is row_major; catia_set_component_transform expects column-major.
+            t13 = [t[0], t[3], t[6], t[1], t[4], t[7], t[2], t[5], t[8], t[9], t[10], t[11], t[12]]
+        else:
+            t13 = t
         steps.append({
             "id": f"{nid}_pose",
             "node_id": nid,
             "tool": "catia_set_component_transform",
             "args": {
                 "component_name": f"${nid}_add.data.component",
-                "transform_13": [float(x) for x in tf],
+                "transform_13": t13,
                 "translation_unit": "m",
                 "verify": True,
             },

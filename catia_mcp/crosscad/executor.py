@@ -205,7 +205,25 @@ def _measure_tight_bbox_mm(tool_router: dict[str, Any]) -> dict[str, Any] | None
                     out_max[ax] = max(out_max[ax], float(m_high[i]))
             return {"min": out_min, "max": out_max}
     except Exception:  # noqa: BLE001
-        return None
+        pass
+    if "catia_get_bounding_box" in tool_router:
+        try:
+            bb = _invoke_tool(tool_router, "catia_get_bounding_box", {})
+            if bb.get("ok", True):
+                bdata = bb.get("data") or {}
+                mn = bdata.get("min")
+                mx = bdata.get("max")
+                if (
+                    isinstance(mn, dict)
+                    and isinstance(mx, dict)
+                    and all(ax in mn and ax in mx for ax in "xyz")
+                ):
+                    return {
+                        "min": {ax: float(mn[ax]) for ax in "xyz"},
+                        "max": {ax: float(mx[ax]) for ax in "xyz"},
+                    }
+        except Exception:  # noqa: BLE001
+            return None
     return None
 
 

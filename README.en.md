@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**1.5.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
+**1.6.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
 [benchmarks](benchmarks/) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
@@ -133,7 +133,7 @@ several documents.
 |---|---|---|
 | `catia_stiffener` | 1.5.0 | Create a Part Design stiffener (rib) from an open profile sketch via `ShapeFactory.AddNewStiffener(sketch)` with configurable `thickness` (mm), `symmetric`, `mode` (`from_side` / `from_top`), and `reverse_direction`; validates positive material delta and powers CrossCAD-IR Profile 1.2.0 `rib` bidirectional support. |
 | `catia_var_fillet` | 1.1.0 | Create a variable-radius edge fillet via `ShapeFactory.AddNewEdgeFilletWithVaryingRadius` using geometric `edge_anchors` (mm) and either `start_radius`+`end_radius` or `control_points` (`[{radius, ratio|point}]`). Resolves curve endpoints via `GetPointsOnCurve` and `GetPoint` so `ratio=0` always maps to the curve start and `ratio=1` to the curve end; powers CrossCAD-IR Profile 1.2 `var_fillet` lowering. |
-| `catia_export_ir` | 0.13.0 | Export the active CATPart PartBody feature tree to a validated CrossCAD-IR Layer 1 graph (`units='meters'`, `source_cad='catia'`, `extrude_direction_basis='sketch_frame'`) using CATScript `TypeName`, `GetAbsoluteAxisData`, 2D sketch coordinates, and geometric edge midpoint anchors (never topology indices). Emits `.ir.json` + `.baseline.json` or `crosscad-package/1`. |
+| `catia_export_ir` | 0.13.0 | Export the active `.CATPart` (`PartBody` feature tree) or `.CATProduct` (assembly `component` nodes with canonical `row_major` SI poses, deduplicated child `parts/*.ir.json`, and 8 mapped `CATIAConstraints` → `mate.sides[]` geometric anchors) to a validated CrossCAD-IR Layer 1 graph (`units='meters'`, `source_cad='catia'`, `extrude_direction_basis='sketch_frame'`). Emits `.ir.json` + `.baseline.json` or `crosscad-package/1`. Upgraded to assembly export in 1.6.0. |
 | `catia_execute_ir` | 0.12.0 | Validate, compile offline, and execute a CrossCAD-IR Layer 1 graph (`crosscad-ir/1.0`, `1.1`, `1.2`) on CATIA V5 with deterministic direction basis (`auto_flip=False`), S0/S1 rollback hard assertions, `final_reload` save/close/reopen verification (including exact `tight_bbox_mm` via `catia_get_extreme_point`), and `crosscad_ir.baseline.compare()`. Rejects invalid/GAP graphs offline (`native_called=false`). |
 | `catia_resolve_face` | 0.6.0 | Resolve a canonical face fingerprint (`F:<kind>\|...` from `catia_list_faces`), `Face.N`, or a geometric selector dict back to the current `Face.N` after a rebuild; supports `alias` persistence in `face_aliases` sidecar and fails loudly with `SELECTOR_NO_MATCH` / `SELECTOR_AMBIGUOUS`. |
 | `catia_resolve_edge` | 0.6.0 | Resolve an edge fingerprint (`L...` from `catia_list_edges`), `Edge.N`, or `{"length_mm": ..., "faces": [...]}` back to the current `Edge.N` after a rebuild, returning `SELECTOR_NO_MATCH` / `SELECTOR_AMBIGUOUS` when unresolved. |
