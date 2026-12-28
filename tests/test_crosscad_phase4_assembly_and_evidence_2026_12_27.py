@@ -7,7 +7,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from _crosscad_paths import load_bundled_evidence_schema, require_crosscad_ir_repo
+from crosscad_ir.baseline import DEFAULT_CORE_TOLERANCES
 from crosscad_ir.evidence import verify_dir
+from jsonschema import Draft202012Validator
 
 from catia_mcp.crosscad.compiler import compile_ir_to_plan
 from catia_mcp.crosscad.executor import execute_ir
@@ -17,7 +20,6 @@ from catia_mcp.tools.diagnostics import DiagnosticsTools
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EVIDENCE_DIR = REPO_ROOT / "benchmarks" / "crosscad_evidence" / "evidence"
 CAL_FILE = REPO_ROOT / "benchmarks" / "crosscad_evidence" / "catia_b30_noise_calibration.json"
-CROSSCAD_REPO = Path(r"F:\WorkBuddy Space\CrossCAD-IR")
 
 
 def test_mate_stage_ordering_and_axis_normalization() -> None:
@@ -139,11 +141,16 @@ def test_assembly_stage_rollback_on_failure() -> None:
 
 
 def test_l3_evidence_and_calibration_artifacts() -> None:
+    # Frozen Phase 4 historical B30 SP0 captures (recorded with crosscad_ir 1.2.0);
+    # see benchmarks/crosscad_evidence/README.md for provenance details.
     assert EVIDENCE_DIR.is_dir(), "Missing benchmarks/crosscad_evidence/evidence/"
     files = sorted(EVIDENCE_DIR.glob("*.json"))
     assert len(files) == 13
+    validator = Draft202012Validator(load_bundled_evidence_schema())
     for f in files:
         doc = json.loads(f.read_text(encoding="utf-8"))
+        schema_errors = [err.message for err in validator.iter_errors(doc)]
+        assert schema_errors == [], f"{f.name}: schema errors: {schema_errors}"
         assert doc["evidence_schema"] == "crosscad-evidence/1"
         assert doc["level"] == "L3"
         assert doc["verify_mode"] == "final_reload"
@@ -151,14 +158,21 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
         assert doc["target"]["crosscad_ir_package"] == "1.2.0"
         assert doc["target"]["server"] in {"MCP_CATIA_MechDog 1.1.0", "MCP_CATIA_MechDog 1.3.0"}
         assert doc["result"] == "PASS_CORE_STRICT"
+        metrics = doc.get("metrics") or {}
+        for key in (
+            "volume_rel",
+            "surface_area_rel",
+            "bbox_abs_m",
+            "cg_dist_m",
+            "principal_inertia_rel",
+            "principal_axis_deg",
+        ):
+            val = metrics.get(key)
+            if val is not None:
+                assert float(val) <= getattr(DEFAULT_CORE_TOLERANCES, key), f"{f.name}: {key}={val}"
         if "F6_backface_sw_canonical_revTrue" in f.name:
             assert "CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT" in doc["warnings"]
             assert "zero_material_delta" in doc["warnings"]
-
-    if CROSSCAD_REPO.is_dir():
-        count, errors = verify_dir(EVIDENCE_DIR, repo_root=CROSSCAD_REPO)
-        assert count == 13
-        assert errors == []
 
     assert CAL_FILE.is_file()
     cal = json.loads(CAL_FILE.read_text(encoding="utf-8"))
@@ -166,6 +180,13 @@ def test_l3_evidence_and_calibration_artifacts() -> None:
     assert cal["crosscad_ir_package"] == "1.2.0"
     assert cal["multiplier"] == 3.0
     assert set(cal["noise_floor"]) >= {"volume_rel", "surface_area_rel", "bbox_abs_m", "cg_dist_m"}
+
+
+def test_l3_evidence_fixture_sha256_against_crosscad_repo() -> None:
+    cx_repo = require_crosscad_ir_repo("verify_dir fixture_sha256 cross-check")
+    count, errors = verify_dir(EVIDENCE_DIR, repo_root=cx_repo)
+    assert count == 13
+    assert errors == []
 
 
 def test_server_info_reports_l3_conformance() -> None:

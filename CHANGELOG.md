@@ -2,6 +2,62 @@
 
 All notable changes to this project are documented here.
 
+## [1.9.4] — 2026-12-28 · Portable CrossCAD-IR Test Resolution, Zero Silent Passes & Evidence Provenance Notes
+
+A PATCH release closing all items from the `v1.9.3` external acceptance report:
+eliminating hardcoded personal `CrossCAD-IR` paths from the pytest suite and
+CrossCAD scripts, replacing every silent `if not is_dir(): return` pass with
+unconditional bundled-schema validation or explicit `pytest.skip`, adding a
+permanent anti-regression guard test, correcting README test-count wording, and
+documenting Phase 4 `crosscad_ir 1.2.0` historical evidence provenance.
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**.
+
+### Fixed
+
+* **Portable CrossCAD-IR checkout resolution (`tests/_crosscad_paths.py`)**:
+  * Resolves optional external `CrossCAD-IR` checkouts via `CROSSCAD_IR_REPO`
+    (empty string explicitly disables discovery), sibling `../CrossCAD-IR`, or
+    `crosscad_ir._paths.repo_root_or_cwd()`.
+  * Loads `crosscad-evidence.schema.json` directly from the installed
+    `crosscad_ir` package data via `load_bundled_evidence_schema()`.
+* **Eliminated 4 silent passes & 2 hardcoded skips across 5 test files**:
+  * `tests/test_v120_l0_complete_exporter_and_document_pkg_2026_12_27.py`:
+    `test_full_crosscad_l0_sweep_15_of_15()` uses `require_crosscad_ir_repo(...)`
+    and asserts non-empty valid/invalid fixture sets (`>= 15` / `>= 1`).
+  * `tests/test_v192_assembly_metrics_2026_12_28.py`: always validates base
+    evidence against the bundled schema and `assembly_metrics` against the
+    PR #38 sub-contract; splits full checkout validation into
+    `test_assembly_metrics_against_checkout_pr38_schema()` with explicit skip.
+  * `tests/test_crosscad_phase4_assembly_and_evidence_2026_12_27.py`: always
+    validates all 13 Phase 4 L3 records against the bundled schema and
+    `DEFAULT_CORE_TOLERANCES`; splits `verify_dir()` SHA-256 cross-check into
+    `test_l3_evidence_fixture_sha256_against_crosscad_repo()`.
+  * `tests/test_crosscad_phase2_execute_ir_2026_12_27.py`: splits F1–F6 frame
+    lowering into `test_lowering_crosscad_frame_fixtures_f1_to_f6()` with
+    explicit skip when no checkout is present.
+  * `tests/test_crosscad_v181_creo_handoff_lowering_2026_12_28.py`: uses
+    `require_crosscad_ir_repo(...)` instead of a hardcoded drive path.
+* **Scripts (`scripts/crosscad_evidence.py`, `scripts/crosscad_replay_handoff.py`)**:
+  * Replaced hardcoded usage examples with relative `"../CrossCAD-IR"`.
+  * `scripts/crosscad_replay_handoff.py` defaults `--server-version` to
+    `catia_mcp.__version__` dynamically.
+* **Anti-regression guard (`tests/test_v194_no_hardcoded_crosscad_paths_2026_12_28.py`)**:
+  * Scans `catia_mcp/**/*.py`, `tests/test_*.py`, `tests/_*.py`, and
+    `scripts/crosscad_*.py` to prevent personal CrossCAD-IR paths from
+    returning, and verifies `CROSSCAD_IR_REPO` override behavior.
+
+### Changed
+
+* **`README.md` / `README.en.md`**: bumped version to `1.9.4`; replaced
+  absolute "3,301 all green" wording with honest "3,300+ zero failures
+  (optional external CrossCAD-IR / spec fixtures explicitly skipped, zero
+  silent passes)".
+* **`benchmarks/crosscad_evidence/README.md`**: documented that the 13 bundled
+  Phase 4 evidence files and noise calibration artifact are frozen historical
+  `crosscad_ir 1.2.0` captures, while newer `>= 1.2.1` L3 evidence is
+  archived upstream at `wudahua/CrossCAD-IR/evidence/catia/`.
+
 ## [1.9.3] — 2026-12-28 · Emit Canonical `mate.value` for `distance`/`angle` Mates (PR #40 Review Fix)
 
 A PATCH release updating `catia_mcp/crosscad/assembly_exporter.py` to emit the

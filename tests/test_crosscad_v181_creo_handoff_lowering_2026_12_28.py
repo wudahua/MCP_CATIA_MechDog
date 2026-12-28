@@ -8,12 +8,11 @@ import math
 from pathlib import Path
 
 import pytest
+from _crosscad_paths import require_crosscad_ir_repo
 
 from catia_mcp.crosscad.compiler import compile_ir_to_plan
 from catia_mcp.crosscad.lowering.dressup import lower_chamfer
 from catia_mcp.crosscad.lowering.hole import lower_hole
-
-CROSSCAD_REPO = Path(r"F:\WorkBuddy Space\CrossCAD-IR")
 
 
 def test_lower_hole_on_datum_and_center() -> None:
@@ -86,9 +85,10 @@ def test_lower_chamfer_converts_angle_radians_to_degrees() -> None:
     ["creo_plate_with_hole_fillet", "creo_revolved_flanged_shaft"],
 )
 def test_compile_creo_handoff_packages_offline(pkg_name: str) -> None:
-    ir_path = CROSSCAD_REPO / "handoff" / "creo" / pkg_name / "model.ir.json"
+    cx_repo = require_crosscad_ir_repo(f"Creo handoff fixture {pkg_name}")
+    ir_path = cx_repo / "handoff" / "creo" / pkg_name / "model.ir.json"
     if not ir_path.is_file():
-        pytest.skip(f"Missing local CrossCAD-IR handoff fixture: {ir_path}")
+        pytest.skip(f"Missing Creo handoff fixture in {cx_repo}: {pkg_name}")
     graph = json.loads(ir_path.read_text(encoding="utf-8-sig"))
     plan = compile_ir_to_plan(graph)
     assert plan.ok is True, f"errors={plan.errors} gaps={plan.gaps}"

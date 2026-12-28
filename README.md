@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.9.3
+# MCP_CATIA_MechDog 1.9.4
 
-![version](https://img.shields.io/badge/version-1.9.3-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.9.4-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.9.3**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,301` 离线测试全绿**）：按 `CrossCAD-IR` `spec/EXCHANGE_PROFILE.md §3.2`（PR #40 评审意见）将 `assembly_exporter.py` 导出的 `distance`/`angle` 配合数值统一规范为 `"value"` 字段（米 / 弧度）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.9.3)
+当前正式版 **1.9.4**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,300+` 离线测试零失败（外部 CrossCAD-IR / 可选规格夹具缺失时显式 `skip`，零静默空过）**）：移除 CrossCAD-IR 测试套件中全部个人盘符硬编码路径，改由 `CROSSCAD_IR_REPO` / 同级目录探测与内置 `crosscad_ir` 契约 schema 驱动，并加装永久防回归门禁测试。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.9.4)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -25,7 +25,7 @@
 - **切多了会自己退回来**：圆角/倒角建完立刻读体积，与边长能支撑的解析预算比对，超过 3 倍就回滚、逐条点名并回 `FILLET_OVERCUT`；确实要切整条链才传 `allow_overcut=true`，回执里的 `chain_mm` 会说明它走了多长。
 - **草图可回改，删特征不丢草图**：`catia_sketch_edit` 重开已关闭的草图，`catia_sketch_delete_element` 删掉画错的一条，零件随之重建；`catia_delete_feature` 快照并重建被级联删除的草图；`catia_sketch_copy` 把轮廓复述到另一个平面，`catia_sketch_strokes` 一次画完整个字形轮廓。
 - **量不到就说量不到**：超范围、超能力或读数失败时，回执以 `UNVERIFIED:` 开头并说明哪一项测量失败，不会把失败写成成功；**装配约束已于 B30 SP0 / B32 SP6 实测彻底打通**（`CreateReferenceFromName` + 正确类型码），`catia_add_assembly_constraint` 支持 9 类约束与嵌套子装配，`catia_probe_assembly_constraints` 一次调用给出本机判定。
-- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；**3,200+ 个离线测试**不需要 CATIA，`pytest` 在本机就能跑全绿。
+- **纯本地可控、离线可测**：所有几何计算均在本机 CATIA 进程内完成，不上传模型文件、不改动 CATIA 安装目录；**3,300+ 个离线测试**不需要 CATIA，缺失可选外部夹具时显式 `skip` 而不静默空过。
 
 ---
 

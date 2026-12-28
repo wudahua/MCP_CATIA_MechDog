@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 import crosscad_ir
+from _crosscad_paths import require_crosscad_ir_repo
 
 from catia_mcp.crosscad.compiler import compile_ir_to_plan
 from catia_mcp.crosscad.lowering.surface import lower_box, lower_surface_revolve, lower_sweep
@@ -69,11 +70,12 @@ def test_box_ref_datum_and_surface_revolve_and_sweep_lowering():
 
 
 def test_full_crosscad_l0_sweep_15_of_15():
-    cx_conf = Path(r"F:\WorkBuddy Space\CrossCAD-IR\conformance")
-    if not cx_conf.is_dir():
-        return
+    cx_conf = require_crosscad_ir_repo("full L0 conformance sweep") / "conformance"
+    assert cx_conf.is_dir(), f"Missing conformance directory: {cx_conf}"
     val_files = sorted(cx_conf.rglob("valid/**/*.json"))
     inv_files = sorted(cx_conf.rglob("invalid/**/*.json"))
+    assert len(val_files) >= 15, f"Expected >= 15 valid L0 fixtures, got {len(val_files)}"
+    assert len(inv_files) >= 1, f"Expected >= 1 invalid L0 fixtures, got {len(inv_files)}"
     for fp in val_files:
         plan = compile_ir_to_plan(json.loads(fp.read_text(encoding="utf-8-sig")))
         assert plan.ok is True, f"Expected valid compile for {fp.name}: {plan.errors} {plan.gaps}"

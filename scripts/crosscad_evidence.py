@@ -9,7 +9,7 @@ verifies them with ``crosscad_ir.evidence.verify_dir()``, and computes empirical
 3-sigma repeatability noise floors across 3 fixtures x 3 runs.
 
 Usage:
-    python scripts/crosscad_evidence.py --crosscad-repo "F:/WorkBuddy Space/CrossCAD-IR"
+    python scripts/crosscad_evidence.py --crosscad-repo "../CrossCAD-IR"
 """
 
 from __future__ import annotations

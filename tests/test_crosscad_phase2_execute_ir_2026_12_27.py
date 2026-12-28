@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _crosscad_paths import require_crosscad_ir_repo
 
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline, compare_baselines
 from catia_mcp.crosscad.compiler import compile_ir_to_plan
@@ -16,8 +17,6 @@ from catia_mcp.crosscad.guards import diff_model_snapshots
 from catia_mcp.results import CodedError
 from catia_mcp.server import CATIAMCPServer
 from catia_mcp.tools.planner import PlannerTools
-
-CROSSCAD_FIXTURES = Path(r"F:\WorkBuddy Space\CrossCAD-IR\conformance\valid")
 
 
 def _dual_plate_graph() -> dict[str, Any]:
@@ -227,20 +226,23 @@ def test_lowering_dual_plate_and_sw08_directions() -> None:
     fillet_step = next(s for s in plan.steps if s["tool"] == "catia_fillet")
     assert fillet_step["args"]["edge_anchors"] == [[40.0, 30.0, 10.0]]
 
-    if (CROSSCAD_FIXTURES / "frame").is_dir():
-        for name in (
-            "F1_creo_sketchframe_flipped_revFalse.ir.json",
-            "F2_creo_sketchframe_flipped_revTrue.ir.json",
-            "F3_sw_canonical_flipped_revFalse.ir.json",
-            "F4_control_normal_revFalse.ir.json",
-            "F5_backface_creo_sketchframe_revFalse.ir.json",
-            "F6_backface_sw_canonical_revTrue.ir.json",
-        ):
-            g = json.loads((CROSSCAD_FIXTURES / "frame" / name).read_text(encoding="utf-8-sig"))
-            p = compile_ir_to_plan(g)
-            assert p.ok is True, f"{name} failed: {p.errors} {p.gaps}"
-            pads = [s for s in p.steps if s["tool"] == "catia_pad"]
-            assert all(s["args"]["auto_flip"] is False for s in pads)
+
+def test_lowering_crosscad_frame_fixtures_f1_to_f6() -> None:
+    frame_dir = require_crosscad_ir_repo("F1-F6 frame fixtures") / "conformance" / "valid" / "frame"
+    assert frame_dir.is_dir(), f"Missing frame fixture directory: {frame_dir}"
+    for name in (
+        "F1_creo_sketchframe_flipped_revFalse.ir.json",
+        "F2_creo_sketchframe_flipped_revTrue.ir.json",
+        "F3_sw_canonical_flipped_revFalse.ir.json",
+        "F4_control_normal_revFalse.ir.json",
+        "F5_backface_creo_sketchframe_revFalse.ir.json",
+        "F6_backface_sw_canonical_revTrue.ir.json",
+    ):
+        g = json.loads((frame_dir / name).read_text(encoding="utf-8-sig"))
+        p = compile_ir_to_plan(g)
+        assert p.ok is True, f"{name} failed: {p.errors} {p.gaps}"
+        pads = [s for s in p.steps if s["tool"] == "catia_pad"]
+        assert all(s["args"]["auto_flip"] is False for s in pads)
 
 
 def test_diff_model_snapshots_detects_drift() -> None:

@@ -12,10 +12,9 @@ verifies them with ``crosscad_ir.evidence.verify_file()``.
 
 Usage:
     python scripts/crosscad_replay_handoff.py \\
-        --crosscad-repo "F:/WorkBuddy Space/CrossCAD-IR" \\
+        --crosscad-repo "../CrossCAD-IR" \\
         --source-cad solidworks \\
-        --packages sw_plate_with_hole_fillet sw_flanged_bushing_assembly \\
-        --server-version 1.9.0
+        --packages sw_plate_with_hole_fillet sw_flanged_bushing_assembly
 """
 
 from __future__ import annotations
@@ -33,6 +32,7 @@ import crosscad_ir
 from crosscad_ir.baseline import compare as baseline_compare
 from crosscad_ir.evidence import sha256_file, verify_file
 
+from catia_mcp import __version__ as _MCP_VERSION
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
 from catia_mcp.crosscad.executor import _close_product_then_parts
 from catia_mcp.server import CATIAMCPServer
@@ -371,7 +371,7 @@ def main() -> int:
     parser.add_argument("--crosscad-repo", type=Path, required=True)
     parser.add_argument("--source-cad", required=True)
     parser.add_argument("--packages", nargs="+", required=True)
-    parser.add_argument("--server-version", default="1.9.3")
+    parser.add_argument("--server-version", default=_MCP_VERSION)
     parser.add_argument("--cad-version", default="CATIA V5-6R2020 (B30 SP0)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     am_group = parser.add_mutually_exclusive_group()
