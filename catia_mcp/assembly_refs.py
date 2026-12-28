@@ -75,7 +75,7 @@ CONSTRUCTION_MARKERS = ("Wire", "Border")
 
 FACE_INFO_SCRIPT = (
     "Public Function face_info(doc, ref)\n"
-    "    Dim spa, m, c(2), out(4)\n"
+    "    Dim spa, m, c(2), p(8), out(14), i\n"
     '    Set spa = doc.GetWorkbench("SPAWorkbench")\n'
     "    Set m = spa.GetMeasurable(ref)\n"
     "    out(0) = m.Area\n"
@@ -84,8 +84,19 @@ FACE_INFO_SCRIPT = (
     "    out(2) = c(1)\n"
     "    out(3) = c(2)\n"
     "    out(4) = -1\n"
+    "    out(14) = 0\n"
     "    On Error Resume Next\n"
     "    out(4) = m.GeometryName\n"
+    "    If out(4) = 7 Then\n"
+    "        Err.Clear\n"
+    "        m.GetPlane p\n"
+    "        If Err.Number = 0 Then\n"
+    "            For i = 0 To 8\n"
+    "                out(5 + i) = p(i)\n"
+    "            Next\n"
+    "            out(14) = 1\n"
+    "        End If\n"
+    "    End If\n"
     "    face_info = out\n"
     "End Function\n"
 )
@@ -450,13 +461,26 @@ def _enumerate_part_faces(app: Any, part_doc: Any) -> list[dict[str, Any]]:
                 geom_name = int(info[4])
             except Exception:  # noqa: BLE001
                 continue
-            faces.append({
+            face_rec: dict[str, Any] = {
                 "nls": nls,
                 "area_raw": area_raw,
                 "area_mm2": _normalize_area_mm2(area_raw),
                 "cog_mm": cog,
                 "geometry_name": geom_name,
-            })
+            }
+            if len(info) >= 15 and int(info[14]) == 1:
+                ox, oy, oz = float(info[5]), float(info[6]), float(info[7])
+                ux, uy, uz = float(info[8]), float(info[9]), float(info[10])
+                vx, vy, vz = float(info[11]), float(info[12]), float(info[13])
+                pn = _unit_vec3((
+                    uy * vz - uz * vy,
+                    uz * vx - ux * vz,
+                    ux * vy - uy * vx,
+                ))
+                if pn is not None:
+                    face_rec["plane_origin_mm"] = [ox, oy, oz]
+                    face_rec["plane_normal"] = [pn[0], pn[1], pn[2]]
+            faces.append(face_rec)
     finally:
         try:
             sel.Clear()
@@ -507,11 +531,33 @@ def match_face_anchor(
             continue
 
         dist = 0.0
+        on_plane_fallback = False
+        plane_dist = 0.0
         if near_pt is not None:
             cog = f["cog_mm"]
             dist = math.dist(cog, near_pt)
             if dist > tol_mm:
-                continue
+                p_orig = f.get("plane_origin_mm")
+                p_norm = f.get("plane_normal")
+                if (
+                    not require_cylinder
+                    and (geom_id == 7 or want_geom == 7)
+                    and isinstance(p_orig, (list, tuple))
+                    and len(p_orig) == 3
+                    and isinstance(p_norm, (list, tuple))
+                    and len(p_norm) == 3
+                ):
+                    pn = _unit_vec3(p_norm)
+                    if pn is not None:
+                        plane_dist = abs(
+                            (near_pt[0] - float(p_orig[0])) * pn[0]
+                            + (near_pt[1] - float(p_orig[1])) * pn[1]
+                            + (near_pt[2] - float(p_orig[2])) * pn[2]
+                        )
+                        if plane_dist <= min(tol_mm, 1.0):
+                            on_plane_fallback = True
+                if not on_plane_fallback:
+                    continue
 
         area_score = 0.0
         if want_area_val is not None:
@@ -521,7 +567,8 @@ def match_face_anchor(
                 continue
             area_score = rel * 10.0
 
-        scored.append((dist + area_score, f))
+        base_dist = (plane_dist + 1e-3 * dist) if on_plane_fallback else dist
+        scored.append((base_dist + area_score, f))
 
     if not scored:
         raise CodedError(

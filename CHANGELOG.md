@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented here.
 
+## [1.9.1] — 2026-12-28 · Off-Centroid Planar Face Anchor Matching & `sw_multi_mate_bracket_assembly` L3
+
+A PATCH release enabling exact matching of off-centroid interior planar face
+anchors exported by SolidWorks (`sw_multi_mate_bracket_assembly`: 3 components,
+7 mates across 6 mate types: `lock`, `concentric`, `coincident`, `distance`,
+`parallel`, `perpendicular`) and certifying **`solidworks -> catia: 8/8`** on
+CATIA V5-6R2020 (B30 SP0).
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Official CrossCAD-IR L0–L2 conformance: **38/38**.
+
+### Fixed
+
+* **Off-centroid planar face anchor matching** (`catia_mcp/assembly_refs.py`):
+  * Extended `FACE_INFO_SCRIPT` to call `m.GetPlane p` when
+    `m.GeometryName == 7` (planar face), populating `plane_origin_mm` and
+    `plane_normal` in `_enumerate_part_faces` (preserving backward
+    compatibility for mocks/records without plane metadata).
+  * In `match_face_anchor`, when direct COG distance exceeds `tol_mm`, fall
+    back to strict perpendicular on-plane distance
+    (`plane_dist <= min(tol_mm, 1.0)`) scored as `plane_dist + 1e-3 * dist`
+    so coplanar split faces tiebreak cleanly by COG proximity while
+    out-of-plane points remain rejected with `ANCHOR_UNRESOLVED`.
+
+### Changed
+
+* **`scripts/crosscad_replay_handoff.py`**: bumped default `--server-version`
+  to `"1.9.1"`.
+* **Tests**: added `tests/test_v191_planar_face_anchor_2026_12_28.py`
+  (**5 tests**).
+
+### Verified on CATIA V5-6R2020 (B30 SP0)
+
+* **`handoff/solidworks/sw_multi_mate_bracket_assembly`** (`final_reload`,
+  3 components, 7 mates / 6 types): **`PASS_CORE_STRICT`**, `warnings=[]`,
+  `volume_rel=0.0`, `surface_area_rel=4.24e-9`, `bbox_abs_m=0.0`,
+  `cg_dist_m=2.16e-8 m`, `constraints_count=7`,
+  `poses_mm={'BASE_PLATE.1': [0, 0, 0], 'SPACER_BLOCK.1': [0, 0, 25], 'STOP_BLOCK.1': [35, 0, 15]}`,
+  `DOCS: 0 -> 0`.
+
 ## [1.9.0] — 2026-12-28 · Redline #6 `region_anchors` 2D Filter, STL Chord-Sagitta Audit, Replay Upgrade & Golden Suite 22
 
 A MINOR hardening & debt-paydown release syncing `CrossCAD-IR` to **`b8b604d`**
