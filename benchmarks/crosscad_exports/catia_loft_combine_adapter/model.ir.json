@@ -129,7 +129,8 @@
       "operation": "boss",
       "end": "blind",
       "reversed": false,
-      "depth": 0.035
+      "depth": 0.035,
+      "merge_result": false
     },
     {
       "id": "comb_2",

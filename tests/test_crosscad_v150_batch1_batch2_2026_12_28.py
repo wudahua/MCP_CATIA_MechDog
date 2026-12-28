@@ -237,7 +237,7 @@ def test_lower_loft_and_guard() -> None:
 
 def test_lower_rib_to_catia_stiffener() -> None:
     steps = lower_rib(
-        {"id": "rib1", "sketch": "sk_r", "thickness": 0.004, "mode": "from_side", "symmetric": True},
+        {"id": "rib1", "sketch": "sk_r", "thickness": 0.004, "symmetric": True},
         {},
     )
     assert steps == [{
@@ -248,11 +248,17 @@ def test_lower_rib_to_catia_stiffener() -> None:
             "sketch_name": "sk_r",
             "thickness": 4.0,
             "symmetric": True,
-            "mode": "from_side",
+            "mode": "from_top",
             "name": "rib1",
         },
         "expect": {"delta_volume_sign": "+"},
     }]
+    # Explicit legacy mode still honored
+    steps_legacy = lower_rib(
+        {"id": "rib2", "sketch": "sk_r", "thickness": 0.004, "mode": "from_side"},
+        {},
+    )
+    assert steps_legacy[0]["args"]["mode"] == "from_side"
 
 
 @pytest.mark.parametrize(
@@ -598,6 +604,8 @@ def test_export_batch2_loft_stiffener_and_combine(monkeypatch: pytest.MonkeyPatc
     rib = next(n for n in ir["nodes"] if n["type"] == "rib")
     assert rib["thickness"] == pytest.approx(0.004)
     assert rib["symmetric"] is True
-    assert rib["mode"] == "from_side"
+    assert "mode" not in rib
+    tool_ext = next(n for n in ir["nodes"] if n["type"] == "extrude")
+    assert tool_ext["merge_result"] is False
     comb_node = next(n for n in ir["nodes"] if n["type"] == "combine")
     assert comb_node["combine_type"] == "subtract"

@@ -68,13 +68,17 @@ def _sha256_bytes(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _clean_num(val: float) -> float:
+    return 0.0 if val == 0.0 else val
+
+
 def _catia_pose_to_row_major_m(comps: list[float]) -> list[float]:
     """Convert CATIA column-major 12-tuple (mm) to canonical row-major 13-tuple (m)."""
     c = [float(x) for x in comps]
     return [
-        round(c[0], 9), round(c[3], 9), round(c[6], 9),
-        round(c[1], 9), round(c[4], 9), round(c[7], 9),
-        round(c[2], 9), round(c[5], 9), round(c[8], 9),
+        _clean_num(round(c[0], 9)), _clean_num(round(c[3], 9)), _clean_num(round(c[6], 9)),
+        _clean_num(round(c[1], 9)), _clean_num(round(c[4], 9)), _clean_num(round(c[7], 9)),
+        _clean_num(round(c[2], 9)), _clean_num(round(c[5], 9)), _clean_num(round(c[8], 9)),
         _round_m(mm_to_m(c[9])), _round_m(mm_to_m(c[10])), _round_m(mm_to_m(c[11])),
         1.0,
     ]
@@ -389,6 +393,7 @@ def export_assembly_to_ir(
     nodes = comp_nodes + mate_nodes
     graph: dict[str, Any] = {
         "schema_version": schema_version,
+        "document_type": "assembly",
         "units": "meters",
         "source_cad": "catia",
         "extrude_direction_basis": "sketch_frame",

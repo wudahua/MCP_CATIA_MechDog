@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.6.1
+# MCP_CATIA_MechDog 1.6.2
 
-![version](https://img.shields.io/badge/version-1.6.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.6.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.6.1**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：将装配导出目录对齐官方 `crosscad-ir validate <pkg_dir>` 规范（`assemblies/*.ir.json` + `parts/*.ir.json`），`crosscad_replay_handoff.py` 改为按实际节点生成 `notes`，并在 B30 SP0 原生导出验证 3 套新交接包（`catia_shelled_rib_bracket`、`catia_loft_combine_adapter`、`catia_block_pin_assembly_v16`）；官方 L0–L2 一致性 **38/38** 全绿。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.6.1)
+当前正式版 **1.6.2**（2026-12-28 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,500 行单文件**）：按 `CrossCAD-IR` PR #25 评审意见完成三处源头收口——`exporter.py` 移除非规范 `rib.mode`、为多体 `combine` 工具体补齐标准 `"merge_result": false` 并消除 `-0.0`；`lower_rib` 缺省切至 `from_top`（垂直草图平面向下）；`assembly_exporter.py` 补齐顶层 `"document_type": "assembly"`。三套交接包已于 B30 SP0 重新构建并全部通过 `final_reload` 复验。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.6.2)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

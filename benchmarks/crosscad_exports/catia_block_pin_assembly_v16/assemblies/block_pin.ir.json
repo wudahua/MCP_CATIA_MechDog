@@ -1,5 +1,6 @@
 {
   "schema_version": "crosscad-ir/1.2",
+  "document_type": "assembly",
   "units": "meters",
   "source_cad": "catia",
   "extrude_direction_basis": "sketch_frame",
@@ -102,7 +103,7 @@
           "kind": "face",
           "anchor": {
             "near": [
-              -0.0,
+              0.0,
               0.0,
               0.02
             ],

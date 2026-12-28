@@ -1,20 +1,20 @@
 {
   "source_cad": "catia",
   "units": "meters",
-  "volume_m3": 2.2319079600000003e-05,
-  "surface_area_m2": 0.015299646,
+  "volume_m3": 2.0483079600000003e-05,
+  "surface_area_m2": 0.014183646,
   "center_of_mass_m": [
-    -0.0016658,
-    -3.76e-05,
-    0.0097237
+    0.0,
+    -4.1e-05,
+    0.009318
   ],
   "inertia_com_kg_m2": {
-    "Ixx": 5.59122e-06,
-    "Iyy": 9.988e-06,
-    "Izz": 1.31123e-05,
-    "Ixy": 1.39799e-09,
-    "Ixz": 8.46315e-08,
-    "Iyz": 2.32998e-09,
+    "Ixx": 5.40537e-06,
+    "Iyy": 9.37243e-06,
+    "Izz": 1.23288e-05,
+    "Ixy": 0.0,
+    "Ixz": 0.0,
+    "Iyz": 2.67047e-09,
     "inertia_product_sign": "physics"
   },
   "tight_bbox_m": {

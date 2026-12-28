@@ -99,8 +99,7 @@
       "type": "rib",
       "sketch": "sk_rib",
       "thickness": 0.003,
-      "symmetric": true,
-      "mode": "from_side"
+      "symmetric": true
     },
     {
       "id": "fillet_4",

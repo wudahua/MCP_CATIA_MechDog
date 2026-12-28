@@ -5,11 +5,11 @@
   "schema_version": "crosscad-ir/1.2",
   "source_cad": "catia",
   "entry": "assemblies/block_pin.ir.json",
-  "entry_sha256": "d079fc8cf73ba66234fe28e2cb2c5621a0cd52a556cc888d242002787cc8a903",
+  "entry_sha256": "db1d1fbf217d3df840d764f8554486a65930d2697f0541405a3396b5fd31a3a7",
   "assemblies": [
     {
       "path": "assemblies/block_pin.ir.json",
-      "sha256": "d079fc8cf73ba66234fe28e2cb2c5621a0cd52a556cc888d242002787cc8a903"
+      "sha256": "db1d1fbf217d3df840d764f8554486a65930d2697f0541405a3396b5fd31a3a7"
     }
   ],
   "parts": [

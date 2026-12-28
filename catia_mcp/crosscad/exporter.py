@@ -157,7 +157,8 @@ def _slug_id(raw: str, prefix: str, idx: int, used: set[str]) -> str:
 
 
 def _round_m(val: float) -> float:
-    return round(float(val), 9)
+    out = round(float(val), 9)
+    return 0.0 if out == 0.0 else out
 
 
 def _round_vec_m(vec_mm: list[float] | tuple[float, ...]) -> list[float]:
@@ -166,7 +167,7 @@ def _round_vec_m(vec_mm: list[float] | tuple[float, ...]) -> list[float]:
 
 def _round_dir(vec: list[float] | tuple[float, ...]) -> list[float]:
     n = _norm(vec)
-    return [round(float(x), 9) for x in n]
+    return [_round_m(x) for x in n]
 
 
 def _classify_sketch_ref(origin_m: list[float], xdir: list[float], ydir: list[float]) -> dict[str, Any]:
@@ -490,6 +491,8 @@ def _export_body_shapes(
     spa: Any,
     owner_body: Any,
     ctx: dict[str, Any],
+    *,
+    is_tool_body: bool = False,
 ) -> str | None:
     """Export all shapes of ``owner_body`` into ``ctx['nodes']``, returning the last body node ID."""
     shapes = owner_body.Shapes
@@ -542,6 +545,8 @@ def _export_body_shapes(
             if end in ("blind", "mid_plane"):
                 dim_mm = float(fl.Dimension.Value)
                 ext_node["depth"] = _round_m(mm_to_m(dim_mm * (2.0 if is_sym else 1.0)))
+            if is_tool_body:
+                ext_node["merge_result"] = False
             nodes.append(ext_node)
             catia_name_to_node_id[sh_name] = ext_id
             last_body_node_id = ext_id
@@ -643,14 +648,17 @@ def _export_body_shapes(
                 except Exception:  # noqa: BLE001
                     pass
                 rid = _slug_id(sh_name, "shaft" if vb_type == "Shaft" else "groove", i, used_ids)
-                nodes.append({
+                rev_node: dict[str, Any] = {
                     "id": rid,
                     "type": "revolve",
                     "sketch": sk_id,
                     "operation": "boss" if vb_type == "Shaft" else "cut",
                     "angle": round(deg_to_rad(angle_deg), 9) if angle_deg > 0 else round(2.0 * math.pi, 9),
                     "axis": axis_dict,
-                })
+                }
+                if is_tool_body:
+                    rev_node["merge_result"] = False
+                nodes.append(rev_node)
                 catia_name_to_node_id[sh_name] = rid
                 last_body_node_id = rid
             except Exception as exc:  # noqa: BLE001
@@ -773,13 +781,16 @@ def _export_body_shapes(
                     })
                     continue
                 sw_id = _slug_id(sh_name, "sweep", i, used_ids)
-                nodes.append({
+                sw_node: dict[str, Any] = {
                     "id": sw_id,
                     "type": "sweep",
                     "sketch": sk_id,
                     "path": path_id,
                     "operation": "boss" if vb_type == "Rib" else "cut",
-                })
+                }
+                if is_tool_body:
+                    sw_node["merge_result"] = False
+                nodes.append(sw_node)
                 catia_name_to_node_id[sh_name] = sw_id
                 last_body_node_id = sw_id
             except Exception as exc:  # noqa: BLE001
@@ -805,10 +816,6 @@ def _export_body_shapes(
                 }
                 try:
                     rnode["symmetric"] = bool(sh.IsSymmetric)
-                except Exception:  # noqa: BLE001
-                    pass
-                try:
-                    rnode["mode"] = "from_top" if bool(sh.IsFromTop) else "from_side"
                 except Exception:  # noqa: BLE001
                     pass
                 nodes.append(rnode)
@@ -843,11 +850,14 @@ def _export_body_shapes(
                         })
                         continue
                     lid = _slug_id(sh_name, "loft", i, used_ids)
-                    nodes.append({
+                    loft_node: dict[str, Any] = {
                         "id": lid,
                         "type": "loft",
                         "profiles": sec_ids,
-                    })
+                    }
+                    if is_tool_body:
+                        loft_node["merge_result"] = False
+                    nodes.append(loft_node)
                     catia_name_to_node_id[sh_name] = lid
                     last_body_node_id = lid
                 except Exception as exc:  # noqa: BLE001
@@ -869,7 +879,9 @@ def _export_body_shapes(
                         "message": f"Boolean {vb_type!r} has no preceding body node on main body.",
                     })
                     continue
-                tool_last_id = _export_body_shapes(app, part, spa, tool_body, ctx)
+                tool_last_id = _export_body_shapes(
+                    app, part, spa, tool_body, ctx, is_tool_body=True
+                )
                 if tool_last_id is None:
                     gaps.append({
                         "code": "COMBINE_EMPTY_TOOL_BODY",

@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented here.
 
+## [1.6.2] — 2026-12-28 · CrossCAD-IR PR #25 Review Fixes (`rib`, `merge_result`, `document_type`, `-0.0`)
+
+A PATCH release fixing 3 cross-kernel interoperability items raised in
+`wudahua/CrossCAD-IR#25` review and refreshing all 3 B30 SP0 handoff packages.
+Public tools: **174** (`core`: **82**).
+
+### Fixed
+
+* **Canonical `rib` export & `from_top` default**
+  (`catia_mcp/crosscad/exporter.py`, `catia_mcp/crosscad/lowering/extrude.py`):
+  removed non-canonical `"mode"` from exported `rib` nodes and switched
+  `lower_rib` default to `"from_top"` (CATIA `FromTop` / SW `Normal to Sketch`
+  / Creo `Trajectory Rib`). Rebuilt `catia_shelled_rib_bracket` now produces
+  a vertical rib down to `z=0.003 m` (`V=2.04830796e-5 m³`, `COG_x=0.0`,
+  **`PASS_CORE_STRICT` 6/6 exact `0.0`**).
+* **Multi-body tool body `"merge_result": false`**
+  (`catia_mcp/crosscad/exporter.py`): tags solid-producing nodes inside
+  boolean tool bodies (`extrude`/`revolve`/`sweep`/`loft`) with standard
+  Schema field `"merge_result": false`. Refreshed
+  `catia_loft_combine_adapter` (`pad_1.merge_result=false`, baseline unchanged,
+  **`PASS_CORE_STRICT` 6/6 exact `0.0`**).
+* **Assembly `"document_type": "assembly"` & `-0.0` normalization**
+  (`catia_mcp/crosscad/assembly_exporter.py`, `catia_mcp/crosscad/exporter.py`):
+  emits top-level `"document_type": "assembly"` and normalizes `-0.0` to `0.0`
+  in `_round_m`, `_round_dir`, and `_catia_pose_to_row_major_m`.
+
 ## [1.6.1] — 2026-12-28 · Official `assemblies/*.ir.json` Package Layout, Replay Notes Fix & 3 New Handoff Packages
 
 A PATCH release aligning assembly `crosscad-package/1` output with

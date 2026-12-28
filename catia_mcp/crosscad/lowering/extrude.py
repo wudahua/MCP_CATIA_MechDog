@@ -185,7 +185,7 @@ def lower_rib(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]
         "sketch_name": sk_id,
         "thickness": thk_mm,
         "symmetric": True if node.get("symmetric") is None else bool(node.get("symmetric")),
-        "mode": str(node.get("mode") or "from_side").strip().lower(),
+        "mode": str(node.get("mode") or "from_top").strip().lower(),
         "name": nid,
     }
     if node.get("reversed") is not None:
