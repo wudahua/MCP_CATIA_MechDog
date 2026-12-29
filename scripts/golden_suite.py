@@ -1494,6 +1494,278 @@ def s25_nested_subasm_6dof_probe_and_l4_edit(srv: CATIAMCPServer) -> dict[str, A
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def s26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip(srv: CATIAMCPServer) -> dict[str, Any]:
+    """Verify negative-axis 2D linear_pattern + tangent chamfer export & roundtrip."""
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s26_"))
+    try:
+        ir_doc = {
+            "schema_version": "crosscad-ir/1.3",
+            "profile_version": "1.3.0",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_base",
+                    "type": "sketch",
+                    "ref": {"datum": "front", "offset": 0.0},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.1, "height": 0.06}],
+                },
+                {"id": "pad_base", "type": "extrude", "sketch": "sk_base", "operation": "boss", "end": "blind", "depth": 0.02},
+                {
+                    "id": "sk_pkt",
+                    "type": "sketch",
+                    "ref": {"datum": "front", "offset": 0.02},
+                    "frame": {"origin": [0.0, 0.0, 0.02], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "rectangle", "cx": -0.02, "cy": 0.012, "width": 0.012, "height": 0.01}],
+                },
+                {"id": "pkt_1", "type": "extrude", "sketch": "sk_pkt", "operation": "cut", "end": "blind", "depth": 0.008, "reversed": True},
+                {
+                    "id": "lpat_1",
+                    "type": "linear_pattern",
+                    "feature": "pkt_1",
+                    "direction": "x",
+                    "count": 2,
+                    "spacing": 0.04,
+                    "count2": 2,
+                    "spacing2": 0.02,
+                    "direction2": "-y",
+                },
+                {
+                    "id": "chamfer_1",
+                    "type": "chamfer",
+                    "distance": 0.002,
+                    "edges": [{"near": [0.0, -0.03, 0.02], "length": 0.1}],
+                    "propagate_tangent": True,
+                },
+            ],
+        }
+        orig_cat = os.path.join(tmp_dir, "GoldenS26.CATPart")
+        exp_ir = os.path.join(tmp_dir, "s26_exported.ir.json")
+        r1 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": ir_doc, "verify_mode": "final_reload",
+            "model_name": "GoldenS26", "save_path": orig_cat, "keep_open": True,
+        }))
+        assert r1["ok"] is True, r1
+        orig_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        ov = float(orig_in["volume_mm3"])
+        oa = float(orig_in["area_mm2"])
+
+        er = _unwrap(srv._execute_tool("catia_export_ir", {
+            "output_path": exp_ir, "schema_version": "crosscad-ir/1.3", "include_baseline": True,
+        }))
+        assert er["ok"] is True, er
+        ed = er["data"]
+        assert ed["gaps"] == [], ed["gaps"]
+        assert ed["validation"]["ok"] is True, ed["validation"]
+        nodes = ed["ir"]["nodes"]
+        lpats = [n for n in nodes if n["type"] == "linear_pattern"]
+        chams = [n for n in nodes if n["type"] == "chamfer"]
+        assert lpats and lpats[0].get("direction2") == "-y", lpats
+        assert chams and chams[0].get("propagate_tangent") is True, chams
+        _close_parent_before_child(srv.connection.app)
+
+        rt_cat = os.path.join(tmp_dir, "GoldenS26_RT.CATPart")
+        r2 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir_file": exp_ir, "verify_mode": "final_reload",
+            "model_name": "GoldenS26_RT", "save_path": rt_cat, "keep_open": True,
+        }))
+        assert r2["ok"] is True, r2
+        rt_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        rv = float(rt_in["volume_mm3"])
+        ra = float(rt_in["area_mm2"])
+        vol_rel = abs(rv - ov) / ov
+        area_rel = abs(ra - oa) / oa
+        assert vol_rel < 1e-6, f"vol_rel={vol_rel} ov={ov} rv={rv}"
+        assert area_rel < 1e-6, f"area_rel={area_rel} oa={oa} ra={ra}"
+        return {"vol_mm3": round(rv, 4), "vol_rel_err": vol_rel, "area_rel_err": area_rel}
+    finally:
+        _close_parent_before_child(srv.connection.app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s27_surface_sweep_trim_thicken_mirror_body_roundtrip(srv: CATIAMCPServer) -> dict[str, Any]:
+    """Verify Profile 1.3 surface_sweep+trim_surface+thicken+combine+mirror_body roundtrip."""
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s27_"))
+    try:
+        ir_doc = {
+            "schema_version": "crosscad-ir/1.3",
+            "profile_version": "1.3.0",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_sweep_path",
+                    "type": "sketch",
+                    "ref": {"datum": "front", "offset": 0.0},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "arc_3point", "x1": 0.08, "y1": 0.0, "xm": 0.06928203230275509, "ym": 0.04, "x2": 0.04, "y2": 0.06928203230275509}],
+                },
+                {
+                    "id": "sk_sweep_prof",
+                    "type": "sketch",
+                    "frame": {"origin": [0.08, 0.0, 0.0], "xdir": [0.0, 0.0, 1.0], "ydir": [1.0, 0.0, 0.0]},
+                    "profile": [{"kind": "arc_3point", "x1": -0.015, "y1": 0.0, "xm": 0.0, "ym": 0.002, "x2": 0.015, "y2": 0.0}],
+                },
+                {"id": "surf_visor", "type": "surface_sweep", "sketch": "sk_sweep_prof", "path": "sk_sweep_path"},
+                {
+                    "id": "sk_trim_plane",
+                    "type": "sketch",
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [0.7071067811865476, 0.7071067811865476, 0.0], "ydir": [0.0, 0.0, 1.0]},
+                    "profile": [{"kind": "rectangle", "cx": 0.08, "cy": 0.0, "width": 0.05, "height": 0.05}],
+                },
+                {"id": "surf_trim_plane", "type": "surface_planar", "sketch": "sk_trim_plane"},
+                {
+                    "id": "surf_visor_trim",
+                    "type": "trim_surface",
+                    "surface_bodies": ["surf_visor"],
+                    "trim_tool": "surf_trim_plane",
+                    "keep": True,
+                    "keep_or_remove": "keep",
+                    "mutual": False,
+                    "pick_points": [[0.07575812166592552, 0.031380041453937364, 0.0]],
+                },
+                {"id": "solid_visor_half", "type": "thicken", "surface": "surf_visor_trim", "thickness": 0.002, "side": "both"},
+                {
+                    "id": "sk_arm_boss",
+                    "type": "sketch",
+                    "frame": {"origin": [0.06010407640085655, 0.05656854249492381, 0.0], "xdir": [0.0, 1.0, 0.0], "ydir": [0.0, 0.0, 1.0]},
+                    "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.004, "height": 0.008}],
+                },
+                {"id": "solid_arm_body", "type": "extrude", "sketch": "sk_arm_boss", "operation": "boss", "end": "blind", "depth": 0.044, "reversed": True, "merge_result": False},
+                {"id": "solid_half_union", "type": "combine", "combine_type": "add", "main_body": "solid_visor_half", "tool_bodies": ["solid_arm_body"]},
+                {"id": "solid_full_frame", "type": "mirror_body", "plane": {"datum": "top"}, "bodies": ["solid_half_union"], "merge_solids": True},
+            ],
+        }
+        orig_cat = os.path.join(tmp_dir, "GoldenS27.CATPart")
+        exp_ir = os.path.join(tmp_dir, "s27_exported.ir.json")
+        r1 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": ir_doc, "verify_mode": "final_reload",
+            "model_name": "GoldenS27", "save_path": orig_cat, "keep_open": True,
+        }))
+        assert r1["ok"] is True, r1
+        orig_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        ov = float(orig_in["volume_mm3"])
+        oa = float(orig_in["area_mm2"])
+
+        er = _unwrap(srv._execute_tool("catia_export_ir", {
+            "output_path": exp_ir, "schema_version": "crosscad-ir/1.3", "include_baseline": True,
+        }))
+        assert er["ok"] is True, er
+        ed = er["data"]
+        assert ed["gaps"] == [], ed["gaps"]
+        assert ed["validation"]["ok"] is True, ed["validation"]
+        types = {n["type"] for n in ed["ir"]["nodes"]}
+        for req in ("surface_sweep", "surface_planar", "trim_surface", "thicken", "combine", "mirror_body"):
+            assert req in types, f"Missing {req} in exported types {types}"
+        _close_parent_before_child(srv.connection.app)
+
+        rt_cat = os.path.join(tmp_dir, "GoldenS27_RT.CATPart")
+        r2 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir_file": exp_ir, "verify_mode": "final_reload",
+            "model_name": "GoldenS27_RT", "save_path": rt_cat, "keep_open": True,
+        }))
+        assert r2["ok"] is True, r2
+        rt_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        rv = float(rt_in["volume_mm3"])
+        ra = float(rt_in["area_mm2"])
+        vol_rel = abs(rv - ov) / ov
+        area_rel = abs(ra - oa) / oa
+        assert vol_rel < 1e-5, f"vol_rel={vol_rel} ov={ov} rv={rv}"
+        assert area_rel < 1e-5, f"area_rel={area_rel} oa={oa} ra={ra}"
+        return {"nodes": len(ed["ir"]["nodes"]), "vol_mm3": round(rv, 4), "vol_rel_err": vol_rel, "area_rel_err": area_rel}
+    finally:
+        _close_parent_before_child(srv.connection.app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s28_gsd_3d_associative_sweep_pappus_update(srv: CATIAMCPServer) -> dict[str, Any]:
+    """Verify B30 3D GSD associative sweep tracks arc.Radius 80->90 mm to Pappus precision."""
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s28_"))
+    fpath = os.path.join(tmp_dir, "GoldenS28.CATPart")
+    app = srv.connection.app
+    try:
+        _close_parent_before_child(app)
+        doc = app.Documents.Add("Part")
+        doc.Activate()
+        part = doc.Part
+        hsf = part.HybridShapeFactory
+        hb = part.HybridBodies.Add()
+        hb.Name = "A5_Exact"
+        xy = part.OriginElements.PlaneXY
+        c_pt = hsf.AddNewPointCoord(0.0, 0.0, 0.0)
+        hb.AppendHybridShape(c_pt)
+        arc = hsf.AddNewCircleCtrRadWithAngles(
+            part.CreateReferenceFromObject(c_pt),
+            part.CreateReferenceFromObject(xy),
+            False, 80.0, 0.0, 60.0,
+        )
+        arc.Name = "PathArc"
+        hb.AppendHybridShape(arc)
+        pt0 = hsf.AddNewPointOnCurveFromPercent(part.CreateReferenceFromObject(arc), 0.0, False)
+        pt45 = hsf.AddNewPointOnCurveFromPercent(part.CreateReferenceFromObject(arc), 0.75, False)
+        hb.AppendHybridShape(pt0)
+        hb.AppendHybridShape(pt45)
+        pln0 = hsf.AddNewPlaneNormal(part.CreateReferenceFromObject(arc), part.CreateReferenceFromObject(pt0))
+        pln45 = hsf.AddNewPlaneNormal(part.CreateReferenceFromObject(arc), part.CreateReferenceFromObject(pt45))
+        hb.AppendHybridShape(pln0)
+        hb.AppendHybridShape(pln45)
+        part.Update()
+
+        p1 = hsf.AddNewPointOnPlaneWithReference(part.CreateReferenceFromObject(pln0), part.CreateReferenceFromObject(pt0), 0.0, -15.0)
+        pm = hsf.AddNewPointOnPlaneWithReference(part.CreateReferenceFromObject(pln0), part.CreateReferenceFromObject(pt0), -2.0, 0.0)
+        p2 = hsf.AddNewPointOnPlaneWithReference(part.CreateReferenceFromObject(pln0), part.CreateReferenceFromObject(pt0), 0.0, 15.0)
+        for p in (p1, pm, p2):
+            hb.AppendHybridShape(p)
+        prof3d = hsf.AddNewCircle3Points(
+            part.CreateReferenceFromObject(p1),
+            part.CreateReferenceFromObject(pm),
+            part.CreateReferenceFromObject(p2),
+        )
+        prof3d.SetLimitation(0)
+        hb.AppendHybridShape(prof3d)
+        part.Update()
+
+        sw = hsf.AddNewSweepExplicit(part.CreateReferenceFromObject(prof3d), part.CreateReferenceFromObject(arc))
+        sw.Name = "AssocVisor60"
+        hb.AppendHybridShape(sw)
+        part.Update()
+        sp = hsf.AddNewHybridSplit(part.CreateReferenceFromObject(sw), part.CreateReferenceFromObject(pln45), 1)
+        sp.Name = "AssocVisor45"
+        hb.AppendHybridShape(sp)
+        part.Update()
+
+        spa = doc.GetWorkbench("SPAWorkbench")
+        a60_80 = float(spa.GetMeasurable(part.CreateReferenceFromObject(sw)).Area)
+        a45_80 = float(spa.GetMeasurable(part.CreateReferenceFromObject(sp)).Area)
+        if abs(a45_80 - 0.25 * a60_80) < 1e-5:
+            sp.Orientation = -1
+            part.Update()
+            a45_80 = float(spa.GetMeasurable(part.CreateReferenceFromObject(sp)).Area)
+        assert abs(a60_80 - 0.0025852887959513116) < 1e-9, a60_80
+        assert abs(a45_80 - 0.001938966596963484) < 1e-9, a45_80
+
+        arc.Radius.Value = 90.0
+        part.Update()
+        doc.SaveAs(fpath)
+        _close_parent_before_child(app)
+
+        doc2 = app.Documents.Open(fpath)
+        doc2.Activate()
+        p2_doc = doc2.Part
+        spa2 = doc2.GetWorkbench("SPAWorkbench")
+        sw2 = p2_doc.FindObjectByName("AssocVisor60")
+        sp2 = p2_doc.FindObjectByName("AssocVisor45")
+        a60_90 = float(spa2.GetMeasurable(p2_doc.CreateReferenceFromObject(sw2)).Area)
+        a45_90 = float(spa2.GetMeasurable(p2_doc.CreateReferenceFromObject(sp2)).Area)
+        assert abs(a60_90 - 0.002903158291616425) < 1e-9, a60_90
+        assert abs(a45_90 - 0.0021773687187123187) < 1e-9, a45_90
+        return {"a60_80_m2": a60_80, "a60_90_m2": a60_90, "a45_90_m2": a45_90}
+    finally:
+        _close_parent_before_child(app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _close_parent_before_child(app: Any) -> None:
     """Close CATIA documents parent-first (active .CATProduct, then ascending .CATProduct, then .CATPart)."""
     for _ in range(64):
@@ -1559,6 +1831,9 @@ SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("23_l4_cold_start_atomic_batch_and_conflict_guard", s23_l4_cold_start_atomic_batch_and_conflict_guard),
     ("24_nonrect_surface_planar_offset_and_export_roundtrip", s24_nonrect_surface_planar_offset_and_export_roundtrip),
     ("25_nested_subasm_6dof_probe_and_l4_edit", s25_nested_subasm_6dof_probe_and_l4_edit),
+    ("26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip", s26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip),
+    ("27_surface_sweep_trim_thicken_mirror_body_roundtrip", s27_surface_sweep_trim_thicken_mirror_body_roundtrip),
+    ("28_gsd_3d_associative_sweep_pappus_update", s28_gsd_3d_associative_sweep_pappus_update),
 ]
 
 

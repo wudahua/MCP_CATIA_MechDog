@@ -70,6 +70,8 @@ def _capture_golden_irs() -> list[tuple[str, dict]]:
         ("s20", gs.s20_crosscad_region_anchors_2d_roundtrip),
         ("s24", gs.s24_nonrect_surface_planar_offset_and_export_roundtrip),
         ("s25", gs.s25_nested_subasm_6dof_probe_and_l4_edit),
+        ("s26", gs.s26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip),
+        ("s27", gs.s27_surface_sweep_trim_thicken_mirror_body_roundtrip),
     ):
         srv = types.SimpleNamespace(connection=_FakeConn(), _execute_tool=_intercept(label))
         with pytest.raises(_CaptureStop):
@@ -80,8 +82,8 @@ def _capture_golden_irs() -> list[tuple[str, dict]]:
 def test_all_embedded_golden_suite_irs_validate_and_compile() -> None:
     captured = _capture_golden_irs()
     labels = [lbl for lbl, _ in captured]
-    # s19 (block, sub, top) + s20 + s24 + s25 (block, sub, top) = 8 IR payloads
-    assert len(captured) == 8, f"Expected 8 captured IRs, got {labels}"
+    # s19 (block, sub, top) + s20 + s24 + s25 (block, sub, top) + s26 + s27 = 10 IR payloads
+    assert len(captured) == 10, f"Expected 10 captured IRs, got {labels}"
     for label, ir_doc in captured:
         rep = cx_validate(ir_doc)
         assert rep.ok is True and rep.errors == [], f"{label} validate failed: {rep.errors}"

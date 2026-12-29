@@ -50,13 +50,15 @@ from catia_mcp.tools.gsd.helpers import (
     _probe_points,
 )
 from catia_mcp.tools.gsd.wireframe import GSDWireframeMixin
-from catia_mcp.tools.gsd.sweeps_and_engrave import GSDSweepsMixin
+from catia_mcp.tools.gsd.sweeps import GSDSweepsMixin
+from catia_mcp.tools.gsd.engrave import GSDEngraveMixin
 from catia_mcp.tools.gsd.surfaces_and_ops import GSDSurfacesMixin
 
 
 class GSDTools(
     GSDWireframeMixin,
     GSDSweepsMixin,
+    GSDEngraveMixin,
     GSDSurfacesMixin,
 ):
     """Tools for Generative Shape Design (wireframe & surface) in CATIA V5."""

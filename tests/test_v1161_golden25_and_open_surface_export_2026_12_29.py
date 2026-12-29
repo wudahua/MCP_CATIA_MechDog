@@ -25,13 +25,14 @@ def _load_golden():
 
 def test_golden_suite_has_25_scenarios() -> None:
     gs = _load_golden()
-    assert len(gs.SCENARIOS) == 25
+    assert len(gs.SCENARIOS) >= 25
     names = [nm for nm, _fn in gs.SCENARIOS]
-    assert names[-3:] == [
+    for req in (
         "23_l4_cold_start_atomic_batch_and_conflict_guard",
         "24_nonrect_surface_planar_offset_and_export_roundtrip",
         "25_nested_subasm_6dof_probe_and_l4_edit",
-    ]
+    ):
+        assert req in names
 
 
 def test_build_open_surface_offset_node_sign() -> None:
