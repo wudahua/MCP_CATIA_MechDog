@@ -2,6 +2,42 @@
 
 All notable changes to this project are documented here.
 
+## [1.14.0] — 2026-12-29 · Formal `catia_probe_assembly_dofs` & `catia_l4_edit_parameter` Tools
+
+A MINOR release promoting the two core runtime primitives battle-tested across
+CrossCAD-IR Phase 3 Pilots #0–#3 (23/23 live B30 SP0 `crosscad-edit-trial/0`
+receipts) into formal MCP tools. Public tools: **176** (`core`: **83**,
+`Assembly`: **20**, `Measurement`: **10**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**.
+
+### Added
+
+* **`catia_probe_assembly_dofs`
+  ([dof_probe.py](catia_mcp/tools/assembly/dof_probe.py),
+  [assembly/__init__.py](catia_mcp/tools/assembly/__init__.py))**:
+  * Runs a live 6-DOF perturbation probe (`translation_x/y/z`,
+    `rotation_x/y/z`) via VBScript `GetComponents`/`SetComponents`/`Move.Apply`
+    (avoiding late-bound `pywin32` ByRef array marshaling drops).
+  * Optionally suppresses one named constraint (or unique substring), reports
+    `free_dofs`, `locked_dofs`, per-DOF deltas, and restores both constraint
+    activation and initial pose in `finally`.
+* **`catia_l4_edit_parameter`
+  ([l4_edit.py](catia_mcp/tools/measurement/l4_edit.py),
+  [measurement/__init__.py](catia_mcp/tools/measurement/__init__.py),
+  [_schemas/measurement.py](catia_mcp/tools/_schemas/measurement.py))**:
+  * Guarded L4 in-place editor for CATPart parameters and CATProduct
+    constraint dimensions.
+  * Enforces pre-write stop-write guards (`NotFound`, `MultipleCandidates`,
+    `ConflictingIdentities` vs `expected_before`) with `write_called=false`,
+    discards dirty documents on regen failure (`previous_file_preserved`),
+    optionally executes save/close/reopen reload verification with SHA-256 +
+    inertia readback, and flags `L4_STALE_REGEN` or `L4_SILENT_LOSS`.
+* **Unit Tests
+  ([test_v1140_dof_probe_and_l4_edit_tools_2026_12_29.py](tests/test_v1140_dof_probe_and_l4_edit_tools_2026_12_29.py))**:
+  * Offline coverage for pure perturbation/classification helpers, L4
+    preflight stop-write guards, mock COM execution/restore paths, and profile
+    boundaries.
+
 ## [1.13.1] — 2026-12-29 · Pilot #1/#2 Associativity, Mirror Fusion & Chamfer Tangent Propagation
 
 A PATCH release addressing real live CATIA V5-6R2020 (B30 SP0) associativity

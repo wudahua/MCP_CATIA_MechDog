@@ -26,6 +26,7 @@ from catia_mcp.results import (
 from catia_mcp.tools.assembly.audit import AssemblyAuditMixin
 from catia_mcp.tools.assembly.components import AssemblyComponentsMixin
 from catia_mcp.tools.assembly.constraints import AssemblyConstraintsMixin
+from catia_mcp.tools.assembly.dof_probe import AssemblyDofProbeMixin
 from catia_mcp.tools.assembly.helpers import (
     POSES_SCRIPT,
     POSITION_SCRIPT,
@@ -43,6 +44,7 @@ class AssemblyTools(
     AssemblyConstraintsMixin,
     AssemblyPlacementMixin,
     AssemblyAuditMixin,
+    AssemblyDofProbeMixin,
 ):
     """Manages CATIA V5 Product/Assembly operations."""
 
@@ -1051,6 +1053,61 @@ class AssemblyTools(
                     "required": [],
                 },
             },
+            {
+                "name": "catia_probe_assembly_dofs",
+                "description": (
+                    "Run a live 6-DOF perturbation probe (translation X/Y/Z and "
+                    "rotation X/Y/Z) on an assembly component via VBScript "
+                    "GetComponents/SetComponents/Move.Apply. Optionally "
+                    "suppresses one named constraint during the probe and "
+                    "restores both constraint activation and initial pose in "
+                    "finally. Reports free_dofs, locked_dofs, per-DOF deltas, "
+                    "and reset_max_err_mm."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "component_name": {
+                            "type": "string",
+                            "description": "Instance Name or PartNumber of the component to probe.",
+                        },
+                        "suppress_constraint": {
+                            "type": "string",
+                            "description": "Optional constraint name (or unique substring) to deactivate during the probe.",
+                        },
+                        "translation_mm": {
+                            "type": "number",
+                            "default": 10.0,
+                            "exclusiveMinimum": 0,
+                            "description": "Translation perturbation step in mm.",
+                        },
+                        "rotation_deg": {
+                            "type": "number",
+                            "default": 10.0,
+                            "exclusiveMinimum": 0,
+                            "description": "Rotation perturbation step in degrees.",
+                        },
+                        "translation_tol_mm": {
+                            "type": "number",
+                            "default": 1.0,
+                            "exclusiveMinimum": 0,
+                            "description": "Minimum post-update displacement (mm) to classify a translation DOF as free.",
+                        },
+                        "rotation_tol_deg": {
+                            "type": "number",
+                            "default": 1.0,
+                            "exclusiveMinimum": 0,
+                            "description": "Minimum post-update angle (deg) to classify a rotation DOF as free.",
+                        },
+                        "restore": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Restore suppressed constraint and initial pose after probing (default true).",
+                        },
+                    },
+                    "required": ["component_name"],
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
@@ -1098,6 +1155,8 @@ class AssemblyTools(
                 return self._freeze_assembly(arguments)
             case "catia_assembly_audit":
                 return self._assembly_audit(arguments)
+            case "catia_probe_assembly_dofs":
+                return self._probe_assembly_dofs(arguments)
             case _:
                 raise ArgumentRejected(f"Unknown assembly tool: {tool_name}")
 

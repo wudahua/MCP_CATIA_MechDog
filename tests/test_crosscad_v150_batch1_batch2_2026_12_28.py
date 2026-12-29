@@ -32,8 +32,8 @@ def test_stiffener_registration_and_counts() -> None:
     core = CATIAMCPServer(profile="core")
     assert "catia_stiffener" in full._tool_router
     assert "catia_stiffener" in core._tool_router
-    assert len(full._tool_router) == 174
-    assert len(core._tool_router) == 82
+    assert len(full._tool_router) == 176
+    assert len(core._tool_router) == 83
     assert len(full.part_design_tools.get_tool_definitions()) == 34
 
     schema = next(

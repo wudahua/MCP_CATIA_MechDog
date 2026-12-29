@@ -90,13 +90,13 @@ def test_resources_spec_read_and_unknown_rejection() -> None:
         "catia://server/capabilities",
         version=__version__,
         profile="full",
-        tool_count=174,
-        profiles_summary={"full": {"tool_count": 174, "modules": []}},
+        tool_count=176,
+        profiles_summary={"full": {"tool_count": 176, "modules": []}},
     )
     assert caps_mime == "application/json"
     caps = json.loads(caps_text)
     assert caps["version"] == __version__
-    assert caps["tool_count"] == 174
+    assert caps["tool_count"] == 176
     assert caps["bidirectional_crosscad_ir"] == {"part": True, "assembly": True}
 
     for uri in uris:
@@ -104,21 +104,21 @@ def test_resources_spec_read_and_unknown_rejection() -> None:
             uri,
             version=__version__,
             profile="full",
-            tool_count=174,
-            profiles_summary={"full": {"tool_count": 174, "modules": []}},
+            tool_count=176,
+            profiles_summary={"full": {"tool_count": 176, "modules": []}},
         )
         assert text.strip()
         if mime == "application/json":
             json.loads(text)
 
     with pytest.raises(ArgumentRejected) as exc:
-        read_resource_content("catia://unknown/item", version=__version__, profile="full", tool_count=174)
+        read_resource_content("catia://unknown/item", version=__version__, profile="full", tool_count=176)
     assert exc.value.code == "UNKNOWN_RESOURCE"
 
 
 def test_server_registers_prompts_and_resources_handlers() -> None:
     srv = CATIAMCPServer(profile="full")
-    assert len(srv._tool_router) == 174
+    assert len(srv._tool_router) == 176
     handlers = srv.server.request_handlers
     assert types.ListPromptsRequest in handlers
     assert types.GetPromptRequest in handlers
@@ -139,8 +139,8 @@ def test_server_registers_prompts_and_resources_handlers() -> None:
         )
         assert len(rr.root.contents) == 1
         prof = json.loads(rr.root.contents[0].text)
-        assert prof["full"]["tool_count"] == 174
-        assert prof["core"]["tool_count"] == 82
+        assert prof["full"]["tool_count"] == 176
+        assert prof["core"]["tool_count"] == 83
         assert isinstance(ReadResourceContents(content="ok", mime_type="text/plain"), ReadResourceContents)
 
     asyncio.run(_exercise())

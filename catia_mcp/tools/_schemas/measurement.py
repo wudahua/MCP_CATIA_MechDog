@@ -865,4 +865,83 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                 "required": [],
             },
         },
+        {
+            "name": "catia_l4_edit_parameter",
+            "description": (
+                "Guarded L4 in-place edit for a CATPart parameter or "
+                "CATProduct constraint dimension. Enforces pre-write guards "
+                "(NotFound, MultipleCandidates, ConflictingIdentities against "
+                "expected_before) with write_called=false, isolates failed "
+                "regenerations without overwriting the disk file, optionally "
+                "saves/closes/reopens for post-reload readback + inertia + "
+                "SHA-256 verification, and flags stale volume or silent loss."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Exact parameter or constraint name (mutually complementary with pattern).",
+                    },
+                    "pattern": {
+                        "type": "string",
+                        "description": "Case-insensitive regex/substring selector for parameter or constraint name.",
+                    },
+                    "value": {
+                        "type": "number",
+                        "description": "Target numeric value in native CATIA units (mm, deg, or count).",
+                    },
+                    "target_kind": {
+                        "type": "string",
+                        "enum": ["part_parameter", "assembly_constraint"],
+                        "default": "part_parameter",
+                        "description": "Whether to target a Part parameter or an assembly constraint Dimension.",
+                    },
+                    "expected_before": {
+                        "type": "number",
+                        "description": "Optional expected current value; mismatch refuses before writing (L4_CONFLICTING_IDENTITIES).",
+                    },
+                    "before_tol": {
+                        "type": "number",
+                        "default": 0.001,
+                        "minimum": 0,
+                        "description": "Tolerance for expected_before comparison.",
+                    },
+                    "allow_multiple": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Allow synchronized multi-parameter edits when pattern matches >1 target.",
+                    },
+                    "verify_reload": {
+                        "type": "boolean",
+                        "description": "Save, close, reopen, and verify post-reload state + SHA-256 (defaults true when file exists on disk).",
+                    },
+                    "file_path": {
+                        "type": "string",
+                        "description": "Optional save path for reload verification (defaults to active document FullName).",
+                    },
+                    "discard_on_fail": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Close dirty document without saving when regeneration fails to preserve the on-disk file.",
+                    },
+                    "expect_volume_change": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Flag L4_STALE_REGEN if post-reload part volume stays unchanged.",
+                    },
+                    "expected_volume_mm3": {
+                        "type": "number",
+                        "description": "Optional expected post-reload part volume (mm3) for silent-loss detection.",
+                    },
+                    "volume_tol_mm3": {
+                        "type": "number",
+                        "default": 1.0,
+                        "minimum": 0,
+                        "description": "Tolerance (mm3) for expected_volume_mm3 comparison.",
+                    },
+                },
+                "required": ["value"],
+            },
+        },
     ]
