@@ -2,6 +2,85 @@
 
 All notable changes to this project are documented here.
 
+## [1.18.0] — 2026-12-29 · Surface/Thicken/`mirror_body` IR Export, Single-Arc Radius Parameterization & Zero-Error Roundtrip
+
+A MINOR release adding Profile 1.3 surface/thicken/`mirror_body` export with
+Extract-wrapped Sketch sweeps for B30 COM readback, consolidating the
+`202e81f` single-arc radius parameterization and `RectPattern`/`Chamfer`
+export roundtrip fixes, and delivering empirical `RFC-003` (`A2`/`A5`) B30 SP0
+findings to `CrossCAD-IR#73`. Public tools: **177** (`core`: **84**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. Max single source file:
+`2,974` lines (`catia_mcp/tools/gsd/sweeps_and_engrave.py`, `< 3,000`).
+
+### Added
+
+* **Profile 1.3 Surface / Thicken / `mirror_body` Export
+  (`catia_mcp/crosscad/exporter.py`)**:
+  * Added recursive `_export_gsd_surface_node` supporting
+    `HybridShapeSweepExplicit` → `surface_sweep` (reads `Profile` and
+    `FirstGuideCrv`, never accesses optional second guide which throws
+    `-2147418113` on B30), `HybridShapePlane*` → `surface_planar`,
+    `HybridShapeSplit` → `trim_surface` (or `surface_planar` for Sketch
+    cutters), `HybridShapeExtrude` → `surface_planar`, and
+    `HybridShapeOffset` → `surface_offset`.
+  * Added `ThickSurface` → `thicken` export via `_classify_thick_surface_sides`
+    (`D6` symmetric `both`, `side1`/`side2` with `OffsetSide`, explicit GAPs
+    for asymmetric or zero thickness).
+  * Added whole-body `mirror_body` export at `crosscad-ir/1.3` via
+    `_build_mirror_export_node` (preserving legacy `mirror` at `1.0`–`1.2`).
+  * Added `_unwrap_extract_to_sketch` so `HybridShapeExtract`-wrapped Sketch
+    refs unwrap cleanly back to their source `Sketch` nodes.
+  * Added `tests/test_v1180_surface_thicken_export_2026_12_29.py` (5 tests).
+* **Extract-Wrapped Sketch Sweeps
+  (`catia_mcp/tools/gsd/sweeps_and_engrave.py`)**:
+  * Wrapped `Sketch` profile/guide inputs in `AddNewExtract` inside
+    `catia_gsd_sweep` (with cleanup before the multi-segment wire fallback)
+    because CATIA V5 R30 Automation throws `E_NOINTERFACE` (`-2147467262`) on
+    `.Profile`/`.FirstGuideCrv` when sweeping raw `Sketch` references.
+* **Single-Arc `arc_3point` Radius Parameterization & `r2_01` Fixes
+  (`202e81f`)**:
+  * `catia_mcp/crosscad/lowering/sketch.py`: single non-construction
+    `arc_3point` sketches emit `constrain_radius=True` (`r2_04`
+    `sk_sweep_path` L4-editable `80.0 → 90.0 mm`).
+  * `catia_mcp/crosscad/exporter.py`: fixed `RectPattern` orientation sign
+    (`FirstOrientation`/`SecondOrientation`) and `Chamfer` tangency
+    propagation (`PartTypeLib.tlb`: `0=catTangencyChamfer, 1=catMinimalChamfer`).
+  * `catia_mcp/crosscad/assembly_exporter.py`: explicit
+    `ArgumentRejected(BAD_ARGUMENT)` when passing a directory without
+    `format="package"`.
+  * Added `tests/test_v1173_arc_constrain_and_export_roundtrip_2026_12_29.py`
+    (4 tests).
+
+### Verified
+
+* **Live CATIA V5-6R2020 (B30 SP0) Roundtrips (`CATIA_OPEN_DOCS = 0`)**:
+  * `r2_01_twin_cavity_housing` (23 nodes, `gaps=0`): **`VOL_DELTA_MM3 = 0.0`**,
+    **`AREA_DELTA_MM2 = 0.0`** (`0.00040146537920000006 m³`).
+  * `r2_04_curved_frame_probe` (13 nodes: `5 sketch + 1 surface_sweep + 1
+    surface_planar + 1 trim_surface + 1 thicken + 2 extrude + 1 combine + 1
+    mirror_body`, `gaps=0`, `warnings=0`): `final_reload`
+    **`PASS_CORE_STRICT`**, `ΔV = -0.0012 mm³` (**`7.11e-8`**),
+    `ΔA = -0.0017 mm²` (**`1.59e-7`**).
+  * `surface_offset_open_v13`: `0 GAP`, 3 nodes, `validate_ok=True`,
+    `has_open_baseline=True`.
+* **`RFC-003` Empirical Probes Posted to `CrossCAD-IR#73`**
+  ([comment-8191003438](https://github.com/wudahua/CrossCAD-IR/issues/73#issuecomment-8191003438)):
+  * `A2` cosmetic threads (M10×1.5, Ø8.5×15): `ThreadingMode=0`,
+    `ThreadDiameter=10.0 mm`, `ThreadPitch=1.5 mm`, `ThreadDepth=12.0 mm`,
+    post-reload `ΔV = 0.0 mm³`, `ΔA = 0.0 mm²`.
+  * `A5` 3D GSD associative sweep (`AddNewPointOnPlaneWithReference` +
+    `AddNewCircle3Points(SetLimitation(0))` + `AddNewPolyline`): `R 80 → 90 mm`
+    gives 15-digit exact Pappus areas (`0.002585288795951 →
+    0.002903158291616 m²` and `0.001938966596964 → 0.002177368718712 m²`,
+    `ΔV = +953.608 mm³`, `bodies = 1`).
+* Offline pytest (`3,396` collected, `0` failed):
+  * Clean checkout without external `CrossCAD-IR` checkout: **`3,386 passed,
+    10 skipped`**.
+  * Dev workspace with sibling `CrossCAD-IR` checkout (without
+    `MECHDOG_SPEC_PATH`): **`3,395 passed, 1 skipped`**.
+* Smoke check: `python tests/test_server.py` → **`ALL TESTS PASSED — 177 tools ready`**.
+* CrossCAD-IR `v1.3.2` conformance: **`L1 48/48`**, **`L2 48/48`**.
+
 ## [1.17.2] — 2026-12-29 · Profile 1.3 `mirror_body`, Test-Accounting & Path-Sanitization Guards, `server_info` Semantics
 
 A PATCH release shipping Profile 1.3 `mirror_body` lowering (used for

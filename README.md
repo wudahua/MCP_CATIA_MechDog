@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.17.2
+# MCP_CATIA_MechDog 1.18.0
 
-![version](https://img.shields.io/badge/version-1.17.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.18.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.17.2**（2026-12-29 PATCH，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：新增 Profile 1.3 `mirror_body` 降级并完成 CrossCAD-IR Phase 4 路线 2 Batch 1（`r2_01`–`r2_04`，PR #76，`8/10 task_satisfied` / `2/10 explicitly_unsupported`）；完整闭环 `v1.17.0` 验收报告全部条目（修正 README/CHANGELOG 测试口径并新增测试统计文档守卫、清理 `scripts/b30_*`/`examples/`/`benchmarks/` 全部残留私有盘符路径并新增路径守卫、为 `catia_server_info.crosscad` 补齐 `conformance_level_source` 与 `offline_adapter_levels`）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.17.2)
+当前正式版 **1.18.0**（2026-12-29 MINOR，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：新增 Profile 1.3 曲面/加厚/整体验证镜像导出（`surface_sweep`、`surface_planar`、`trim_surface`、`surface_offset`、`thicken`、`mirror_body`），并通过 `AddNewExtract` 包装草图扫掠 + 导出解包打通 **`r2_04` 13 节点 0-GAP 往返（`ΔV = 7.11e-8`）**；合并包含单 `arc_3point` 半径参数化与 `RectPattern` / `Chamfer` 导出修复（**`r2_01` 往返误差 `0.0`**），以及 `RFC-003` B30 SP0 `A2`/`A5` 实机标定（已同步至 CrossCAD-IR#73）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.18.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

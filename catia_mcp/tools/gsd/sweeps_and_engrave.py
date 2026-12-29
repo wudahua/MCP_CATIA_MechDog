@@ -617,6 +617,27 @@ class GSDSweepsMixin:
         except Exception:  # noqa: BLE001
             pass
 
+    def _extract_sketch_ref_if_needed(self, name: str, ref: Any, created: list[Any]) -> Any:
+        ext = None
+        part = None
+        try:
+            part = self.conn.get_active_part() if hasattr(self.conn, "get_active_part") else None
+            factory = self._factory()
+            if part is None or not hasattr(factory, "AddNewExtract"):
+                return ref
+            obj = part.FindObjectByName(str(name))
+            if not hasattr(obj, "GeometricElements"):
+                return ref
+            ext = factory.AddNewExtract(ref)
+            self._get_geoset().AppendHybridShape(ext)
+            part.UpdateObject(ext)
+            created.append(ext)
+            return part.CreateReferenceFromObject(ext)
+        except Exception:  # noqa: BLE001
+            if ext is not None and part is not None:
+                self._cleanup_created_shapes(part, [ext])
+            return ref
+
     def _sweep(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
         guide_ref = self._ref(args["guide"])
@@ -630,7 +651,10 @@ class GSDSweepsMixin:
                 f"Circular swept surface created: radius {r_mm:g} mm along guide '{args['guide']}'.",
             )
         profile_ref = self._ref(args["profile"])
-        sweep = self._factory().AddNewSweepExplicit(profile_ref, guide_ref)
+        extract_helpers: list[Any] = []
+        eff_profile = self._extract_sketch_ref_if_needed(args["profile"], profile_ref, extract_helpers)
+        eff_guide = self._extract_sketch_ref_if_needed(args["guide"], guide_ref, extract_helpers)
+        sweep = self._factory().AddNewSweepExplicit(eff_profile, eff_guide)
         try:
             return self._finish(
                 sweep, args.get("name"),
@@ -644,6 +668,7 @@ class GSDSweepsMixin:
             if hasattr(self.conn, "get_active_part"):
                 try:
                     part = self.conn.get_active_part()
+                    self._cleanup_created_shapes(part, extract_helpers)
                     geoset = self._get_geoset()
                     joined_ref, created_helpers = self._build_joined_wire_from_sketch(
                         part, geoset, str(args["guide"])

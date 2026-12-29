@@ -687,7 +687,56 @@ def _export_sketch_node(
         "profile": entities,
     })
     ctx["sketch_name_to_id"][sk_name] = sk_id
+    ctx.setdefault("sketch_frames", {})[sk_id] = {
+        "origin": origin_m,
+        "xdir": xdir,
+        "ydir": ydir,
+    }
     return sk_id, None
+
+
+def _classify_thick_surface_sides(
+    top_mm: float,
+    bot_mm: float,
+    off_side: int,
+) -> tuple[str | None, float, str | None]:
+    """Map CATIA ``ThickSurface`` offsets (mm) and ``OffsetSide`` to Profile 1.3 ``thicken``."""
+    top = float(top_mm)
+    bot = float(bot_mm)
+    has_top = top > 1e-6
+    has_bot = bot > 1e-6
+    if has_top and has_bot:
+        if abs(top - bot) <= 1e-4:
+            return "both", top, None
+        return None, 0.0, "THICK_SURFACE_ASYMMETRIC_UNSUPPORTED"
+    if has_top:
+        return ("side1" if int(off_side) == 0 else "side2"), top, None
+    if has_bot:
+        return ("side2" if int(off_side) == 0 else "side1"), bot, None
+    return None, 0.0, "THICK_SURFACE_ZERO_THICKNESS"
+
+
+def _build_mirror_export_node(
+    mid: str,
+    plane_datum: str,
+    earlier_ids: list[str],
+    schema_version: str,
+) -> dict[str, Any]:
+    """Build Profile 1.3 ``mirror_body`` or legacy ``mirror`` node for whole-body CATIA Mirror."""
+    if str(schema_version) == "crosscad-ir/1.3" and earlier_ids:
+        return {
+            "id": mid,
+            "type": "mirror_body",
+            "plane": {"datum": plane_datum},
+            "bodies": [earlier_ids[-1]],
+            "merge_solids": True,
+        }
+    return {
+        "id": mid,
+        "type": "mirror",
+        "plane": plane_datum,
+        "features": [earlier_ids[-1]] if earlier_ids else [],
+    }
 
 
 def _find_loft_hybridshape(body: Any, sh_name: str) -> Any | None:
@@ -1126,6 +1175,7 @@ def _export_body_shapes(
                     "combine_type": _BOOLEAN_TYPE_MAP[vb_type],
                 })
                 catia_name_to_node_id[sh_name] = cid
+                last_body_node_id = cid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "COMBINE_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
@@ -1233,14 +1283,15 @@ def _export_body_shapes(
                         plane_datum = "top"
                 mid = _slug_id(sh_name, "mirror", i, used_ids)
                 earlier_ids = list(catia_name_to_node_id.values())
-                mirror_node: dict[str, Any] = {
-                    "id": mid,
-                    "type": "mirror",
-                    "plane": plane_datum,
-                    "features": [earlier_ids[-1]] if earlier_ids else [],
-                }
+                mirror_node = _build_mirror_export_node(
+                    mid,
+                    plane_datum,
+                    earlier_ids,
+                    str(ctx.get("schema_version") or "crosscad-ir/1.1"),
+                )
                 nodes.append(mirror_node)
                 catia_name_to_node_id[sh_name] = mid
+                last_body_node_id = mid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "MIRROR_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
@@ -1352,6 +1403,52 @@ def _export_body_shapes(
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "DRAFT_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
+        elif vb_type == "ThickSurface":
+            try:
+                surf_ref = sh.Surface
+                surf_name = str(
+                    getattr(surf_ref, "DisplayName", None)
+                    or getattr(surf_ref, "Name", None)
+                    or ""
+                ).strip()
+                surf_hs = _find_hybrid_shape_by_name(part, surf_name)
+                if surf_hs is None:
+                    gaps.append({
+                        "code": "THICK_SURFACE_SOURCE_NOT_FOUND",
+                        "feature": sh_name,
+                        "message": f"ThickSurface source surface {surf_name!r} was not found in HybridBodies.",
+                    })
+                    continue
+                surf_id = _export_gsd_surface_node(app, part, spa, surf_hs, ctx)
+                if surf_id is None:
+                    continue
+                top_mm = float(sh.TopOffset.Value)
+                bot_mm = float(sh.BotOffset.Value)
+                off_side = int(getattr(sh, "OffsetSide", 0))
+                side, t_mm, err_code = _classify_thick_surface_sides(top_mm, bot_mm, off_side)
+                if err_code is not None or side is None:
+                    gaps.append({
+                        "code": err_code or "THICK_SURFACE_READ_FAILED",
+                        "feature": sh_name,
+                        "message": (
+                            f"ThickSurface {sh_name!r} offsets top={top_mm} mm, bot={bot_mm} mm, "
+                            f"offset_side={off_side} cannot be mapped to Profile 1.3 thicken."
+                        ),
+                    })
+                    continue
+                tid = _slug_id(sh_name, "thicken", i, used_ids)
+                nodes.append({
+                    "id": tid,
+                    "type": "thicken",
+                    "surface": surf_id,
+                    "thickness": _round_m(mm_to_m(t_mm)),
+                    "side": side,
+                })
+                catia_name_to_node_id[sh_name] = tid
+                last_body_node_id = tid
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "THICK_SURFACE_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
         else:
             gaps.append({
                 "code": "UNSUPPORTED_CATIA_FEATURE",
@@ -1402,6 +1499,319 @@ def _find_hybrid_shape_by_name(part: Any, target_name: str) -> Any | None:
     return None
 
 
+def _resolve_ref_by_name(part: Any, ref: Any) -> Any | None:
+    if hasattr(ref, "GeometricElements"):
+        return ref
+    ref_name = str(getattr(ref, "DisplayName", None) or getattr(ref, "Name", None) or "").strip()
+    if not ref_name:
+        return None
+    hs = _find_hybrid_shape_by_name(part, ref_name)
+    if hs is not None:
+        return hs
+    try:
+        return part.FindObjectByName(ref_name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _export_planar_extrude_surface(
+    app: Any,
+    spa: Any,
+    src_hs: Any,
+    src_meas: Any,
+    src_name: str,
+    src_cog_mm: list[float],
+    idx: int,
+    ctx: dict[str, Any],
+) -> tuple[str | None, list[float], str | None]:
+    """Reconstruct a planar ``HybridShapeExtrude`` sheet as ``sketch`` + ``surface_planar``."""
+    pinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [src_meas])]
+    area_mm2 = float(src_meas.Area) * 1e6
+    h_mm = abs(float(src_hs.BeginOffset.Value)) + abs(float(src_hs.EndOffset.Value))
+    if len(pinfo) < 9 or h_mm <= 1e-6 or area_mm2 <= 1e-6:
+        return None, [0.0, 0.0, 1.0], f"Planar sheet extrude {src_name!r} lacks readable plane/area/height."
+    u_vec = _norm(pinfo[3:6])
+    v_vec = _norm(pinfo[6:9])
+    src_normal = _norm(_cross(u_vec, v_vec))
+    w_mm = area_mm2 / h_mm
+    origin_m = _round_vec_m(src_cog_mm)
+    used_ids: set[str] = ctx["used_ids"]
+    sk_id = _slug_id(f"sk_{src_name}", "sk_sf", 500 + idx, used_ids)
+    ctx["nodes"].append({
+        "id": sk_id,
+        "type": "sketch",
+        "ref": _classify_sketch_ref(origin_m, _round_dir(u_vec), _round_dir(v_vec)),
+        "frame": {
+            "origin": origin_m,
+            "xdir": _round_dir(u_vec),
+            "ydir": _round_dir(v_vec),
+        },
+        "profile": [
+            {
+                "kind": "rectangle",
+                "cx": 0.0,
+                "cy": 0.0,
+                "width": _round_m(mm_to_m(w_mm)),
+                "height": _round_m(mm_to_m(h_mm)),
+            }
+        ],
+    })
+    ctx.setdefault("sketch_frames", {})[sk_id] = {
+        "origin": origin_m,
+        "xdir": _round_dir(u_vec),
+        "ydir": _round_dir(v_vec),
+    }
+    surf_id = _slug_id(src_name, "sf", 600 + idx, used_ids)
+    ctx["nodes"].append({"id": surf_id, "type": "surface_planar", "sketch": sk_id})
+    ctx["name_to_node_id"][src_name] = surf_id
+    return surf_id, src_normal, None
+
+
+def _unwrap_extract_to_sketch(app: Any, part: Any, obj: Any) -> Any:
+    """Unwrap a ``HybridShapeExtract`` back to its underlying element (e.g. ``Sketch``)."""
+    if obj is None:
+        return None
+    try:
+        if str(_vb_eval(app, "cx_typename", [obj]) or "") == "HybridShapeExtract":
+            elem = getattr(obj, "Elem", None)
+            resolved = _resolve_ref_by_name(part, elem)
+            return resolved if resolved is not None else obj
+    except Exception:  # noqa: BLE001
+        pass
+    return obj
+
+
+def _export_gsd_surface_node(
+    app: Any,
+    part: Any,
+    spa: Any,
+    hs_obj: Any,
+    ctx: dict[str, Any],
+) -> str | None:
+    """Recursively export a GSD surface feature to Profile 1.3 CrossCAD-IR nodes."""
+    nodes: list[dict[str, Any]] = ctx["nodes"]
+    gaps: list[dict[str, Any]] = ctx["gaps"]
+    used_ids: set[str] = ctx["used_ids"]
+    catia_name_to_node_id: dict[str, str] = ctx["name_to_node_id"]
+    surf_cache: dict[str, str] = ctx.setdefault("gsd_surface_name_to_id", {})
+    surf_meta: dict[str, tuple[str, list[float], list[float]]] = ctx.setdefault("gsd_surface_meta", {})
+
+    hs_name = str(getattr(hs_obj, "Name", "") or "").strip()
+    if hs_name and hs_name in surf_cache:
+        return surf_cache[hs_name]
+
+    idx = len(surf_cache) + 1
+    try:
+        vb_type = str(_vb_eval(app, "cx_typename", [hs_obj]) or "")
+    except Exception as exc:  # noqa: BLE001
+        gaps.append({"code": "GSD_SURFACE_TYPE_UNREADABLE", "feature": hs_name, "message": str(exc)})
+        return None
+
+    if vb_type == "HybridShapeSweepExplicit":
+        try:
+            # B30 SP0 verified: Profile & FirstGuideCrv are readable; NEVER access the optional second guide.
+            prof_obj = _unwrap_extract_to_sketch(app, part, _resolve_ref_by_name(part, hs_obj.Profile))
+            guide_obj = _unwrap_extract_to_sketch(app, part, _resolve_ref_by_name(part, hs_obj.FirstGuideCrv))
+            if prof_obj is None or guide_obj is None:
+                gaps.append({
+                    "code": "SURFACE_SWEEP_REF_UNRESOLVED",
+                    "feature": hs_name,
+                    "message": f"Could not resolve profile/guide sketch for {hs_name!r}.",
+                })
+                return None
+            prof_id, prof_err = _export_sketch_node(app, prof_obj, 800 + idx, ctx, force_new=False)
+            path_id, path_err = _export_sketch_node(app, guide_obj, 850 + idx, ctx, force_new=False)
+            if not prof_id or not path_id or prof_id == path_id:
+                gaps.append({
+                    "code": "SURFACE_SWEEP_SKETCH_FAILED",
+                    "feature": hs_name,
+                    "message": prof_err or path_err or "Sweep profile/path sketches invalid or identical.",
+                })
+                return None
+            sw_id = _slug_id(hs_name, "surf_sw", idx, used_ids)
+            nodes.append({"id": sw_id, "type": "surface_sweep", "sketch": prof_id, "path": path_id})
+            catia_name_to_node_id[hs_name] = sw_id
+            surf_cache[hs_name] = sw_id
+            return sw_id
+        except Exception as exc:  # noqa: BLE001
+            gaps.append({"code": "SURFACE_SWEEP_READ_FAILED", "feature": hs_name, "message": str(exc)})
+            return None
+
+    if vb_type.startswith("HybridShapePlane"):
+        try:
+            meas = spa.GetMeasurable(part.CreateReferenceFromObject(hs_obj))
+            pinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [meas])]
+            if len(pinfo) < 9:
+                gaps.append({
+                    "code": "SURFACE_PLANAR_UNREADABLE",
+                    "feature": hs_name,
+                    "message": f"GSD plane {hs_name!r} did not report 9 plane coordinates.",
+                })
+                return None
+            origin_m = _round_vec_m(pinfo[0:3])
+            xdir = _round_dir(pinfo[3:6])
+            ydir = _round_dir(pinfo[6:9])
+            normal = _norm(_cross(xdir, ydir))
+            sk_id = _slug_id(f"sk_{hs_name}", "sk_pln", 500 + idx, used_ids)
+            sf_id = _slug_id(hs_name, "sf_pln", 600 + idx, used_ids)
+            nodes.append({
+                "id": sk_id,
+                "type": "sketch",
+                "ref": _classify_sketch_ref(origin_m, xdir, ydir),
+                "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
+                "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.2, "height": 0.2}],
+            })
+            ctx.setdefault("sketch_frames", {})[sk_id] = {
+                "origin": origin_m,
+                "xdir": xdir,
+                "ydir": ydir,
+            }
+            nodes.append({"id": sf_id, "type": "surface_planar", "sketch": sk_id})
+            catia_name_to_node_id[hs_name] = sf_id
+            surf_cache[hs_name] = sf_id
+            surf_meta[hs_name] = (sf_id, list(pinfo[0:3]), normal)
+            return sf_id
+        except Exception as exc:  # noqa: BLE001
+            gaps.append({"code": "SURFACE_PLANAR_READ_FAILED", "feature": hs_name, "message": str(exc)})
+            return None
+
+    if vb_type == "HybridShapeSplit":
+        try:
+            cut_ref = hs_obj.GetCuttingElem(1)
+            cut_name = str(
+                getattr(cut_ref, "DisplayName", None)
+                or getattr(cut_ref, "Name", None)
+                or ""
+            ).strip()
+            cut_hs = _find_hybrid_shape_by_name(part, cut_name)
+            if cut_hs is None:
+                cut_obj = part.FindObjectByName(cut_name) if cut_name else cut_ref
+                sk_id, sk_err = _export_sketch_node(app, cut_obj, 500 + idx, ctx)
+                if not sk_id:
+                    gaps.append({
+                        "code": "SURFACE_PLANAR_CUTTER_UNREADABLE",
+                        "feature": hs_name,
+                        "message": sk_err or f"Could not export split cutter sketch {cut_name!r}.",
+                    })
+                    return None
+                sk_frame = ctx.get("sketch_frames", {}).get(sk_id) or {}
+                src_normal = _norm(_cross(sk_frame.get("xdir") or [1.0, 0.0, 0.0], sk_frame.get("ydir") or [0.0, 1.0, 0.0]))
+                src_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [spa.GetMeasurable(part.CreateReferenceFromObject(hs_obj))])]
+                sf_id = _slug_id(hs_name, "sf", 600 + idx, used_ids)
+                nodes.append({"id": sf_id, "type": "surface_planar", "sketch": sk_id})
+                catia_name_to_node_id[hs_name] = sf_id
+                surf_cache[hs_name] = sf_id
+                surf_meta[hs_name] = (sf_id, src_cog_mm, src_normal)
+                return sf_id
+
+            elem_obj = _resolve_ref_by_name(part, hs_obj.ElemToCut)
+            if elem_obj is None:
+                gaps.append({
+                    "code": "SURFACE_SPLIT_TARGET_NOT_FOUND",
+                    "feature": hs_name,
+                    "message": f"Could not resolve target surface for {hs_name!r}.",
+                })
+                return None
+            target_id = _export_gsd_surface_node(app, part, spa, elem_obj, ctx)
+            cutter_id = _export_gsd_surface_node(app, part, spa, cut_hs, ctx)
+            if not target_id or not cutter_id:
+                return None
+            cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [spa.GetMeasurable(part.CreateReferenceFromObject(hs_obj))])]
+            pick_m = _round_vec_m(cog_mm)
+            tr_id = _slug_id(hs_name, "trim", 650 + idx, used_ids)
+            nodes.append({
+                "id": tr_id,
+                "type": "trim_surface",
+                "surface_bodies": [target_id],
+                "trim_tool": cutter_id,
+                "keep": True,
+                "keep_or_remove": "keep",
+                "mutual": False,
+                "pick_points": [pick_m],
+            })
+            catia_name_to_node_id[hs_name] = tr_id
+            surf_cache[hs_name] = tr_id
+            return tr_id
+        except Exception as exc:  # noqa: BLE001
+            gaps.append({"code": "SURFACE_SPLIT_READ_FAILED", "feature": hs_name, "message": str(exc)})
+            return None
+
+    if vb_type == "HybridShapeExtrude":
+        try:
+            src_meas = spa.GetMeasurable(part.CreateReferenceFromObject(hs_obj))
+            src_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [src_meas])]
+            surf_id, src_normal, err_msg = _export_planar_extrude_surface(
+                app, spa, hs_obj, src_meas, hs_name, src_cog_mm, idx, ctx
+            )
+            if surf_id is None:
+                gaps.append({
+                    "code": "SURFACE_PLANAR_EXTRUDE_UNREADABLE",
+                    "feature": hs_name,
+                    "message": err_msg or "Failed to export planar sheet extrude.",
+                })
+                return None
+            surf_cache[hs_name] = surf_id
+            surf_meta[hs_name] = (surf_id, src_cog_mm, src_normal)
+            return surf_id
+        except Exception as exc:  # noqa: BLE001
+            gaps.append({"code": "SURFACE_PLANAR_EXTRUDE_UNREADABLE", "feature": hs_name, "message": str(exc)})
+            return None
+
+    if vb_type == "HybridShapeOffset":
+        try:
+            dist_mm = float(hs_obj.OffsetValue.Value)
+            src_ref = hs_obj.OffsetedObject
+            src_name = str(getattr(src_ref, "DisplayName", None) or getattr(src_ref, "Name", None) or "").strip()
+            src_hs = _find_hybrid_shape_by_name(part, src_name)
+            if src_hs is None:
+                gaps.append({
+                    "code": "SURFACE_OFFSET_SOURCE_NOT_FOUND",
+                    "feature": hs_name,
+                    "message": f"Offset source surface {src_name!r} was not found in HybridBodies.",
+                })
+                return None
+            src_id = _export_gsd_surface_node(app, part, spa, src_hs, ctx)
+            if src_id is None:
+                return None
+            if src_name in surf_meta:
+                _, src_cog_mm, src_normal = surf_meta[src_name]
+            else:
+                src_meas = spa.GetMeasurable(part.CreateReferenceFromObject(src_hs))
+                src_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [src_meas])]
+                src_normal = [0.0, 0.0, 1.0]
+            off_meas = spa.GetMeasurable(part.CreateReferenceFromObject(hs_obj))
+            off_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [off_meas])]
+            off_area_m2 = float(off_meas.Area)
+            off_id = _slug_id(hs_name, "sf_off", 700 + idx, used_ids)
+            nodes.append(
+                _build_open_surface_offset_node(
+                    off_id, src_id, dist_mm, src_cog_mm, off_cog_mm, src_normal
+                )
+            )
+            catia_name_to_node_id[hs_name] = off_id
+            surf_cache[hs_name] = off_id
+            _bump_schema_version(ctx, "crosscad-ir/1.3")
+            if off_area_m2 > 1e-12:
+                ctx["open_surface_baseline"] = {
+                    "source_cad": "catia",
+                    "units": "meters",
+                    "volume_m3": 0.0,
+                    "surface_area_m2": off_area_m2,
+                    "center_of_mass_m": _round_vec_m(off_cog_mm),
+                }
+            return off_id
+        except Exception as exc:  # noqa: BLE001
+            gaps.append({"code": "SURFACE_OFFSET_READ_FAILED", "feature": hs_name, "message": str(exc)})
+            return None
+
+    gaps.append({
+        "code": "UNSUPPORTED_GSD_SURFACE_TYPE",
+        "feature": hs_name,
+        "message": f"GSD surface type {vb_type!r} is not yet exported to CrossCAD-IR Layer 1.",
+    })
+    return None
+
+
 def _export_gsd_open_surfaces(
     app: Any,
     part: Any,
@@ -1409,19 +1819,13 @@ def _export_gsd_open_surfaces(
     ctx: dict[str, Any],
 ) -> None:
     """Export Profile 1.3 open ``surface_planar`` + ``surface_offset`` chains from GSD sets."""
-    nodes: list[dict[str, Any]] = ctx["nodes"]
-    gaps: list[dict[str, Any]] = ctx["gaps"]
-    used_ids: set[str] = ctx["used_ids"]
-    catia_name_to_node_id: dict[str, str] = ctx["name_to_node_id"]
-    exported_src_ids: dict[str, tuple[str, list[float], list[float]]] = {}
-
+    surf_cache: dict[str, str] = ctx.setdefault("gsd_surface_name_to_id", {})
     try:
         hbs = part.HybridBodies
         hb_count = int(hbs.Count)
     except Exception:  # noqa: BLE001
         return
 
-    offset_idx = 0
     for hbi in range(1, hb_count + 1):
         hb = hbs.Item(hbi)
         hb_name = str(getattr(hb, "Name", "") or "")
@@ -1440,133 +1844,10 @@ def _export_gsd_open_surfaces(
                 continue
             if vb_type != "HybridShapeOffset":
                 continue
-            offset_idx += 1
-            off_name = str(getattr(hs, "Name", "") or f"sf_off_{offset_idx}")
-            try:
-                dist_mm = float(hs.OffsetValue.Value)
-                src_ref = hs.OffsetedObject
-                src_name = str(getattr(src_ref, "DisplayName", None) or getattr(src_ref, "Name", None) or "").strip()
-                src_hs = _find_hybrid_shape_by_name(part, src_name)
-                if src_hs is None:
-                    gaps.append({
-                        "code": "SURFACE_OFFSET_SOURCE_NOT_FOUND",
-                        "feature": off_name,
-                        "message": f"Offset source surface {src_name!r} was not found in HybridBodies.",
-                    })
-                    continue
-
-                if src_name in exported_src_ids:
-                    surf_id, src_cog_mm, src_normal = exported_src_ids[src_name]
-                else:
-                    src_type = str(_vb_eval(app, "cx_typename", [src_hs]) or "")
-                    src_meas = spa.GetMeasurable(part.CreateReferenceFromObject(src_hs))
-                    src_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [src_meas])]
-                    sk_id: str | None = None
-                    src_normal = [0.0, 0.0, 1.0]
-
-                    if src_type == "HybridShapeSplit":
-                        cutter_ref = src_hs.GetCuttingElem(1)
-                        cutter_name = str(
-                            getattr(cutter_ref, "DisplayName", None)
-                            or getattr(cutter_ref, "Name", None)
-                            or ""
-                        ).strip()
-                        cutter_obj = part.FindObjectByName(cutter_name) if cutter_name else cutter_ref
-                        sk_id, sk_err = _export_sketch_node(app, cutter_obj, 500 + offset_idx, ctx)
-                        if not sk_id:
-                            gaps.append({
-                                "code": "SURFACE_PLANAR_CUTTER_UNREADABLE",
-                                "feature": src_name,
-                                "message": sk_err or f"Could not export split cutter sketch {cutter_name!r}.",
-                            })
-                            continue
-                        sk_frame = ctx.get("sketch_frames", {}).get(sk_id) or {}
-                        u_dir = sk_frame.get("xdir") or [1.0, 0.0, 0.0]
-                        v_dir = sk_frame.get("ydir") or [0.0, 1.0, 0.0]
-                        src_normal = _norm(_cross(u_dir, v_dir))
-                    elif src_type == "HybridShapeExtrude":
-                        pinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [src_meas])]
-                        area_mm2 = float(src_meas.Area) * 1e6
-                        h_mm = abs(float(src_hs.BeginOffset.Value)) + abs(float(src_hs.EndOffset.Value))
-                        if len(pinfo) < 9 or h_mm <= 1e-6 or area_mm2 <= 1e-6:
-                            gaps.append({
-                                "code": "SURFACE_PLANAR_EXTRUDE_UNREADABLE",
-                                "feature": src_name,
-                                "message": f"Planar sheet extrude {src_name!r} lacks readable plane/area/height.",
-                            })
-                            continue
-                        p0 = pinfo[0:3]
-                        u_vec = _norm(pinfo[3:6])
-                        v_vec = _norm(pinfo[6:9])
-                        src_normal = _norm(_cross(u_vec, v_vec))
-                        w_mm = area_mm2 / h_mm
-                        # Reconstruct sketch frame centered at surface COG on the (u, v) plane
-                        origin_m = _round_vec_m(src_cog_mm)
-                        sk_id = _slug_id(f"sk_{src_name}", "sk_sf", 500 + offset_idx, used_ids)
-                        nodes.append({
-                            "id": sk_id,
-                            "type": "sketch",
-                            "ref": _classify_sketch_ref(origin_m, _round_dir(u_vec), _round_dir(v_vec)),
-                            "frame": {
-                                "origin": origin_m,
-                                "xdir": _round_dir(u_vec),
-                                "ydir": _round_dir(v_vec),
-                            },
-                            "profile": [
-                                {
-                                    "kind": "rectangle",
-                                    "cx": 0.0,
-                                    "cy": 0.0,
-                                    "width": _round_m(mm_to_m(w_mm)),
-                                    "height": _round_m(mm_to_m(h_mm)),
-                                }
-                            ],
-                        })
-                        ctx.setdefault("sketch_frames", {})[sk_id] = {
-                            "origin": origin_m,
-                            "xdir": _round_dir(u_vec),
-                            "ydir": _round_dir(v_vec),
-                        }
-                        # Note: keep p0 referenced only to satisfy planar audit symmetry
-                        del p0
-                    else:
-                        gaps.append({
-                            "code": "SURFACE_OFFSET_SOURCE_UNSUPPORTED",
-                            "feature": off_name,
-                            "message": f"Unsupported offset source type {src_type!r} ({src_name!r}).",
-                        })
-                        continue
-
-                    surf_id = _slug_id(src_name, "sf", 600 + offset_idx, used_ids)
-                    nodes.append({"id": surf_id, "type": "surface_planar", "sketch": sk_id})
-                    catia_name_to_node_id[src_name] = surf_id
-                    exported_src_ids[src_name] = (surf_id, src_cog_mm, src_normal)
-
-                off_meas = spa.GetMeasurable(part.CreateReferenceFromObject(hs))
-                off_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [off_meas])]
-                off_area_m2 = float(off_meas.Area)
-                off_id = _slug_id(off_name, "sf_off", 700 + offset_idx, used_ids)
-                nodes.append(
-                    _build_open_surface_offset_node(
-                        off_id, surf_id, dist_mm, src_cog_mm, off_cog_mm, src_normal
-                    )
-                )
-                catia_name_to_node_id[off_name] = off_id
-                _bump_schema_version(ctx, "crosscad-ir/1.3")
-                if off_area_m2 > 1e-12:
-                    ctx["open_surface_baseline"] = {
-                        "source_cad": "catia",
-                        "units": "meters",
-                        "volume_m3": 0.0,
-                        "surface_area_m2": off_area_m2,
-                        "center_of_mass_m": _round_vec_m(off_cog_mm),
-                    }
-            except Exception as exc:  # noqa: BLE001
-                gaps.append({
-                    "code": "SURFACE_OFFSET_READ_FAILED",
-                    "feature": off_name,
-                    "message": str(exc),
-                })
+            off_name = str(getattr(hs, "Name", "") or "").strip()
+            if off_name and off_name in surf_cache:
+                continue
+            _export_gsd_surface_node(app, part, spa, hs, ctx)
 
 
 def _export_part_doc_to_graph(
