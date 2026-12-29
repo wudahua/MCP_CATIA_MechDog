@@ -643,6 +643,46 @@ class GSDSurfacesMixin:
                 code="SPLIT_FAILED", stage="execute", modified=False,
                 next_actions=list(_SPLIT_FAILURE_ACTIONS),
             ) from error
+        keep_point = args.get("keep_point")
+        keep_side = bool(args.get("keep_side", True))
+        kp_dist: float | None = None
+        if isinstance(keep_point, (list, tuple)) and len(keep_point) == 3:
+            part = self.conn.get_active_part()
+            probe_pt = None
+            try:
+                probe_pt = self._factory().AddNewPointCoord(
+                    float(keep_point[0]), float(keep_point[1]), float(keep_point[2])
+                )
+                self._get_geoset().AppendHybridShape(probe_pt)
+                part.UpdateObject(probe_pt)
+                pt_ref = part.CreateReferenceFromObject(probe_pt)
+                split_ref = part.CreateReferenceFromObject(split)
+                d_cur = self._cutter_gap(split_ref, pt_ref)
+                alt_orient = -orientation
+                split.Orientation = alt_orient
+                part.UpdateObject(split)
+                d_alt = self._cutter_gap(split_ref, pt_ref)
+                use_alt = False
+                if d_cur is not None and d_alt is not None:
+                    use_alt = (d_alt < d_cur) if keep_side else (d_alt > d_cur)
+                if use_alt:
+                    orientation = alt_orient
+                    kp_dist = d_alt
+                else:
+                    split.Orientation = orientation
+                    part.UpdateObject(split)
+                    kp_dist = d_cur
+            finally:
+                if probe_pt is not None:
+                    try:
+                        self._drop_element(probe_pt)
+                    except Exception:  # noqa: BLE001
+                        pass
+            if isinstance(result, dict):
+                rdata = result.setdefault("data", {})
+                rdata["orientation"] = orientation
+                if kp_dist is not None:
+                    rdata["keep_point_distance_mm"] = round(float(kp_dist), 6)
         self._add_split_facts(result, split, args)
         return result
 

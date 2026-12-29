@@ -2214,6 +2214,24 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "description": "Keep the other side",
                         "default": False,
                     },
+                    "keep_point": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": (
+                            "Optional 3D pick point [x, y, z] (mm) to select the kept "
+                            "side automatically by comparing distance to both split orientations."
+                        ),
+                    },
+                    "keep_side": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "When keep_point is given: true keeps the side closest to "
+                            "keep_point (default); false keeps the opposite side."
+                        ),
+                    },
                     "name": {"type": "string", "description": "Optional name for the result"},
                 },
                 "required": ["element"],

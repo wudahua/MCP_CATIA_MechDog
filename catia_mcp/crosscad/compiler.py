@@ -29,14 +29,17 @@ from catia_mcp.crosscad.lowering import (
     lower_surface_offset,
     lower_surface_planar,
     lower_surface_revolve,
+    lower_surface_sweep,
     lower_sweep,
+    lower_thicken,
+    lower_trim_surface,
     lower_var_fillet,
 )
 from catia_mcp.crosscad.lowering.extrude import orient_sketch_for_single_side_normal_rib
 from catia_mcp.crosscad.lowering.region_filter import filter_sketch_for_region_anchors
 from catia_mcp.crosscad.profile_gate import check_catia_profile
 
-_BODY_PRODUCERS = frozenset({"extrude", "revolve", "box", "loft", "sweep"})
+_BODY_PRODUCERS = frozenset({"extrude", "revolve", "box", "loft", "sweep", "thicken"})
 
 _LOWERERS = {
     "box": lower_box,
@@ -57,7 +60,10 @@ _LOWERERS = {
     "combine": lower_combine,
     "surface_planar": lower_surface_planar,
     "surface_revolve": lower_surface_revolve,
+    "surface_sweep": lower_surface_sweep,
     "surface_offset": lower_surface_offset,
+    "trim_surface": lower_trim_surface,
+    "thicken": lower_thicken,
     "surface_cut": lower_surface_cut,
     "sweep": lower_sweep,
     "component": lower_component,

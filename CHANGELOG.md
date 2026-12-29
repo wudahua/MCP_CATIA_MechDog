@@ -2,6 +2,55 @@
 
 All notable changes to this project are documented here.
 
+## [1.13.0] — 2026-12-29 · Phase 3 Surface Chain (`surface_sweep` / `trim_surface` / `thicken`) & L4 Pilot Pre-Flight
+
+A MINOR release closing the remaining CrossCAD-IR **Phase 3** Pilot 2 node
+gaps (`surface_sweep`, `trim_surface`, `thicken`), adding `keep_point`
+orientation selection to `catia_gsd_split`, and delivering live B30 SP0
+pre-flight verification for **Pilot 0 (A/B hole plate + 4 refusal guards)**,
+**Pilot 1 (4-step continuous mounting plate edits)**, and **Pilot 2 (elbow
+pipe exact analytical surface-to-solid chain)**. Public tools: **174**
+(`core`: **82**). `bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Added
+
+* **`surface_sweep`, `trim_surface`, and `thicken` Layer 1 lowering
+  ([surface.py](catia_mcp/crosscad/lowering/surface.py),
+  [profile_gate.py](catia_mcp/crosscad/profile_gate.py),
+  [compiler.py](catia_mcp/crosscad/compiler.py))**:
+  * Adds `lower_surface_sweep` (`catia_gsd_sweep`), `lower_trim_surface`
+    (`catia_gsd_split` with `keep_point`/`keep_side` or mutual
+    `catia_gsd_trim`), and `lower_thicken` (D6 calibrated: `side="both"` maps
+    to `thickness1=T, thickness2=T`, total `2T`).
+  * Registers `"thicken"` in `_BODY_PRODUCERS` so downstream multi-body
+    combines treat thickened shells as solid bodies.
+* **`catia_gsd_split(keep_point, keep_side)`
+  ([surfaces_and_ops.py](catia_mcp/tools/gsd/surfaces_and_ops.py),
+  [gsd.py](catia_mcp/tools/_schemas/gsd.py))**:
+  * Evaluates minimum distance from a temporary probe point (dropped cleanly
+    in `finally`) to both split orientations and keeps the intended side
+    deterministically.
+* **Phase 3 Pre-Flight Suite ([phase3_preflight_l4.py](benchmarks/phase3_preflight_l4.py)) &
+  Unit Tests ([test_v1130_surface_sweep_trim_thicken_and_p3_preflight_2026_12_29.py](tests/test_v1130_surface_sweep_trim_thicken_and_p3_preflight_2026_12_29.py))**:
+  * Zero hardcoded personal paths; covers exact analytical targets and all
+    4 L4 refusal counterexamples (`MultipleCandidates`,
+    `ConflictingIdentities`, `RegenFailed`/`DifferentEvaluation`,
+    `SilentLoss`).
+
+### Verified (CATIA V5-6R2020 B30 SP0 + `crosscad-ir 1.3.0`, `docs: 0 -> 0`)
+
+* **Pilot 2 (Elbow Pipe)**: `surface_sweep` **`5921.7626 mm²`** (`600π²`,
+  exact); D6 `side="both"` **`15791.367 mm³`** (`1600π²`, exact); outward
+  `side2` **`8685.2519 mm³`** (`880π²`, exact); inward `side1` **`7106.1152 mm³`**
+  (`720π²`, exact); `R75, r12, side2` **`12830.4857 mm³`** (`1300π²`, exact).
+* **Pilot 0 (A/B Plate L4 in-place edits, save/close/reopen)**:
+  `10→20 mm` **`V_B - V_A = 785.3981 mm³`** (`250π = 785.3982`);
+  `20→15 mm` **`392.6990 mm³`** (`125π = 392.6991`).
+* **Pilot 1 (Mounting Plate 4-step continuous L4 edits, save/close/reopen)**:
+  baseline **`158303.5400`** → `T20` **`316607.0799`** → `SP30`
+  **`316607.0799`** → `CNT4` (8 holes) **`315476.1066`** → `Ø8`
+  **`311957.5228 mm³`** (all exact to 4 decimals).
+
 ## [1.12.2] — 2026-12-29 · Unblock MCP `catia_export_ir` Profile 1.3 Schema & Hard Test Gates
 
 A PATCH release closing the remaining P0 items reported against `v1.12.0`

@@ -492,3 +492,147 @@ def lower_loft(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]
             "expect": {"delta_volume_sign": "+"},
         }
     ]
+
+
+def lower_surface_sweep(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower ``surface_sweep`` to an open ``catia_gsd_sweep`` surface."""
+    nid = str(node["id"])
+    sketch = str(node.get("sketch") or "").strip()
+    path = str(node.get("path") or "").strip()
+    if not sketch or not path:
+        raise ArgumentRejected(
+            f"surface_sweep node {nid!r} requires both 'sketch' and 'path' references.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    if sketch == path:
+        raise ArgumentRejected(
+            f"surface_sweep node {nid!r} requires distinct 'sketch' and 'path' references.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_sweep",
+            "args": {"profile": sketch, "guide": path, "name": nid},
+            "expect": {},
+        }
+    ]
+
+
+def lower_trim_surface(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower ``trim_surface`` to ``catia_gsd_split`` (with ``keep_point``) or mutual ``catia_gsd_trim``."""
+    nid = str(node["id"])
+    pick_points = node.get("pick_points")
+    if not isinstance(pick_points, list) or not pick_points:
+        raise ArgumentRejected(
+            f"trim_surface node {nid!r} requires non-empty 'pick_points' (3D coordinates in meters).",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    raw_pick = pick_points[0]
+    if not isinstance(raw_pick, (list, tuple)) or len(raw_pick) != 3:
+        raise ArgumentRejected(
+            f"trim_surface node {nid!r} pick_points[0] must be a 3-element coordinate array.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    bodies = [str(b) for b in (node.get("surface_bodies") or []) if str(b).strip()]
+    if bool(node.get("mutual", False)):
+        if len(bodies) < 2:
+            raise ArgumentRejected(
+                f"trim_surface node {nid!r} with mutual=true requires at least 2 surface_bodies.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        return [
+            {
+                "id": nid,
+                "node_id": nid,
+                "tool": "catia_gsd_trim",
+                "args": {"element1": bodies[0], "element2": bodies[1], "name": nid},
+                "expect": {},
+            }
+        ]
+
+    target = str(node.get("surface") or (bodies[0] if bodies else "")).strip()
+    cutter = str(node.get("trim_tool") or (bodies[1] if len(bodies) >= 2 else "")).strip()
+    if not target or not cutter:
+        raise ArgumentRejected(
+            f"trim_surface node {nid!r} requires target surface ('surface' or surface_bodies[0]) "
+            "and cutter ('trim_tool' or surface_bodies[1]).",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    pick_mm = vec_m_to_mm(raw_pick)
+    keep_side = bool(node.get("keep", True))
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_split",
+            "args": {
+                "element": target,
+                "cutter": cutter,
+                "keep_point": pick_mm,
+                "keep_side": keep_side,
+                "name": nid,
+            },
+            "expect": {},
+        }
+    ]
+
+
+def lower_thicken(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower ``thicken`` per D6 (``side='both'`` => ``T`` per side, ``2T`` total)."""
+    nid = str(node["id"])
+    surface = str(node.get("surface") or "").strip()
+    if not surface:
+        raise ArgumentRejected(
+            f"thicken node {nid!r} missing required 'surface' reference.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    try:
+        t_m = float(node["thickness"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ArgumentRejected(
+            f"thicken node {nid!r} requires positive numeric 'thickness' (meters).",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        ) from exc
+    if t_m <= 0.0:
+        raise ArgumentRejected(
+            f"thicken node {nid!r} thickness must be > 0, got {t_m}.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    side = str(node.get("side") or "side1").strip().lower()
+    if side not in ("side1", "side2", "both"):
+        raise ArgumentRejected(
+            f"thicken node {nid!r} side must be 'side1', 'side2', or 'both', got {side!r}.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    t_mm = m_to_mm(t_m)
+    if side == "side1":
+        t1, t2 = t_mm, 0.0
+    elif side == "side2":
+        t1, t2 = 0.0, t_mm
+    else:
+        t1, t2 = t_mm, t_mm
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_thick_surface",
+            "args": {
+                "surface": surface,
+                "thickness1": t1,
+                "thickness2": t2,
+            },
+            "expect": {},
+        }
+    ]

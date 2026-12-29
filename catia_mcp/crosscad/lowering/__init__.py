@@ -28,7 +28,10 @@ from catia_mcp.crosscad.lowering.surface import (
     lower_surface_offset,
     lower_surface_planar,
     lower_surface_revolve,
+    lower_surface_sweep,
     lower_sweep,
+    lower_thicken,
+    lower_trim_surface,
 )
 
 __all__ = [
@@ -53,6 +56,9 @@ __all__ = [
     "lower_surface_offset",
     "lower_surface_planar",
     "lower_surface_revolve",
+    "lower_surface_sweep",
     "lower_sweep",
+    "lower_thicken",
+    "lower_trim_surface",
     "lower_var_fillet",
 ]
