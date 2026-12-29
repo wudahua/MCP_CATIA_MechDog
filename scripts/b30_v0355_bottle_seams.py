@@ -31,8 +31,10 @@ from catia_mcp.tools.document import DocumentTools
 from catia_mcp.tools.measurement import MeasurementTools
 from catia_mcp.tools.part_design import PartDesignTools
 
-SOURCE = (r"F:\WorkBuddy Space\2026-10-20-13-31-14\他人反馈的问题"
-          r"\CA建模-可乐瓶五爪花瓣瓶底\ColaBottle_PetalBase_v6.CATPart")
+SOURCE = os.environ.get(
+    "CATIA_BOTTLE_SOURCE",
+    os.path.join(tempfile.gettempdir(), "ColaBottle_PetalBase_v6.CATPart"),
+)
 WORK = os.path.join(tempfile.gettempdir(), "b30_v0355_bottle")
 
 

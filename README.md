@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.17.1
+# MCP_CATIA_MechDog 1.17.2
 
-![version](https://img.shields.io/badge/version-1.17.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.17.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.17.1**（2026-12-29 PATCH，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：修复升锁 `crosscad-ir@v1.3.2` 后 `golden_suite.py` 场景 19 `FAKE_ZERO_ANCHOR` 失败（补齐 8 处 `origin_anchor_verified: true`、统一 `"value"` 并采用先父后子关闭），实现**全量实机黄金回归 `25/25` 通过**（`834.96s`，`docs 0 -> 0`）；新增**嵌入 IR 永久离线 CI 门禁**（校验并编译 `s19/s20/s24/s25` 全部 8 份 IR），保留降阶非基准面 `origin_anchor_verified: true`，改为动态计算 `catia_server_info.crosscad` 能力字段，并为 `catia-mcp init` 新增重复 CATIA 服务键名告警。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.17.1)
+当前正式版 **1.17.2**（2026-12-29 PATCH，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：新增 Profile 1.3 `mirror_body` 降级并完成 CrossCAD-IR Phase 4 路线 2 Batch 1（`r2_01`–`r2_04`，PR #76，`8/10 task_satisfied` / `2/10 explicitly_unsupported`）；完整闭环 `v1.17.0` 验收报告全部条目（修正 README/CHANGELOG 测试口径并新增测试统计文档守卫、清理 `scripts/b30_*`/`examples/`/`benchmarks/` 全部残留私有盘符路径并新增路径守卫、为 `catia_server_info.crosscad` 补齐 `conformance_level_source` 与 `offline_adapter_levels`）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.17.2)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -274,6 +274,6 @@ $env:CATIA_MCP_PROFILE = "assembly"; python -m catia_mcp
 
 ## 参与开发与许可证
 
-- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（**3,200+ 个测试**，不需要 CATIA）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。原地 `git pull` 升级后请先关闭 MCP 客户端再执行 `pip install -e . --no-deps`（避免运行中的 `catia-mcp.exe` 被占用导致半升级），或直接用 `python -m catia_mcp.cli` 作为客户端启动命令。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
+- **开发者入口**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；离线测试用 `.\.venv\Scripts\python.exe -m pytest tests -q --basetemp=<全新临时目录>`（**3,300+ 个测试**，不需要 CATIA；缺失可选外部 `CrossCAD-IR` 或未打包 TXT 规格时显式 `skip`）；工具定义数与路由数是否相等：`.\.venv\Scripts\python.exe tests\test_server.py`。原地 `git pull` 升级后请先关闭 MCP 客户端再执行 `pip install -e . --no-deps`（避免运行中的 `catia-mcp.exe` 被占用导致半升级），或直接用 `python -m catia_mcp.cli` 作为客户端启动命令。仓库内 `.claude/skills/` 附维护者与调用端操作契约 skill 包；真机验收脚本在 `scripts/b30_*`，发版流程见 [PUBLISH.md](PUBLISH.md)。
 - **问题反馈**：欢迎在 [GitHub Issues](https://github.com/wudahua/MCP_CATIA_MechDog/issues) 提交使用反馈、环境适配日志或功能建议。
 - **许可证**：[MIT](LICENSE)。上游版权（Adam M'HAMDI、Ondřej Schiller、Chong Zhu）保留在 `LICENSE` 中；本 fork 的改动范围见 [FORK.md](FORK.md) 与 [CHANGELOG.md](CHANGELOG.md)。CATIA 软件与许可不包含在本项目中。

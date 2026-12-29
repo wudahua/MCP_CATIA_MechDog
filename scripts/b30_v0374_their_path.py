@@ -22,17 +22,22 @@ from __future__ import annotations
 import os
 import sys
 
+import os
+import sys
+import tempfile
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from catia_mcp.connection import CATIAConnection  # noqa: E402
 from catia_mcp.tools.document import DocumentTools  # noqa: E402
 
+_BASE = os.environ.get("CATIA_PROBE_BASE", tempfile.gettempdir())
 CASES = [
     ("their path (typo + CJK folder)",
-     r"F:\WokrBuddy Catia Space\文本建模-简易机械爪夹具结构\probe_ascii.CATPart"),
+     os.path.join(_BASE, "文本建模-简易机械爪夹具结构", "probe_ascii.CATPart")),
     ("short CJK folder",
-     r"F:\WorkBuddy Space\2026-10-20-13-31-14\中文测试目录\probe_ascii.CATPart"),
-    ("ascii control", r"F:\catia_probe_v0374\probe_ascii.CATPart"),
+     os.path.join(_BASE, "中文测试目录", "probe_ascii.CATPart")),
+    ("ascii control", os.path.join(_BASE, "catia_probe_v0374", "probe_ascii.CATPart")),
 ]
 
 

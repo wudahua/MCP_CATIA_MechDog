@@ -19,7 +19,7 @@ Open a new CATIA part, then call `catia_run_plan`:
 
 ```json
 {
-  "plan_file": "F:/WorkBuddy Space/MCP catia-v5-lite/examples/01_motor_flange.json",
+  "plan_file": "<path-to-repo>/examples/01_motor_flange.json",
   "auto_save": false
 }
 ```

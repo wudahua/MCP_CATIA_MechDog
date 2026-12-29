@@ -35,7 +35,10 @@ from catia_mcp.tools.sketcher import SketcherTools  # noqa: E402
 _PROBE_ROOT = os.environ.get("CATIA_PROBE_ROOT") or os.path.join(
     tempfile.gettempdir(), "catia_probe_v0430")
 ROOT = os.path.join(_PROBE_ROOT, "audit")
-SAMPLE = r"F:/WorkBuddy Space/图片转三维"
+SAMPLE = os.environ.get(
+    "CATIA_IMAGE_TO_3D_DIR",
+    os.path.join(tempfile.gettempdir(), "image_to_3d_samples"),
+)
 RESULTS: list[tuple[int, str, bool, str]] = []
 
 

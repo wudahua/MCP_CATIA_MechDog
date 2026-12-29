@@ -2,6 +2,69 @@
 
 All notable changes to this project are documented here.
 
+## [1.17.2] — 2026-12-29 · Profile 1.3 `mirror_body`, Test-Accounting & Path-Sanitization Guards, `server_info` Semantics
+
+A PATCH release shipping Profile 1.3 `mirror_body` lowering (used for
+CrossCAD-IR Phase 4 Route 2 Batch 1 PR #76) and closing all items from the
+`v1.17.0` external acceptance report (P2 test-accounting reproducibility,
+P3-1 personal drive path cleanup, and P3-2 `server_info` capability clarity).
+Public tools: **177** (`core`: **84**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Max single source file: `2,949` lines.
+
+### Added
+
+* **Profile 1.3 `mirror_body` Lowering (`5dc9556`)**:
+  * `catia_mcp/crosscad/profile_gate.py`, `catia_mcp/crosscad/lowering/pattern.py`,
+    `catia_mcp/crosscad/lowering/__init__.py`, and
+    `catia_mcp/crosscad/compiler.py`: added `lower_mirror_body` lowering to
+    whole-body `catia_mirror(allow_body_mirror=True)` with fail-closed
+    rejection for `merge_solids=false`
+    (`GAP_MIRROR_BODY_UNMERGED_UNSUPPORTED`) and non-zero plane offsets
+    (`GAP_MIRROR_BODY_OFFSET_PLANE_UNSUPPORTED`).
+  * Added `tests/test_v1172_route2_mirror_body_2026_12_29.py`.
+* **Permanent Doc & Path Guards (`tests/test_readme_tool_counts.py`)**:
+  * Added `test_docs_do_not_claim_unconditional_zero_skipped()` preventing
+    unconditional zero-skip claims in README or recent CHANGELOG releases.
+  * Added `test_no_personal_workbuddy_drive_paths_in_code_or_scripts()`
+    scanning `catia_mcp/`, `tests/`, `scripts/`, `examples/`, and
+    `benchmarks/` against author-local `F:\WorkBuddy` paths.
+* **Explicit `catia_server_info.crosscad` Semantics
+  (`catia_mcp/tools/diagnostics.py`)**:
+  * Added `"conformance_level_source": "runtime_package_version_capability"`
+    and `"offline_adapter_levels": ["L1", "L2"]` alongside the dynamic
+    `conformance_level` introduced in `v1.17.1`.
+
+### Changed
+
+* **Personal Path Sanitization (`P3-1`)**: replaced all 11 remaining
+  author-local `F:\WorkBuddy` paths across `scripts/b30_bottle_accept.py`,
+  `scripts/b30_v0355_bottle_seams.py`, `scripts/b30_v0355_stl_seams.py`,
+  `scripts/b30_v0374_their_path.py`, `scripts/b30_v0410_audit.py`,
+  `scripts/b30_v0411_audit.py`, `scripts/b30_v0413_audit.py`,
+  `scripts/b30_v0430_audit.py`, `examples/mechdog_ir_replayer.py`,
+  `examples/README.md`, and `benchmarks/corpus_analysis.md` with env vars,
+  `tempfile.gettempdir()`, or repo-relative paths.
+* **Honest Test Accounting (`P2`)**: corrected `v1.16.0`–`v1.17.1`
+  `CHANGELOG.md` entries and aligned `README.md` (`3,300+`, explicit `skip`
+  when optional external `CrossCAD-IR` or unbundled TXT specs are absent).
+
+### Verified
+
+* Offline pytest (`3,387` collected, `0` failed):
+  * Clean checkout without external `CrossCAD-IR` checkout: **`3,377 passed,
+    10 skipped`** (9 external `CrossCAD-IR` checkout + 1 optional unbundled
+    MechDog TXT spec; **`3,375 passed, 12 skipped`** when all 3 optional TXT
+    specs are absent).
+  * Dev workspace with sibling `CrossCAD-IR` checkout (without
+    `MECHDOG_SPEC_PATH`): **`3,386 passed, 1 skipped`**.
+* Smoke check: `python tests/test_server.py` → **`ALL TESTS PASSED — 177 tools ready`**.
+* CrossCAD-IR `v1.3.2` conformance: **`L1 48/48`**, **`L2 48/48`**.
+* CrossCAD-IR Phase 4 Route 2 Batch 1 (`B30 SP0`, 10 `crosscad-edit-trial/1`
+  receipts): **`8/10 task_satisfied`**, **`2/10 explicitly_unsupported`**
+  (`r2_01` 3/3, `r2_02` 1/1 GAP, `r2_03` 4/4 incl. 6-DOF probe, `r2_04` 1/2 +
+  step 2 honest stop-write); submitted in
+  [`CrossCAD-IR#76`](https://github.com/wudahua/CrossCAD-IR/pull/76) (`contract-gate` green).
+
 ## [1.17.1] — 2026-12-29 · Fix Golden s19 `FAKE_ZERO_ANCHOR`, Offline Embedded-IR CI Gate & Runtime Guards
 
 A PATCH release addressing the `v1.17.0` external acceptance report where
@@ -54,7 +117,9 @@ runtime/UX edge cases. Public tools: **177** (`core`: **84**). `bare_tools`:
   `19_nested_subassembly_and_datum_mates` `64.33s`, `s23` `42.37s`,
   `s24` `63.38s`, `s25` `107.07s`).
 * CrossCAD-IR `v1.3.2` conformance: **`L1 48/48`**, **`L2 48/48`**.
-* Offline test suite: **`3,381 passed`** (0 failed, 0 skipped).
+* Offline test suite: **`3,381 passed`** in dev workspace (with external
+  `CrossCAD-IR` checkout & specs); clean checkout / CI explicitly skips
+  absent optional external fixtures (0 failed).
 
 ## [1.17.0] — 2026-12-29 · Official CrossCAD-IR L0–L4 (@v1.3.2), Non-Rect Surface Planar, Open Surface Export & Golden Suite 25
 
@@ -116,7 +181,9 @@ scenarios. Public tools: **177** (`core`: **84**). `bare_tools`: **0**.
   (`Product1.1`/`偏移.4` `15→25 mm`, `translation_z`, reset `0.0 mm`), and
   `mvp_09` export roundtrip (`0.0016 m²`, `z=+0.005 m`), all
   `CATIA_OPEN_DOCS == 0`.
-* Offline suite: **`3,374 passed`** (0 failed, 0 skipped).
+* Offline suite: **`3,374` collected** (**`3,362 passed, 12 skipped`** in clean
+  checkout — 9 external `CrossCAD-IR` checkout + 3 optional unbundled TXT
+  specs; **`3,374 passed`** with external fixtures present; 0 failed).
 
 ## [1.16.0] — 2026-12-29 · MVP-10 L4 Associativity, Industrial Gear Pump & Differential Assemblies, Async Collab Bus
 
@@ -177,7 +244,9 @@ Public tools: **177** (`core`: **84**, `Assembly`: **20**, `Measurement`: **11**
 
 ### Verified
 
-* Offline suite: **`3,360 passed`** (0 failed, 0 skipped).
+* Offline suite: **`3,360` collected** (dev workspace with external fixtures:
+  **`3,360 passed`**, 0 failed; clean checkout explicitly skips absent
+  optional external fixtures/specs).
 * CrossCAD-IR `v1.3.0` conformance: **`L1 48/48`**, **`L2 48/48`**,
   **`L0 48/48`**, plus B30 L3 `surface_offset_open_v13.json` pass (`+5.000 mm`).
 * CrossCAD-IR Phase 3 MVP-10 (`catia` denominator **`8/8`**, `15` receipts):

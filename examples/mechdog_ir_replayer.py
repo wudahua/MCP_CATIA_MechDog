@@ -13,14 +13,15 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 DEFAULT_SPEC_PATH = Path(
-    r"F:\WorkBuddy Space\2026-10-20-13-31-14\测试用例\建模文本汇总（20261227）"
-    r"\小小机器狗_跨软件三维建模自然语言说明_v1.5.txt"
+    os.environ.get("MECHDOG_SPEC_PATH")
+    or (Path(__file__).resolve().parent / "specs" / "小小机器狗_跨软件三维建模自然语言说明_v1.5.txt")
 )
 
 # Authoritative OutSolid ground truth from D001-D021 of v1.5 (mm, mm^2, mm^3).

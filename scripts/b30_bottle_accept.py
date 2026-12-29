@@ -14,6 +14,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -24,9 +25,11 @@ from catia_mcp.tools.gsd import GSDTools
 from catia_mcp.tools.measurement import MeasurementTools, _stl_triangles
 from catia_mcp.tools.part_design import PartDesignTools
 
-DELIVER = (r"F:\WorkBuddy Space\2026-10-20-13-31-14\他人反馈的问题"
-           r"\可乐瓶五爪花瓣瓶底_交付")
-TMP = r"C:\Users\ADMINI~1\AppData\Local\Temp\bottle059"
+DELIVER = os.environ.get(
+    "CATIA_BOTTLE_DELIVER_DIR",
+    os.path.join(tempfile.gettempdir(), "bottle_deliver"),
+)
+TMP = os.path.join(tempfile.gettempdir(), "bottle059")
 
 
 def say(text: str = "") -> None:

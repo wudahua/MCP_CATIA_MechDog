@@ -196,3 +196,16 @@ def test_r2_04_equivalent_graph_compiles_without_gaps():
     assert plan.errors == []
     assert plan.steps[-1]["tool"] == "catia_mirror"
     assert plan.steps[-1]["args"] == {"plane": "zx", "allow_body_mirror": True}
+
+
+def test_server_info_distinguishes_runtime_capability_and_offline_adapter():
+    from catia_mcp.tools.diagnostics import DiagnosticsTools
+
+    diag = DiagnosticsTools(connection=None)
+    diag.tool_count = 177
+    res = diag._server_info_tool()
+    assert res["ok"] is True
+    cx = res["data"]["crosscad"]
+    assert cx["conformance_level_source"] == "runtime_package_version_capability"
+    assert cx["offline_adapter_levels"] == ["L1", "L2"]
+

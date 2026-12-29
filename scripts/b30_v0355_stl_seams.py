@@ -18,13 +18,17 @@ from __future__ import annotations
 
 import collections
 import math
+import os
 import sys
+import tempfile
 
+_STL_DIR = os.environ.get(
+    "CATIA_BOTTLE_STL_DIR",
+    os.path.join(tempfile.gettempdir(), "bottle_stl"),
+)
 STLS = (
-    (r"F:\WorkBuddy Space\2026-10-20-13-31-14\他人反馈的问题\CA建模-可乐瓶五爪花瓣瓶底"
-     r"\ColaBottle_PetalBase_v5.stl", "v5 (22 deg valley)"),
-    (r"F:\WorkBuddy Space\2026-10-20-13-31-14\他人反馈的问题\CA建模-可乐瓶五爪花瓣瓶底"
-     r"\ColaBottle_PetalBase_v6.stl", "v6 (8.50 mm valley, R3)"),
+    (os.path.join(_STL_DIR, "ColaBottle_PetalBase_v5.stl"), "v5 (22 deg valley)"),
+    (os.path.join(_STL_DIR, "ColaBottle_PetalBase_v6.stl"), "v6 (8.50 mm valley, R3)"),
 )
 
 

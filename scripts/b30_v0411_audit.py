@@ -38,7 +38,10 @@ from catia_mcp.tools.diagnostics import _CAPABILITY_CEILINGS  # noqa: E402
 from catia_mcp.tools.document import DocumentTools       # noqa: E402
 from catia_mcp.tools.part_design import PartDesignTools  # noqa: E402
 
-ORIGINAL = r"F:\WorkBuddy Space\2026-10-20-13-31-14\他人反馈的问题\SiphonBottle.CATPart"
+ORIGINAL = os.environ.get(
+    "CATIA_SIPHON_ORIGINAL",
+    os.path.join(tempfile.gettempdir(), "SiphonBottle.CATPart"),
+)
 _PROBE_ROOT = os.environ.get("CATIA_PROBE_ROOT") or os.path.join(
     tempfile.gettempdir(), "catia_probe_v0411")
 PROBE_ROOT = _PROBE_ROOT

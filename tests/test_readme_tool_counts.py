@@ -210,3 +210,42 @@ def test_the_chinese_readme_states_the_package_version():
         f"README.md intro tool count mismatch: {intro_tools} vs live {live}"
     )
 
+
+def test_docs_do_not_claim_unconditional_zero_skipped():
+    """Keep README/CHANGELOG honest about clean-checkout skips for external fixtures."""
+    zh = chinese_readme_text()
+    en = readme_text()
+    for name, text in (("README.md", zh), ("README.en.md", en)):
+        assert "0 skipped" not in text.lower(), f"{name} must not claim unconditional '0 skipped'"
+        assert "全绿" not in text or "离线测试" not in text.split("全绿")[0][-40:], (
+            f"{name} must not call offline test suite unconditionally '全绿'"
+        )
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    cutoff = changelog.index("## [1.15.0]")
+    recent = changelog[:cutoff]
+    for line in recent.splitlines():
+        if "(0 failed, 0 skipped)" in line.lower():
+            raise AssertionError(
+                f"Recent CHANGELOG line claims unconditional '(0 failed, 0 skipped)': {line}"
+            )
+
+
+def test_no_personal_workbuddy_drive_paths_in_code_or_scripts():
+    """Prevent reintroducing author-local personal drive paths in shipped code/scripts."""
+    pat = re.compile(r"F:[\\/]+WorkBuddy", re.I)
+    hits: list[str] = []
+    for sub in ("catia_mcp", "tests", "scripts", "examples", "benchmarks"):
+        base = ROOT / sub
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if "__pycache__" in p.parts or not p.is_file() or p.suffix not in (".py", ".md"):
+                continue
+            text = p.read_text(encoding="utf-8", errors="ignore")
+            for idx, ln in enumerate(text.splitlines(), 1):
+                if pat.search(ln):
+                    hits.append(f"{p.relative_to(ROOT)}:{idx}: {ln.strip()}")
+    assert not hits, "Found personal WorkBuddy absolute paths:\n" + "\n".join(hits)
+
+
