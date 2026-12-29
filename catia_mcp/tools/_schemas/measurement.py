@@ -866,22 +866,71 @@ def get_tool_definitions() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "catia_inspect_editable_parameters",
+            "description": (
+                "Read-only L4 parameter and constraint inspector for cold-start "
+                "discovery (e.g., Phase 3 P3-D second-edit tasks after clearing "
+                "session memory). For CATPart documents, enumerates parameters "
+                "with inferred value_kind/unit/feature_hint, formula relations, "
+                "driven_by/editable flags, and unbound offset-plane "
+                "associativity risks. For CATProduct assemblies, recursively "
+                "enumerates constraints (with scope_path::name selectors and "
+                "dimensions), components, poses, and nested subassemblies."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": {
+                        "type": "string",
+                        "enum": ["auto", "part", "assembly"],
+                        "default": "auto",
+                        "description": "Inspect mode; 'auto' detects .CATProduct vs .CATPart from active document.",
+                    },
+                    "filter": {
+                        "type": "string",
+                        "description": "Optional case-insensitive regex or substring filter on parameter/constraint name.",
+                    },
+                    "editable_only": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "When true, return only directly editable numeric parameters or active dimensional constraints.",
+                    },
+                    "include_system": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "In part mode, include non-numeric/system parameters such as Activity booleans.",
+                    },
+                    "max_items": {
+                        "type": "integer",
+                        "default": 200,
+                        "minimum": 1,
+                        "maximum": 1000,
+                        "description": "Maximum number of parameter or constraint entries returned.",
+                    },
+                },
+                "required": [],
+            },
+        },
+        {
             "name": "catia_l4_edit_parameter",
             "description": (
-                "Guarded L4 in-place edit for a CATPart parameter or "
-                "CATProduct constraint dimension. Enforces pre-write guards "
+                "Guarded L4 in-place edit for CATPart parameters or CATProduct "
+                "constraint dimensions (including nested subassembly scopes and "
+                "atomic multi-parameter edits). Enforces pre-write guards "
                 "(NotFound, MultipleCandidates, ConflictingIdentities against "
-                "expected_before) with write_called=false, isolates failed "
-                "regenerations without overwriting the disk file, optionally "
-                "saves/closes/reopens for post-reload readback + inertia + "
-                "SHA-256 verification, and flags stale volume or silent loss."
+                "expected_before, FormulaDriven) with write_called=false, "
+                "coerces integer count parameters (e.g., InstancesCount), "
+                "isolates failed regenerations without overwriting the disk "
+                "file, optionally saves (including dirty subassemblies), closes "
+                "parent-before-child, reopens, and verifies readback + inertia / "
+                "component_poses + SHA-256."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Exact parameter or constraint name (mutually complementary with pattern).",
+                        "description": "Exact parameter or constraint name (mutually complementary with pattern; omit when using edits).",
                     },
                     "pattern": {
                         "type": "string",
@@ -889,13 +938,42 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                     },
                     "value": {
                         "type": "number",
-                        "description": "Target numeric value in native CATIA units (mm, deg, or count).",
+                        "description": "Target numeric value in native CATIA units (mm, deg, or integer count).",
                     },
                     "target_kind": {
                         "type": "string",
                         "enum": ["part_parameter", "assembly_constraint"],
                         "default": "part_parameter",
                         "description": "Whether to target a Part parameter or an assembly constraint Dimension.",
+                    },
+                    "subassembly": {
+                        "type": "string",
+                        "description": "Optional nested subassembly scope path (e.g., 'SUB_MODULE.1' or 'A.1/B.1') for assembly_constraint edits.",
+                    },
+                    "edits": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": (
+                            "Optional atomic batch of edits (mutually exclusive with top-level name/pattern/value). "
+                            "All items pass preflight before any write; regeneration runs once; failure rolls back all writes."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "pattern": {"type": "string"},
+                                "value": {"type": "number"},
+                                "target_kind": {
+                                    "type": "string",
+                                    "enum": ["part_parameter", "assembly_constraint"],
+                                },
+                                "subassembly": {"type": "string"},
+                                "expected_before": {"type": "number"},
+                                "before_tol": {"type": "number", "minimum": 0},
+                                "allow_multiple": {"type": "boolean"},
+                            },
+                            "required": ["value"],
+                        },
                     },
                     "expected_before": {
                         "type": "number",
@@ -914,7 +992,7 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                     },
                     "verify_reload": {
                         "type": "boolean",
-                        "description": "Save, close, reopen, and verify post-reload state + SHA-256 (defaults true when file exists on disk).",
+                        "description": "Save, close (parent-before-child for assemblies), reopen, and verify post-reload state + SHA-256 (defaults true when file exists on disk).",
                     },
                     "file_path": {
                         "type": "string",
@@ -941,7 +1019,7 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "description": "Tolerance (mm3) for expected_volume_mm3 comparison.",
                     },
                 },
-                "required": ["value"],
+                "required": [],
             },
         },
     ]

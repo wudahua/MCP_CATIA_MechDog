@@ -2,6 +2,81 @@
 
 All notable changes to this project are documented here.
 
+## [1.15.0] — 2026-12-29 · L4 Cold-Start Discovery, Atomic Batch Edits & Nested Subassembly L4 Loops
+
+A MINOR release preparing `MCP_CATIA_MechDog` for CrossCAD-IR Phase 3 `P3-D`
+(10 community real-world edit tasks, including cleared-memory second edits).
+Public tools: **177** (`core`: **84**, `Assembly`: **20**, `Measurement`: **11**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Added
+
+* **`catia_inspect_editable_parameters`
+  ([l4_inspect.py](catia_mcp/tools/measurement/l4_inspect.py),
+  [measurement/__init__.py](catia_mcp/tools/measurement/__init__.py),
+  [_schemas/measurement.py](catia_mcp/tools/_schemas/measurement.py))**:
+  * Read-only cold-start inspector for `.CATPart` parameters (infers
+    `value_kind`, `unit`, `feature_hint`, `driven_by`, `editable`, `is_system`),
+    formula relations, and `UNBOUND_OFFSET_PLANE` associativity risks.
+  * Recursively walks `.CATProduct` assemblies (including nested subassemblies)
+    to return constraints with `scope_path::name` selectors, dimensions,
+    active/status flags, components, and poses.
+
+### Changed
+
+* **`catia_l4_edit_parameter`
+  ([l4_edit.py](catia_mcp/tools/measurement/l4_edit.py))**:
+  * Adds `L4_FORMULA_DRIVEN` pre-write stop-write guard (`write_called=false`).
+  * Adds integer coercion and fractional rejection for count parameters (e.g.,
+    `InstancesCount`).
+  * Adds `subassembly` scope support for nested `.CATProduct` constraints with
+    dirty-subassembly save and parent-before-child close order plus
+    `component_poses` readback.
+  * Adds atomic multi-parameter `edits=[...]` (full preflight before any write,
+    single regeneration, reverse in-memory rollback + disk SHA-256 preservation
+    on failure, single reload verification).
+* **`catia_probe_assembly_dofs`
+  ([dof_probe.py](catia_mcp/tools/assembly/dof_probe.py),
+  [assembly/__init__.py](catia_mcp/tools/assembly/__init__.py))**:
+  * Adds optional `subassembly` scope and accepts slash paths such as
+    `SUB_MODULE.1/SUB_BLOCK.2`, returning `scope_path`.
+* **Unit Tests
+  ([test_v1150_l4_inspect_batch_and_nested_2026_12_29.py](tests/test_v1150_l4_inspect_batch_and_nested_2026_12_29.py))**:
+  * Offline coverage for parameter classification (including localized B30
+    `目录数字` counts), zero-offset plane filtering, nested assembly inspection,
+    `L4_FORMULA_DRIVEN`, integer coercion, atomic batch edits & rollback,
+    nested save/close order, implicit `Save()` on short-path differences, and
+    nested DOF probing.
+
+### Fixed (Live CATIA V5-6R2020 B30 SP0 Findings)
+
+* **Same-path `Save()` vs `SaveAs()`**: implicit reload edits (omitting
+  `file_path`) now always invoke `doc.Save()` instead of comparing `FullName`
+  strings (avoids Windows `8.3` short-path mismatches triggering `E_FAIL` on
+  `CATIAProductDocument.SaveAs`).
+* **Localized B30 count & zero-offset risk filtering**: adds `目录数字` to
+  count classification and integer coercion; ignores zero-offset (`z = 0.0`)
+  base sketch frames while flagging nonzero unbound `Offset` / `FRAME.O\Z`
+  parameters.
+
+### Live Verification (CATIA V5-6R2020 B30 SP0, `CATIA_OPEN_DOCS: 0 -> 0`)
+
+* `catia_tangent_angle_assembly`: blind inspect discovered `角度.7` (`30°`);
+  reloaded edits `30° -> 45° -> 15°` produced exact `rotZ = 45.0° / 15.0°`
+  with `ROLLER_PIN` held at `[40.0, 0.0, 0.0] mm`; 6-DOF probe suppressing
+  `角度.7` returned `free_dofs=["rotation_z"]`, `reset_max_err_mm=0.0`.
+* `catia_nested_subasm_datum_assembly`: root `偏移.4` `10 -> 22 mm`
+  (`Product1.1` `origin=[0, 0, 22] mm`) and nested `Product1.1::偏移.4`
+  `15 -> 25 mm` (`Product1.1/SUB_BLOCK.2` local `origin=[0, 0, 25] mm`)
+  persisted across reload; root and nested 6-DOF probes both returned
+  `free_dofs=["translation_z"]`, `reset_max_err_mm=0.0`.
+* Pilot #1 `mounting_plate_counterbore`: blind inspect reported
+  `associativity_risks=[]`, guarded `sk_cbore_seed_FRAME.O\Z` with
+  `L4_FORMULA_DRIVEN` (`write_called=false`), refused conflicting batch with
+  `L4_CONFLICTING_IDENTITIES` (`write_called=false`), and executed a 5-param
+  atomic batch (`10->20`, `2× pitch 25->30`, `2× 目录数字 1 3->4`) matching
+  analytic volume **`313029.4636 mm³` (`DIFF = -0.0000 mm³`)**.
+
 ## [1.14.0] — 2026-12-29 · Formal `catia_probe_assembly_dofs` & `catia_l4_edit_parameter` Tools
 
 A MINOR release promoting the two core runtime primitives battle-tested across

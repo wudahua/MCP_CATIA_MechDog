@@ -50,7 +50,7 @@ def test_execute_ir_registration_and_no_session() -> None:
     srv = CATIAMCPServer(profile="full")
     all_names = list(srv._tool_router.keys())
     assert "catia_execute_ir" in all_names
-    assert len(all_names) == 176
+    assert len(all_names) == 177
     assert len(srv.planner_tools.get_tool_definitions()) == 4
     assert "catia_execute_ir" in PlannerTools.NO_SESSION
 

@@ -69,6 +69,7 @@ from catia_mcp.tools.measurement.inertia import MeasurementInertiaMixin
 from catia_mcp.tools.measurement.bbox import MeasurementBBoxMixin
 from catia_mcp.tools.measurement.extreme_and_audit import MeasurementExtremeAuditMixin
 from catia_mcp.tools.measurement.l4_edit import MeasurementL4EditMixin
+from catia_mcp.tools.measurement.l4_inspect import MeasurementL4InspectMixin
 from catia_mcp.tools.measurement.parameters import MeasurementParametersMixin
 
 
@@ -77,6 +78,7 @@ class MeasurementTools(
     MeasurementBBoxMixin,
     MeasurementExtremeAuditMixin,
     MeasurementParametersMixin,
+    MeasurementL4InspectMixin,
     MeasurementL4EditMixin,
 ):
     """Tools for measurement and analysis in CATIA V5."""
@@ -159,6 +161,8 @@ class MeasurementTools(
                                             arguments.get("feature"))
             case "catia_set_parameter":
                 return self._set_parameter(arguments["name"], arguments["value"])
+            case "catia_inspect_editable_parameters":
+                return self._inspect_editable_parameters(arguments)
             case "catia_l4_edit_parameter":
                 return self._l4_edit_parameter(arguments)
             case "catia_update_part":

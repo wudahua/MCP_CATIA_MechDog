@@ -27,7 +27,7 @@ def test_v1140_tools_registered_and_in_expected_profiles() -> None:
     asm = CATIAMCPServer(profile="assembly")
     core = CATIAMCPServer(profile="core")
     drw = CATIAMCPServer(profile="drawing")
-    assert len(full._tool_router) == 176
+    assert len(full._tool_router) == 177
     assert "catia_probe_assembly_dofs" in full._tool_router
     assert "catia_probe_assembly_dofs" in asm._tool_router
     assert "catia_probe_assembly_dofs" not in drw._tool_router

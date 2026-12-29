@@ -25,8 +25,8 @@ def test_var_fillet_tool_registered_and_profile_counts():
     core = CATIAMCPServer(profile="core")
     assert "catia_var_fillet" in full._tool_router
     assert "catia_var_fillet" in core._tool_router
-    assert len(full._tool_router) == 176
-    assert len(core._tool_router) == 83
+    assert len(full._tool_router) == 177
+    assert len(core._tool_router) == 84
 
 
 def test_var_fillet_validation_rejects_bad_inputs():

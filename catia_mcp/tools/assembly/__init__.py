@@ -1057,19 +1057,30 @@ class AssemblyTools(
                 "name": "catia_probe_assembly_dofs",
                 "description": (
                     "Run a live 6-DOF perturbation probe (translation X/Y/Z and "
-                    "rotation X/Y/Z) on an assembly component via VBScript "
-                    "GetComponents/SetComponents/Move.Apply. Optionally "
-                    "suppresses one named constraint during the probe and "
+                    "rotation X/Y/Z) on an assembly component (top-level or nested "
+                    "subassembly) via VBScript GetComponents/SetComponents/Move.Apply. "
+                    "Optionally suppresses one named constraint during the probe and "
                     "restores both constraint activation and initial pose in "
-                    "finally. Reports free_dofs, locked_dofs, per-DOF deltas, "
-                    "and reset_max_err_mm."
+                    "finally. Reports scope_path, free_dofs, locked_dofs, per-DOF "
+                    "deltas, and reset_max_err_mm."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "component_name": {
                             "type": "string",
-                            "description": "Instance Name or PartNumber of the component to probe.",
+                            "description": (
+                                "Instance Name or PartNumber of the component to probe. "
+                                "Also accepts nested slash paths like 'SUB_MODULE.1/SUB_BLOCK.2' "
+                                "when subassembly is omitted."
+                            ),
+                        },
+                        "subassembly": {
+                            "type": "string",
+                            "description": (
+                                "Optional nested subassembly scope path (e.g., 'SUB_MODULE.1' "
+                                "or 'A.1/B.1') owning the target component and constraint."
+                            ),
                         },
                         "suppress_constraint": {
                             "type": "string",

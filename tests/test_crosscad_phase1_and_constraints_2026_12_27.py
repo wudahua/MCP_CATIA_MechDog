@@ -122,7 +122,7 @@ def test_add_assembly_constraint_registration_and_opt_out(monkeypatch):
     srv = CATIAMCPServer(profile="full")
     all_names = list(srv._tool_router.keys())
     assert "catia_add_assembly_constraint" in all_names
-    assert len(all_names) == 176
+    assert len(all_names) == 177
     assert len(AssemblyTools(srv.connection).get_tool_definitions()) == 20
 
     tools = AssemblyTools(connection=None)
@@ -306,7 +306,7 @@ def test_catia_inertia_to_baseline_and_server_info():
     assert compare_baselines(b, b)["verdict"] == "PASS_CORE_STRICT"
 
     diag = DiagnosticsTools(connection=None)
-    diag.tool_count = 176
+    diag.tool_count = 177
     res = diag._server_info_tool()
     assert res["ok"] is True
     cx = res["data"]["crosscad"]

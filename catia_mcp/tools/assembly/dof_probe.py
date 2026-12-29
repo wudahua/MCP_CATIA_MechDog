@@ -154,11 +154,19 @@ class AssemblyDofProbeMixin:
         )
 
     def _probe_assembly_dofs(self, args: dict[str, Any]) -> dict[str, Any]:
-        comp_name = str(args.get("component_name") or "").strip()
-        if not comp_name:
+        raw_comp_name = str(args.get("component_name") or "").strip()
+        if not raw_comp_name:
             raise ArgumentRejected(
                 "component_name is required.", code="BAD_ARGUMENT", stage="validate"
             )
+        raw_subasm = str(args.get("subassembly") or "").strip().strip("/")
+        if not raw_subasm and "/" in raw_comp_name:
+            parts = [seg.strip() for seg in raw_comp_name.strip("/").split("/") if seg.strip()]
+            raw_subasm = "/".join(parts[:-1])
+            comp_name = parts[-1]
+        else:
+            comp_name = raw_comp_name
+
         translation_mm = float(args.get("translation_mm", 10.0))
         rotation_deg = float(args.get("rotation_deg", 10.0))
         translation_tol_mm = float(args.get("translation_tol_mm", 1.0))
@@ -184,8 +192,29 @@ class AssemblyDofProbeMixin:
                 "Active document is not an assembly (.CATProduct).",
                 code="NOT_AN_ASSEMBLY",
             )
-        product = doc.Product
-        prods = product.Products
+        root_product = doc.Product
+        target_product = root_product
+        resolved_scope_segs: list[str] = []
+        if raw_subasm:
+            for seg in raw_subasm.split("/"):
+                prods_cur = target_product.Products
+                sub_child = None
+                for i in range(1, int(prods_cur.Count) + 1):
+                    ch = prods_cur.Item(i)
+                    if str(getattr(ch, "Name", "")) == seg or str(getattr(ch, "PartNumber", "")) == seg:
+                        sub_child = ch
+                        break
+                if sub_child is None:
+                    raise PreconditionRejected(
+                        f"Subassembly '{seg}' (in '{raw_subasm}') not found in active assembly.",
+                        code="SUBASSEMBLY_NOT_FOUND",
+                    )
+                target_product = sub_child.ReferenceProduct
+                resolved_scope_segs.append(str(getattr(sub_child, "Name", seg)))
+        scope_path = "/".join(resolved_scope_segs)
+        is_nested = bool(scope_path)
+
+        prods = target_product.Products
         comp = None
         for i in range(1, int(prods.Count) + 1):
             ch = prods.Item(i)
@@ -196,7 +225,8 @@ class AssemblyDofProbeMixin:
                 break
         if comp is None:
             raise ComponentNotFound(
-                f"Component '{comp_name}' not found in active assembly."
+                f"Component '{comp_name}' not found in "
+                + (f"subassembly '{scope_path}'." if scope_path else "active assembly.")
             )
 
         resolved_name = str(getattr(comp, "Name", comp_name))
@@ -213,9 +243,14 @@ class AssemblyDofProbeMixin:
         reset_origin = list(initial_origin)
         reset_max_err_mm = 0.0
 
+        def _update_scope() -> None:
+            target_product.Update()
+            if is_nested:
+                root_product.Update()
+
         try:
             if suppress_name:
-                cst = self._find_constraint_for_probe(product, str(suppress_name))
+                cst = self._find_constraint_for_probe(target_product, str(suppress_name))
                 suppressed_resolved = str(getattr(cst, "Name", suppress_name))
                 try:
                     was_active = not bool(cst.IsInactive())
@@ -223,14 +258,14 @@ class AssemblyDofProbeMixin:
                     was_active = True
                 if was_active:
                     cst.Deactivate()
-                    product.Update()
+                    _update_scope()
 
             for dof_name in DOF_ORDER:
                 set_position_components(app, comp.Position, initial_pose)
-                product.Update()
+                _update_scope()
                 before_pose = position_components(app, comp.Position)
                 apply_move_components(app, comp.Move, matrices[dof_name])
-                product.Update()
+                _update_scope()
                 after_pose = position_components(app, comp.Position)
                 entry = classify_dof_probe(
                     before_pose,
@@ -250,7 +285,7 @@ class AssemblyDofProbeMixin:
                         pass
                 try:
                     set_position_components(app, comp.Position, initial_pose)
-                    product.Update()
+                    _update_scope()
                     after_restore = position_components(app, comp.Position)
                     reset_origin = [
                         round(after_restore[9], 6),
@@ -265,6 +300,7 @@ class AssemblyDofProbeMixin:
 
         msg = (
             f"Probed 6 DOFs for '{resolved_name}'"
+            + (f" in '{scope_path}'" if scope_path else "")
             + (f" (suppressed '{suppressed_resolved}')" if suppressed_resolved else "")
             + f": free={free_dofs or 'none'}, locked={len(locked_dofs)}"
             + (f", restored (max err {reset_max_err_mm:.4f} mm)." if restore else " (left perturbed).")
@@ -274,6 +310,7 @@ class AssemblyDofProbeMixin:
             msg,
             data={
                 "component": resolved_name,
+                "scope_path": scope_path,
                 "suppressed_constraint": suppressed_resolved,
                 "free_dofs": free_dofs,
                 "locked_dofs": locked_dofs,
