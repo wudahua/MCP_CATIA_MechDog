@@ -1178,6 +1178,360 @@ def s22_rotated_cylinder_chord_sagitta_nominal_fit(_srv: CATIAMCPServer) -> dict
     }
 
 
+def s23_l4_cold_start_atomic_batch_and_conflict_guard(srv: CATIAMCPServer) -> dict[str, Any]:
+    import hashlib
+
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s23_"))
+    part_path = os.path.join(tmp_dir, "GoldenL4Batch.CATPart")
+    doc = _new_part(srv)
+    try:
+        srv._execute_tool("catia_create_sketch", {"plane": "xy"})
+        srv._execute_tool("catia_sketch_rectangle", {"x1": -20.0, "y1": -15.0, "x2": 20.0, "y2": 15.0})
+        srv._execute_tool("catia_close_sketch", {})
+        assert _unwrap(srv._execute_tool("catia_pad", {"height": 10.0, "direction": "normal"}))["ok"]
+        fil = _unwrap(srv._execute_tool("catia_fillet", {
+            "radius": 2.0,
+            "edge_anchors": [[20.0, 15.0, 5.0]],
+            "anchor_tol": 1.0,
+        }))
+        assert fil["ok"] is True, fil
+        assert _unwrap(srv._execute_tool("catia_save_document", {"file_path": part_path, "overwrite": True}))["ok"]
+        _close_quiet(doc)
+        doc = None
+
+        sha_before = hashlib.sha256(open(part_path, "rb").read()).hexdigest()
+        doc = srv.connection.documents.Open(part_path)
+        insp = _unwrap(srv._execute_tool("catia_inspect_editable_parameters", {"editable_only": True}))
+        assert insp["ok"] is True, insp
+        plist = (insp.get("data") or {}).get("parameters") or []
+        p_h = next(p["name"] for p in plist if ("凸台" in p["name"] or "Pad" in p["name"]) and ("长度" in p["name"] or "Length" in p["name"]) and abs(float(p.get("value") or 0.0) - 10.0) < 0.1)
+        p_r = next(p["name"] for p in plist if ("倒圆角" in p["name"] or "Fillet" in p["name"]) and ("半径" in p["name"] or "Radius" in p["name"]) and abs(float(p.get("value") or 0.0) - 2.0) < 0.1)
+
+        # Conflict guard must refuse before writing and keep file SHA-256 identical
+        bad = _unwrap(srv._execute_tool("catia_l4_edit_parameter", {
+            "target_kind": "part_parameter",
+            "name": p_h,
+            "value": 15.0,
+            "expected_before": 99.0,
+            "before_tol": 0.05,
+        }))
+        assert bad["ok"] is False and bad.get("code") == "L4_CONFLICTING_IDENTITIES", bad
+        assert ((bad.get("data") or {}).get("write_called") is False), bad
+        sha_after_guard = hashlib.sha256(open(part_path, "rb").read()).hexdigest()
+        assert sha_after_guard == sha_before
+
+        # Atomic 2-parameter batch edit with reload verification
+        batch = _unwrap(srv._execute_tool("catia_l4_edit_parameter", {
+            "target_kind": "part_parameter",
+            "edits": [
+                {"name": p_h, "value": 16.0, "expected_before": 10.0, "before_tol": 0.05},
+                {"name": p_r, "value": 4.0, "expected_before": 2.0, "before_tol": 0.05},
+            ],
+            "verify_reload": True,
+            "expect_volume_change": True,
+        }))
+        assert batch["ok"] is True, batch
+        inert = _unwrap(srv._execute_tool("catia_get_inertia", {}))["data"]
+        vol = float(inert["volume_mm3"])
+        exp_vol = (40.0 * 30.0 - (1.0 - math.pi * 0.25) * 4.0 * 4.0) * 16.0
+        assert abs(vol - exp_vol) < 0.5, f"expected {exp_vol:.4f}, got {vol:.4f}"
+        _close_quiet(doc)
+        doc = None
+        return {"volume_mm3": round(vol, 4), "expected_mm3": round(exp_vol, 4), "guard_code": bad.get("code")}
+    finally:
+        _close_quiet(doc)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s24_nonrect_surface_planar_offset_and_export_roundtrip(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s24_"))
+    part_path = os.path.join(tmp_dir, "GoldenNonRectSurf.CATPart")
+    doc = None
+    try:
+        ir_c = {
+            "schema_version": "crosscad-ir/1.3",
+            "profile_version": "1.3.0",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_sf",
+                    "type": "sketch",
+                    "ref": {"datum": "front", "offset": 0.0},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "diameter": 0.04}],
+                },
+                {"id": "sf_1", "type": "surface_planar", "sketch": "sk_sf"},
+                {"id": "sf_off", "type": "surface_offset", "surface": "sf_1", "distance": 0.005, "closed": False},
+            ],
+        }
+        res = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": ir_c,
+            "verify_mode": "final_reload",
+            "model_name": "GoldenNonRectSurf",
+            "save_path": part_path,
+            "keep_open": True,
+        }))
+        assert res["ok"] is True, res
+        doc = srv.connection.active_document
+        insp = _unwrap(srv._execute_tool("catia_inspect_editable_parameters", {"editable_only": True}))
+        plist = (insp.get("data") or {}).get("parameters") or []
+        p_off = next(p["name"] for p in plist if "sf_off" in p["name"] and abs(float(p.get("value") or 0.0) - 5.0) < 0.1)
+        p_rad = next(p["name"] for p in plist if "sk_sf" in p["name"] and ("半径" in p["name"] or "Radius" in p["name"]) and abs(float(p.get("value") or 0.0) - 20.0) < 0.1)
+
+        assert _unwrap(srv._execute_tool("catia_l4_edit_parameter", {
+            "target_kind": "part_parameter",
+            "name": p_off,
+            "value": 12.0,
+            "expected_before": 5.0,
+            "before_tol": 0.05,
+            "verify_reload": True,
+            "expect_volume_change": False,
+        }))["ok"] is True
+        assert _unwrap(srv._execute_tool("catia_l4_edit_parameter", {
+            "target_kind": "part_parameter",
+            "name": p_rad,
+            "value": 30.0,
+            "expected_before": 20.0,
+            "before_tol": 0.05,
+            "verify_reload": True,
+            "expect_volume_change": False,
+        }))["ok"] is True
+
+        # Measure associative sf_off area and signed Z
+        active = srv.connection.active_document
+        part = active.Part
+        sf = next(hs for hb in part.HybridBodies for hs in hb.HybridShapes if hs.Name == "sf_off")
+        spa = active.GetWorkbench("SPAWorkbench")
+        m = spa.GetMeasurable(part.CreateReferenceFromObject(sf))
+        area_mm2 = float(m.Area) * 1e6
+        exp_area = math.pi * 30.0 * 30.0
+        assert abs(area_mm2 - exp_area) < 0.1, f"expected {exp_area:.4f}, got {area_mm2:.4f}"
+
+        hsf = part.HybridShapeFactory
+        pt = hsf.AddNewPointCoord(0.0, 0.0, 200.0)
+        part.HybridBodies.Item(1).AppendHybridShape(pt)
+        part.Update()
+        z_mm = 200.0 - float(m.GetMinimumDistance(part.CreateReferenceFromObject(pt)))
+        sel = active.Selection
+        sel.Clear()
+        sel.Add(pt)
+        sel.Delete()
+        part.Update()
+        assert abs(z_mm - 12.0) < 1e-3, f"expected +12.0 mm, got {z_mm}"
+
+        # Round-trip export Profile 1.3 open surface IR
+        exp_res = _unwrap(srv._execute_tool("catia_export_ir", {"schema_version": "crosscad-ir/1.3"}))
+        assert exp_res["ok"] is True, exp_res
+        exp_data = exp_res["data"]
+        assert exp_data["validation"]["ok"] is True, exp_data["validation"]
+        nodes = exp_data["ir"]["nodes"]
+        off_nodes = [n for n in nodes if n["type"] == "surface_offset"]
+        assert len(off_nodes) == 1
+        assert off_nodes[0]["closed"] is False
+        assert abs(off_nodes[0]["distance"] - 0.012) < 1e-6
+        sk_nodes = [n for n in nodes if n["type"] == "sketch"]
+        assert any(e.get("kind") == "circle" for sk in sk_nodes for e in sk.get("profile", []))
+        _close_quiet(active)
+        doc = None
+        return {"area_mm2": round(area_mm2, 4), "z_mm": round(z_mm, 4), "exported_nodes": len(nodes)}
+    finally:
+        _close_quiet(doc)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s25_nested_subasm_6dof_probe_and_l4_edit(srv: CATIAMCPServer) -> dict[str, Any]:
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s25_"))
+    parts_dir = os.path.join(tmp_dir, "parts")
+    asm_dir = os.path.join(tmp_dir, "assemblies")
+    os.makedirs(parts_dir, exist_ok=True)
+    os.makedirs(asm_dir, exist_ok=True)
+    try:
+        block_ir = {
+            "schema_version": "crosscad-ir/1.2",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_1",
+                    "type": "sketch",
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.02, "height": 0.02}],
+                },
+                {"id": "pad_1", "type": "extrude", "sketch": "sk_1", "operation": "boss", "depth": 0.01},
+            ],
+        }
+        id_tf = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        off_tf = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.02, 1.0]
+        sub_ir = {
+            "schema_version": "crosscad-ir/1.2",
+            "units": "meters",
+            "document_type": "assembly",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {"id": "b1", "type": "component", "source": {"path": "parts/block.ir.json"}, "transform": id_tf, "rotation_order": "row_major"},
+                {"id": "b2", "type": "component", "source": {"path": "parts/block.ir.json"}, "transform": off_tf, "rotation_order": "row_major"},
+                {"id": "m_sub_fix", "type": "mate", "mate_type": "lock", "sides": [{"component": "b1", "kind": "component"}]},
+                {
+                    "id": "m_sub_yz",
+                    "type": "mate",
+                    "mate_type": "coincident",
+                    "sides": [
+                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
+                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
+                    ],
+                },
+                {
+                    "id": "m_sub_zx",
+                    "type": "mate",
+                    "mate_type": "coincident",
+                    "sides": [
+                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 1.0, 0.0], "origin_anchor_verified": True}},
+                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 1.0, 0.0], "origin_anchor_verified": True}},
+                    ],
+                },
+                {
+                    "id": "m_sub_xy",
+                    "type": "mate",
+                    "mate_type": "distance",
+                    "value": 0.015,
+                    "sides": [
+                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
+                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
+                    ],
+                },
+            ],
+        }
+        top_ir = {
+            "schema_version": "crosscad-ir/1.2",
+            "units": "meters",
+            "document_type": "assembly",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {"id": "base", "type": "component", "source": {"path": "parts/block.ir.json"}, "transform": id_tf, "rotation_order": "row_major"},
+                {"id": "sub_1", "type": "component", "source": {"path": "assemblies/sub.ir.json"}, "transform": off_tf, "rotation_order": "row_major"},
+                {"id": "m_fix", "type": "mate", "mate_type": "lock", "sides": [{"component": "base", "kind": "component"}]},
+                {
+                    "id": "m_datum_yz",
+                    "type": "mate",
+                    "mate_type": "coincident",
+                    "sides": [
+                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
+                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
+                    ],
+                },
+                {
+                    "id": "m_datum_xy",
+                    "type": "mate",
+                    "mate_type": "distance",
+                    "value": 0.01,
+                    "sides": [
+                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
+                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
+                    ],
+                },
+            ],
+        }
+        block_p = os.path.join(parts_dir, "block.ir.json")
+        sub_p = os.path.join(asm_dir, "sub.ir.json")
+        top_p = os.path.join(asm_dir, "top.ir.json")
+        for path_i, obj_i in ((block_p, block_ir), (sub_p, sub_ir), (top_p, top_ir)):
+            with open(path_i, "w", encoding="utf-8") as fh:
+                json.dump(obj_i, fh, ensure_ascii=False, indent=2)
+
+        top_cat = os.path.join(tmp_dir, "GoldenS25Top.CATProduct")
+        res = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir_file": top_p,
+            "verify_mode": "final_reload",
+            "model_name": "GoldenS25Top",
+            "save_path": top_cat,
+            "keep_open": True,
+        }))
+        assert res["ok"] is True, res
+
+        insp = _unwrap(srv._execute_tool("catia_inspect_editable_parameters", {"editable_only": True}))
+        assert insp["ok"] is True, insp
+        idata = insp.get("data") or {}
+        sub_csts = [c for c in (idata.get("constraints") or []) if c.get("scope_path") and c.get("value") is not None and abs(float(c["value"]) - 15.0) < 0.1]
+        assert len(sub_csts) == 1, f"expected 1 nested 15mm constraint, got {idata.get('constraints')}"
+        sc = sub_csts[0]
+        sub_scope = sc["scope_path"]
+        cst_name = sc["name"]
+
+        edit_res = _unwrap(srv._execute_tool("catia_l4_edit_parameter", {
+            "target_kind": "assembly_constraint",
+            "subassembly": sub_scope,
+            "name": cst_name,
+            "value": 25.0,
+            "expected_before": 15.0,
+            "before_tol": 0.1,
+            "verify_reload": True,
+        }))
+        assert edit_res["ok"] is True, edit_res
+
+        # Probe nested slider component with the driving offset constraint suppressed
+        sub_comps = [c["name"] for c in (idata.get("components") or []) if c.get("scope_path") == sub_scope]
+        slider_inst = next(nm for nm in sub_comps if "2" in nm) if any("2" in nm for nm in sub_comps) else sub_comps[-1]
+        probe = _unwrap(srv._execute_tool("catia_probe_assembly_dofs", {
+            "component_name": slider_inst,
+            "subassembly": sub_scope,
+            "suppress_constraint": cst_name,
+        }))
+        assert probe["ok"] is True, probe
+        pdata = probe.get("data") or {}
+        free_dofs = list(pdata.get("free_dofs") or [])
+        assert free_dofs == ["translation_z"], pdata
+        reset_err = float((pdata.get("reset_state") or {}).get("max_error_mm") or 0.0)
+        assert reset_err < 1e-4, pdata
+
+        # Close parent before child (active_document first, then ascending .catproduct, then .catpart)
+        app = srv.connection.app
+        _close_parent_before_child(app)
+        return {"sub_scope": sub_scope, "constraint": cst_name, "free_dofs": free_dofs, "reset_error_mm": reset_err}
+    finally:
+        _close_parent_before_child(srv.connection.app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _close_parent_before_child(app: Any) -> None:
+    """Close CATIA documents parent-first (active .CATProduct, then ascending .CATProduct, then .CATPart)."""
+    for _ in range(64):
+        if int(app.Documents.Count) <= 0:
+            return
+        closed = False
+        try:
+            act = app.ActiveDocument
+            if str(getattr(act, "Name", "") or "").lower().endswith(".catproduct"):
+                act.Close()
+                closed = True
+        except Exception:  # noqa: BLE001
+            pass
+        if not closed:
+            cnt = int(app.Documents.Count)
+            for idx in range(1, cnt + 1):
+                try:
+                    d = app.Documents.Item(idx)
+                    if str(getattr(d, "Name", "") or "").lower().endswith(".catproduct"):
+                        d.Close()
+                        closed = True
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+        if not closed:
+            cnt = int(app.Documents.Count)
+            for idx in range(1, cnt + 1):
+                try:
+                    d = app.Documents.Item(idx)
+                    if str(getattr(d, "Name", "") or "").lower().endswith(".catpart"):
+                        d.Close()
+                        closed = True
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+        if not closed:
+            break
+
+
 SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("01_server_info_and_diagnose", s01_server_info_and_diagnose),
     ("02_save_chinese_folder_ascii_name", s02_save_chinese_folder_ascii_name),
@@ -1201,6 +1555,9 @@ SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("20_crosscad_region_anchors_2d_roundtrip", s20_crosscad_region_anchors_2d_roundtrip),
     ("21_step_audit_single_part", s21_step_audit_single_part),
     ("22_rotated_cylinder_chord_sagitta_nominal_fit", s22_rotated_cylinder_chord_sagitta_nominal_fit),
+    ("23_l4_cold_start_atomic_batch_and_conflict_guard", s23_l4_cold_start_atomic_batch_and_conflict_guard),
+    ("24_nonrect_surface_planar_offset_and_export_roundtrip", s24_nonrect_surface_planar_offset_and_export_roundtrip),
+    ("25_nested_subasm_6dof_probe_and_l4_edit", s25_nested_subasm_6dof_probe_and_l4_edit),
 ]
 
 
