@@ -157,8 +157,16 @@ def test_lower_surface_planar_bounded_vs_infinite_and_surface_offset() -> None:
 
     ctx_bnd = dict(ctx_inf, bounded_planar_surfaces={"sf_1"})
     st_bnd = lower_surface_planar({"id": "sf_1", "type": "surface_planar", "sketch": "sk_sf"}, ctx_bnd)
-    assert [s["tool"] for s in st_bnd] == ["catia_gsd_line", "catia_gsd_extrude"]
-    assert st_bnd[1]["args"]["limit1"] == pytest.approx(40.0)
+    assert [s["tool"] for s in st_bnd] == [
+        "catia_create_sketch",
+        "catia_sketch_line",
+        "catia_sketch_constraint",
+        "catia_close_sketch",
+        "catia_gsd_extrude",
+    ]
+    assert st_bnd[2]["args"]["value"] == pytest.approx(40.0)
+    assert st_bnd[4]["args"]["profile"] == "sf_1_edge_sk"
+    assert st_bnd[4]["args"]["limit1"] == pytest.approx(40.0)
 
     st_off = lower_surface_offset(
         {"id": "sf_off", "type": "surface_offset", "surface": "sf_1", "distance": 0.005, "closed": False},

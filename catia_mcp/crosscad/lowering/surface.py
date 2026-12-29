@@ -332,14 +332,38 @@ def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
             v_min = cy - h_mm * 0.5
             p1 = [origin_mm[i] + u_min * u_vec[i] + v_min * v_vec[i] for i in range(3)]
             p2 = [origin_mm[i] + u_max * u_vec[i] + v_min * v_vec[i] for i in range(3)]
-            edge_name = f"{nid}_edge"
+            edge_sk_name = f"{nid}_edge_sk"
             ctx.setdefault("bounded_surface_normals", {})[nid] = normal
             return [
                 {
-                    "id": edge_name,
+                    "id": f"{edge_sk_name}_create",
                     "node_id": nid,
-                    "tool": "catia_gsd_line",
-                    "args": {"point1": p1, "point2": p2, "name": edge_name},
+                    "tool": "catia_create_sketch",
+                    "args": {
+                        "plane": {"type": "frame", "origin": origin_mm, "u": u_vec, "v": v_vec},
+                        "name": edge_sk_name,
+                    },
+                    "expect": {},
+                },
+                {
+                    "id": f"{edge_sk_name}_line",
+                    "node_id": nid,
+                    "tool": "catia_sketch_line",
+                    "args": {"x1": u_min, "y1": v_min, "x2": u_max, "y2": v_min},
+                    "expect": {},
+                },
+                {
+                    "id": f"{edge_sk_name}_w_cst",
+                    "node_id": nid,
+                    "tool": "catia_sketch_constraint",
+                    "args": {"type": "distance", "geometry_index_1": 2, "value": w_mm},
+                    "expect": {},
+                },
+                {
+                    "id": f"{edge_sk_name}_close",
+                    "node_id": nid,
+                    "tool": "catia_close_sketch",
+                    "args": {},
                     "expect": {},
                 },
                 {
@@ -347,7 +371,7 @@ def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
                     "node_id": nid,
                     "tool": "catia_gsd_extrude",
                     "args": {
-                        "profile": edge_name,
+                        "profile": edge_sk_name,
                         "direction": v_vec,
                         "limit1": h_mm,
                         "limit2": 0.0,

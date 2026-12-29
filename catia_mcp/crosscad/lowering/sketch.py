@@ -75,11 +75,15 @@ def _slot_d2_steps(
     sid: str,
     ent: dict[str, Any],
     construction: bool,
+    *,
+    base_idx: int = 2,
 ) -> list[dict[str, Any]]:
-    """Expand canonical D2 ``slot`` (x1, y1, x2, y2, width in m) to 2 lines + 2 semicircles."""
+    """Expand canonical D2 ``slot`` (x1, y1, x2, y2, width in m) to 2 lines + 2 semicircles
+    with parametric tangency & width distance constraints for L4 editing."""
     x1, y1 = m_to_mm(ent["x1"]), m_to_mm(ent["y1"])
     x2, y2 = m_to_mm(ent["x2"]), m_to_mm(ent["y2"])
-    r = m_to_mm(ent["width"]) * 0.5
+    w_mm = round(m_to_mm(ent["width"]), 6)
+    r = w_mm * 0.5
     dx, dy = x2 - x1, y2 - y1
     length = math.hypot(dx, dy)
     if length <= 1e-9 or r <= 0.0:
@@ -89,7 +93,8 @@ def _slot_d2_steps(
     p2l = [round(x2 + nx * r, 6), round(y2 + ny * r, 6)]
     p2r = [round(x2 - nx * r, 6), round(y2 - ny * r, 6)]
     p1r = [round(x1 - nx * r, 6), round(y1 - ny * r, 6)]
-    return [
+    i_l1, i_a1, i_l2, i_a2 = base_idx, base_idx + 1, base_idx + 2, base_idx + 3
+    steps: list[dict[str, Any]] = [
         {
             "id": f"{sid}_l1",
             "node_id": nid,
@@ -135,6 +140,25 @@ def _slot_d2_steps(
             "expect": {},
         },
     ]
+    if not construction:
+        if abs(dy) <= 1e-6:
+            steps.append({"id": f"{sid}_h1", "node_id": nid, "tool": "catia_sketch_constraint", "args": {"type": "horizontal", "geometry_index_1": i_l1}, "expect": {}})
+            steps.append({"id": f"{sid}_h2", "node_id": nid, "tool": "catia_sketch_constraint", "args": {"type": "horizontal", "geometry_index_1": i_l2}, "expect": {}})
+        elif abs(dx) <= 1e-6:
+            steps.append({"id": f"{sid}_v1", "node_id": nid, "tool": "catia_sketch_constraint", "args": {"type": "vertical", "geometry_index_1": i_l1}, "expect": {}})
+            steps.append({"id": f"{sid}_v2", "node_id": nid, "tool": "catia_sketch_constraint", "args": {"type": "vertical", "geometry_index_1": i_l2}, "expect": {}})
+        else:
+            steps.append({"id": f"{sid}_par", "node_id": nid, "tool": "catia_sketch_constraint", "args": {"type": "parallel", "geometry_index_1": i_l1, "geometry_index_2": i_l2}, "expect": {}})
+        for tname, g1, g2 in (("t1", i_l1, i_a1), ("t2", i_l2, i_a1), ("t3", i_l1, i_a2), ("t4", i_l2, i_a2)):
+            steps.append({"id": f"{sid}_{tname}", "node_id": nid, "tool": "catia_sketch_constraint", "args": {"type": "tangent", "geometry_index_1": g1, "geometry_index_2": g2}, "expect": {}})
+        steps.append({
+            "id": f"{sid}_w_cst",
+            "node_id": nid,
+            "tool": "catia_sketch_constraint",
+            "args": {"type": "distance", "geometry_index_1": i_l1, "geometry_index_2": i_l2, "value": w_mm},
+            "expect": {},
+        })
+    return steps
 
 
 def _normalize_spline_points_mm(raw_pts: Any) -> list[list[float]]:

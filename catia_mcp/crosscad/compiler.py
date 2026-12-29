@@ -235,6 +235,7 @@ def compile_ir_to_plan(
     tool_body_ids: set[str] = set()
     node_by_id: dict[str, dict[str, Any]] = {}
     sketch_z_binds: dict[str, str] = {}
+    hole_z_binds: dict[str, str] = {}
     blind_boss_pads: list[tuple[str, float]] = []
     # Associative circular surface_sweep detection (AddNewCircleCtrRadWithAngles + AddNewSweepCircle Mode=6)
     gsd_arc_paths: dict[str, dict[str, Any]] = {}
@@ -291,7 +292,18 @@ def compile_ir_to_plan(
             circ_sweep_radius_mm[nid] = r_sec
 
     for n in nodes_list:
-        if not isinstance(n, dict) or n.get("type") != "sketch":
+        if not isinstance(n, dict):
+            continue
+        if n.get("type") == "hole":
+            on = n.get("on")
+            if isinstance(on, dict) and str(on.get("datum") or "").strip().lower() == "front" and on.get("offset") is not None:
+                oz = float(on["offset"])
+                if oz > 1e-6:
+                    matches = [pid for pid, dp in blind_boss_pads if abs(dp - oz) <= 1e-6]
+                    if len(matches) == 1:
+                        hole_z_binds[str(n["id"])] = matches[0]
+            continue
+        if n.get("type") != "sketch":
             continue
         ref = n.get("ref")
         frame = n.get("frame")
@@ -530,6 +542,9 @@ def compile_ir_to_plan(
         if ntype == "sketch" and lowered:
             if nid in sketch_z_binds:
                 lowered[0].setdefault("expect", {})["bind_z_to_pad"] = sketch_z_binds[nid]
+        elif ntype == "hole" and lowered:
+            if nid in hole_z_binds and lowered[0].get("tool") == "catia_create_sketch":
+                lowered[0].setdefault("expect", {})["bind_z_to_pad"] = hole_z_binds[nid]
         if ntype in _BODY_PRODUCERS and nid not in ctx["node_to_body"]:
             ctx["node_to_body"][nid] = active_body
         if ntype == "mate":
