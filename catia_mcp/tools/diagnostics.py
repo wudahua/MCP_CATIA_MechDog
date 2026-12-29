@@ -1518,7 +1518,7 @@ class DiagnosticsTools:
             "profiles_supported": ["1.3", "1.2", "1.1", "1.0"],
             "export_default": "1.1",
             "extensions_namespace": "catia",
-            "conformance_level": "L3",
+            "conformance_level": "L4",
         }
         release = catia.get("release") if catia["connected"] else "not connected"
         return {

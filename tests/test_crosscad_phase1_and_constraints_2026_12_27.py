@@ -310,7 +310,7 @@ def test_catia_inertia_to_baseline_and_server_info():
     res = diag._server_info_tool()
     assert res["ok"] is True
     cx = res["data"]["crosscad"]
-    assert cx["conformance_level"] == "L3"
+    assert cx["conformance_level"] == "L4"
     assert cx["extensions_namespace"] == "catia"
     assert "1.3" in cx["profiles_supported"]
-    assert cx["package_version"] == "1.3.1"
+    assert cx["package_version"] == "1.3.2"

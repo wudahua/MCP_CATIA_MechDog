@@ -1,3 +1,3 @@
 """CATIA V5 MCP Server - connect MCP-compatible AI agents to Dassault Systèmes CATIA V5."""
 
-__version__ = "1.16.0"
+__version__ = "1.17.0"

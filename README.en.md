@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**1.16.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
+**1.17.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
 [benchmarks](benchmarks/) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)

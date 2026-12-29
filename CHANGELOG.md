@@ -2,6 +2,68 @@
 
 All notable changes to this project are documented here.
 
+## [1.17.0] — 2026-12-29 · Official CrossCAD-IR L0–L4 (@v1.3.2), Non-Rect Surface Planar, Open Surface Export & Golden Suite 25
+
+A MINOR release aligning `MCP_CATIA_MechDog` with
+[`CrossCAD-IR v1.3.2`](https://github.com/wudahua/CrossCAD-IR/releases/tag/v1.3.2)
+(`e0d9d10`, ratifying `RFC-002` formal **`L0–L4 ✅`** conformance), adding
+general single-loop non-rectangular bounded `surface_planar` support, Profile
+1.3 open `surface_offset` export, and expanding `golden_suite.py` to **25** live
+scenarios. Public tools: **177** (`core`: **84**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Max single source file: `2,949` lines.
+
+### Added
+
+* **Non-Rectangular Bounded `surface_planar` (`bc2e597`)**:
+  * `catia_mcp/crosscad/lowering/surface.py`: added pure-Python 2D loop
+    helpers (`_point_in_polygon_2d`, `_min_dist_to_poly_edges_2d`,
+    `_polygon_interior_point_2d`, `_sample_arc_points_mm`,
+    `_extract_bounded_profile_2d`) supporting associative `circle`, `ellipse`,
+    `slot`, closed `spline`, and closed `line`/`arc` chains (including concave
+    polygons) via finite base sheet + `catia_gsd_split(keep_point=...)`.
+  * Single rectangles preserve the 5-step associative `{nid}_edge_sk` +
+    `catia_gsd_extrude` path (plus `corner1`/`corner2`); multi-loop rings and
+    open chains fail closed with `GAP_UNSUPPORTED_BOUNDED_PLANAR_PROFILE` when
+    consumed by `surface_offset`.
+  * Added `tests/test_crosscad_nonrect_surface_planar_2026_12_29.py`.
+* **Profile 1.3 Open `surface_offset` Export (`3d95af4`)**:
+  * `catia_mcp/crosscad/exporter.py`: added `_build_open_surface_offset_node`,
+    `_find_hybrid_shape_by_name`, and `_export_gsd_open_surfaces` to export
+    GSD `HybridShapeOffset` + `HybridShapeSplit`/`HybridShapeExtrude` planar
+    sources as valid `crosscad-ir/1.3` open sheets (`closed: false`) with
+    automatic `open_surface_baseline` fallback for pure-surface parts.
+* **Golden Live Suite 22 → 25 Scenarios (`3d95af4`)**:
+  * `scripts/golden_suite.py`: added
+    `23_l4_cold_start_atomic_batch_and_conflict_guard`,
+    `24_nonrect_surface_planar_offset_and_export_roundtrip`, and
+    `25_nested_subasm_6dof_probe_and_l4_edit` (with `_close_parent_before_child`
+    safe nested `.CATProduct` teardown).
+  * Added `tests/test_v1161_golden25_and_open_surface_export_2026_12_29.py`.
+
+### Changed
+
+* Upgraded `pyproject.toml` dependency to
+  `crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.3.2` (via
+  `@v1.3.1` in `a3cd5db`).
+* Updated `catia_mcp/tools/diagnostics.py` `_server_info_tool()` to report
+  official `conformance_level: "L4"` (while the offline black-box
+  `adapter.py` remains strictly `"L1"`/`"L2"` per `spec/CONFORMANCE.md`).
+* Updated `tests/test_crosscad_phase1_and_constraints_2026_12_27.py`,
+  `tests/test_crosscad_phase4_assembly_and_evidence_2026_12_27.py`, and
+  `tests/test_v190_region_anchors_chord_sagitta_and_replay_2026_12_28.py`.
+
+### Verified
+
+* CrossCAD-IR `v1.3.2` official certification: **`L0 48/48`**, **`L1 48/48`**,
+  **`L2 48/48`**, **`L3 26/26 PASS_CORE_STRICT`**, **`L4 ✅`** (Pilot #0–#3
+  `23/23`, MVP-10 `7/8 + 1 GAP`, `38/38` receipts, `0` silent loss missed).
+* B30 SP0 live checks: `s23` (`19,145.0619 mm³`, `L4_CONFLICTING_IDENTITIES`),
+  `s24` (`2827.4334 mm²`, `z=+12.0 mm`, exported `3` nodes), `s25`
+  (`Product1.1`/`偏移.4` `15→25 mm`, `translation_z`, reset `0.0 mm`), and
+  `mvp_09` export roundtrip (`0.0016 m²`, `z=+0.005 m`), all
+  `CATIA_OPEN_DOCS == 0`.
+* Offline suite: **`3,374 passed`** (0 failed, 0 skipped).
+
 ## [1.16.0] — 2026-12-29 · MVP-10 L4 Associativity, Industrial Gear Pump & Differential Assemblies, Async Collab Bus
 
 A MINOR release completing the CATIA V5-6R2020 (B30 SP0) side of CrossCAD-IR

@@ -194,7 +194,7 @@ def test_server_info_reports_l3_conformance() -> None:
     diag.tool_count = 176
     res = diag._server_info_tool()
     assert res["ok"] is True
-    assert res["data"]["crosscad"]["conformance_level"] == "L3"
+    assert res["data"]["crosscad"]["conformance_level"] == "L4"
 
 
 def test_resolve_extrude_direction_br03_backface_bifurcation() -> None:
