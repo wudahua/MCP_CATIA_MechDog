@@ -55,6 +55,11 @@
 | <img src="docs/images/involute_gear_pair_iso.jpg" width="420" alt="渐开线直齿轮副 5 实例啮合总装"> | <img src="docs/images/interference_closeup_crossjoint.jpg" width="420" alt="十字接头万向节 P03 干涉对红蓝隔离特写"> |
 | `m=2.5, z=14, α=20°, a=35.000 mm` + `4×1.8` 键槽；齿间**零干涉**、间隙 **`0.0819 mm`**（精准匹配 `0.08 mm` 设计侧隙）；审计 **`1.16s`**（缓存 `3/3`） | 自动隔离 Top-K 真干涉对（`UJ_P03_Shaft.2` 红 `#E53935` vs `UJ_P03_Shaft.4` 蓝 `#1E88E5`，穿透 `4.5764 mm`），截图后 `finally` 完整恢复显隐与颜色 |
 
+| 《简易单级齿轮泵 v6》（11 件 18 实例 + L4 行程） | 《Def Gearbox 差速器 v1.3》（8 件 7 实例 + L4 行程） |
+| :---: | :---: |
+| <img src="docs/images/gear_pump_18inst_iso.jpg" width="420" alt="简易单级齿轮泵 v6 18 实例总装"> | <img src="docs/images/def_gearbox_7inst_iso.jpg" width="420" alt="Def Gearbox 差速器 v1.3 7 实例总装"> |
+| `P01` `192,408.20 mm³`（`ΔV=+0.448%`），`P03`/`P08`/`P09` 解析误差 **`0.00 mm³`**；BVH 消除 `25` 假阳性、`11` 配合 / `9` 真干涉；`0°/9°/18°` 啮合扫查 + `v1.15.0` 压盖 L4 行程 **`-83.236 → -81.236 → -85.236 mm`**（`translation_z`，复位误差 **`0.0 mm`**） | 附录 I 零手抄直解：`Part1`–`Part7` 全部 **`ΔV ≤ 0.77%`**（`Part7` **`0.00%`**），`gear1`–`gear3` 13 齿锥齿轮放样切除 + 22 瓣孔 + 15 槽；整机 `V=288,159.04 mm³`（`ΔV=+2.89%`）；`0°/10°/20°` 扫查 + `MATE08` L4 **`1.0 → 2.0 → 0.5 mm`**（`translation_x`，复位误差 **`0.0 mm`**） |
+
 ---
 
 ## 能力一览

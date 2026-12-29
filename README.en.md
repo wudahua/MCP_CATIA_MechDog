@@ -48,6 +48,11 @@ All renders below were built end-to-end from written specifications, colorized, 
 | <img src="docs/images/involute_gear_pair_iso.jpg" width="420" alt="Involute spur gear pair 5-instance assembly"> | <img src="docs/images/interference_closeup_crossjoint.jpg" width="420" alt="Cross Joint P03 interference pair red/blue closeup"> |
 | `m=2.5, z=14, α=20°, a=35.000 mm` + `4×1.8` keyway; **zero gear-to-gear interference**, clearance **`0.0819 mm`** (vs `0.08 mm` backlash); audit **`1.16s`** (`3/3` cache hits) | Auto-isolates Top-K true interference pairs (`UJ_P03_Shaft.2` red `#E53935` vs `UJ_P03_Shaft.4` blue `#1E88E5`, `4.5764 mm` penetration), restores visibility & colors in `finally` |
 
+| Single-Stage Gear Pump v6 (11 parts, 18 inst + L4) | Def Gearbox Differential v1.3 (8 parts, 7 inst + L4) |
+| :---: | :---: |
+| <img src="docs/images/gear_pump_18inst_iso.jpg" width="420" alt="Single-Stage Gear Pump v6 18-instance assembly"> | <img src="docs/images/def_gearbox_7inst_iso.jpg" width="420" alt="Def Gearbox Differential v1.3 7-instance assembly"> |
+| `P01` `192,408.20 mm³` (`ΔV=+0.448%`), `P03`/`P08`/`P09` analytic match **`0.00 mm³`**; BVH eliminates `25` AABB FPs (`11` nominal / `9` true); `0°/9°/18°` sweep + `v1.15.0` L4 gland stroke **`-83.236 → -81.236 → -85.236 mm`** (`translation_z`, reset **`0.0 mm`**) | Appendix I zero-hand-copy rebuild: `Part1`–`Part7` all **`ΔV ≤ 0.77%`** (`Part7` **`0.00%`**), lofted 13-tooth bevel gears `gear1`–`gear3` (22-lobe bore & 15 hub slots); total `V=288,159.04 mm³` (`ΔV=+2.89%`); `0°/10°/20°` sweep + `MATE08` L4 **`1.0 → 2.0 → 0.5 mm`** (`translation_x`, reset **`0.0 mm`**) |
+
 ### What it can verify, not just build
 
 * **Every cut is measured.** `pad` / `pocket` / `hole` / `shaft` / `groove` /
