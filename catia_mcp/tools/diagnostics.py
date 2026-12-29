@@ -1515,7 +1515,7 @@ class DiagnosticsTools:
             cx_ver = "unavailable"
         info["crosscad"] = {
             "package_version": cx_ver,
-            "profiles_supported": ["1.2", "1.1", "1.0"],
+            "profiles_supported": ["1.3", "1.2", "1.1", "1.0"],
             "export_default": "1.1",
             "extensions_namespace": "catia",
             "conformance_level": "L3",

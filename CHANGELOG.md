@@ -2,6 +2,38 @@
 
 All notable changes to this project are documented here.
 
+## [1.12.1] — 2026-12-29 · Lock `crosscad-ir @ v1.3.0` (Frozen Profile 1.3.0 & PR #50 Compliance)
+
+A PATCH release upgrading the official `CrossCAD-IR` dependency pin from
+`@v1.2.1` to the frozen **`@v1.3.0`** release (`37ef674`, Profile `1.3.0`,
+39 nodes, tri-CAD L0–L3 **48/48**). Zero `PYTHONPATH` overrides required for
+Profile 1.3 tests or exports.
+
+### Changed
+
+* **Dependency lock ([pyproject.toml](pyproject.toml))**:
+  * Upgrades `crosscad-ir` from `git+https://github.com/wudahua/CrossCAD-IR@v1.2.1`
+    to `git+https://github.com/wudahua/CrossCAD-IR@v1.3.0`.
+* **Runtime capability advertisement ([diagnostics.py](catia_mcp/tools/diagnostics.py))**:
+  * Updates `catia_server_info.data.crosscad.profiles_supported` to
+    `["1.3", "1.2", "1.1", "1.0"]`.
+
+### Added
+
+* **PR #50 strict L1/L2 regression tests ([test_v1111_pr49_surface_revolve_and_draft_export_2026_12_29.py](tests/test_v1111_pr49_surface_revolve_and_draft_export_2026_12_29.py))**:
+  * Verifies `crosscad-ir/1.3` rejects forbidden `extrude.end_condition` and
+    omitted `surface_revolve.axis` at both L1 and L2, and reports node-level
+    `anchor_unresolved: true` as an `ANCHOR_UNRESOLVED` gap blocking L2 compilation.
+  * Updates [test_crosscad_phase1_and_constraints_2026_12_27.py](tests/test_crosscad_phase1_and_constraints_2026_12_27.py)
+    capability assertions to `package_version == "1.3.0"` and `"1.3" in profiles_supported`.
+
+### Verified (`crosscad-ir 1.3.0` installed directly in `.venv`)
+
+* Official `crosscad_ir.cli conformance run` against `catia_mcp.crosscad.adapter`:
+  **L1 `48/48`** and **L2 `48/48`** (`0` unexpected results, zero `PYTHONPATH` override).
+* Full `pytest` suite passes with **`0` failed, `0` skipped**; `174 tools ready`,
+  `bare_tools=0`, `scan_bare_raises=0`, zero files `>= 3,000` lines.
+
 ## [1.12.0] — 2026-12-29 · Large-Part VB Edge Sweep, Nested Interference Closeups & Exact Draft Anchors
 
 A MINOR release fixing three real-world engineering bottlenecks discovered

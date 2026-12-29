@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "MCP_CATIA_MechDog"
-version = "1.12.0"
+version = "1.12.1"
 description = "CATIA V5 MCP server (lite fork): build solids from a written spec and verify them, via COM Automation"
 readme = "README.md"
 license = "MIT"
@@ -18,7 +18,7 @@ dependencies = [
     "mcp>=1.27.0,<2",
     "pywin32>=306",
     "jsonschema>=4.20,<5",
-    "crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.2.1",
+    "crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.3.0",
 ]
 
 [project.optional-dependencies]

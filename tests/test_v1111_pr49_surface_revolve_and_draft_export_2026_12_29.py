@@ -298,3 +298,84 @@ def test_pr49_profile_13_validation_and_adapter() -> None:
         ],
     }
     assert cx_validate(draft_graph).errors == []
+
+
+def test_pr50_profile_13_strict_rules() -> None:
+    """Verify PR #50 rules enforced by frozen crosscad-ir v1.3.0 (no PYTHONPATH)."""
+    if not _supports_profile_13():
+        pytest.skip("Installed crosscad_ir predates Profile 1.3.")
+
+    base_sk = {
+        "id": "sk_base",
+        "type": "sketch",
+        "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+        "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.04, "height": 0.04}],
+    }
+
+    # 1. Profile 1.3 forbids extrude.end_condition (must use 'end')
+    bad_end_cond = {
+        "schema_version": "crosscad-ir/1.3",
+        "units": "meters",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": [
+            base_sk,
+            {
+                "id": "pad_1",
+                "type": "extrude",
+                "sketch": "sk_base",
+                "operation": "boss",
+                "end_condition": "blind",
+                "depth": 0.02,
+            },
+        ],
+    }
+    assert evaluate_fixture(bad_end_cond, level="L1")["accepted"] is False
+    assert evaluate_fixture(bad_end_cond, level="L2")["accepted"] is False
+
+    # 2. Node top-level anchor_unresolved: true must be rejected with ANCHOR_UNRESOLVED
+    bad_unresolved = {
+        "schema_version": "crosscad-ir/1.3",
+        "units": "meters",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": [
+            base_sk,
+            {
+                "id": "pad_1",
+                "type": "extrude",
+                "sketch": "sk_base",
+                "operation": "boss",
+                "end": "blind",
+                "depth": 0.02,
+            },
+            {
+                "id": "fil_1",
+                "type": "fillet",
+                "radius": 0.002,
+                "anchor_unresolved": True,
+                "edges": [{"kind": "line", "near": [0.02, 0.0, 0.01]}],
+            },
+        ],
+    }
+    l1_unres = evaluate_fixture(bad_unresolved, level="L1")
+    l2_unres = evaluate_fixture(bad_unresolved, level="L2")
+    assert any(g.get("code") == "ANCHOR_UNRESOLVED" for g in l1_unres["gaps"])
+    assert l2_unres["compiled"] is False
+    assert any(g.get("code") == "ANCHOR_UNRESOLVED" for g in l2_unres["gaps"])
+
+    # 3. Profile 1.3 requires surface_revolve.axis
+    bad_srev = {
+        "schema_version": "crosscad-ir/1.3",
+        "units": "meters",
+        "extrude_direction_basis": "sketch_frame",
+        "nodes": [
+            {
+                "id": "sk_ln",
+                "type": "sketch",
+                "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                "profile": [{"kind": "line", "x1": 0.02, "y1": 0.0, "x2": 0.02, "y2": 0.04}],
+            },
+            {"id": "sr_1", "type": "surface_revolve", "sketch": "sk_ln"},
+        ],
+    }
+    assert evaluate_fixture(bad_srev, level="L1")["accepted"] is False
+    assert evaluate_fixture(bad_srev, level="L2")["accepted"] is False
