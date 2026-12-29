@@ -18,7 +18,7 @@ dependencies = [
     "mcp>=1.27.0,<2",
     "pywin32>=306",
     "jsonschema>=4.20,<5",
-    "crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.3.0",
+    "crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.3.1",
 ]
 
 [project.optional-dependencies]
