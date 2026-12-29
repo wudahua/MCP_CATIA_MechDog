@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from catia_mcp.crosscad.units import m_to_mm, vec_m_to_mm
+from catia_mcp.results import ArgumentRejected
 
 _DATUM_TO_PLANE = {
     "front": "xy",
@@ -100,3 +101,43 @@ def lower_mirror(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
     plane = _DATUM_TO_PLANE.get(plane_key, "yz")
     # catia_mirror mirrors the whole body (refuses feature_name with MIRROR_SEED_UNSUPPORTED).
     return [{"id": nid, "node_id": nid, "tool": "catia_mirror", "args": {"plane": plane}, "expect": {}}]
+
+
+def lower_mirror_body(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower CrossCAD-IR ``mirror_body`` to whole-body ``catia_mirror(allow_body_mirror=True)``."""
+    nid = str(node["id"])
+    if node.get("merge_solids") is False:
+        raise ArgumentRejected(
+            f"mirror_body node {nid!r} with merge_solids=false is not yet supported in CATIA lowering.",
+            code="GAP_MIRROR_BODY_UNMERGED_UNSUPPORTED",
+            stage="validate",
+        )
+    raw_plane = node.get("plane", "right")
+    if isinstance(raw_plane, dict):
+        offset_m = float(raw_plane.get("offset", 0.0) or 0.0)
+        if abs(offset_m) > 1e-9:
+            raise ArgumentRejected(
+                f"mirror_body node {nid!r} with non-zero plane offset ({offset_m} m) "
+                "is not supported by canonical-datum catia_mirror.",
+                code="GAP_MIRROR_BODY_OFFSET_PLANE_UNSUPPORTED",
+                stage="validate",
+            )
+        plane_key = str(raw_plane.get("datum") or "right").strip().lower()
+    else:
+        plane_key = str(raw_plane).strip().lower()
+    plane = _DATUM_TO_PLANE.get(plane_key)
+    if plane is None:
+        raise ArgumentRejected(
+            f"mirror_body node {nid!r} uses unsupported plane {raw_plane!r}.",
+            code="GAP_MIRROR_BODY_OFFSET_PLANE_UNSUPPORTED",
+            stage="validate",
+        )
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_mirror",
+            "args": {"plane": plane, "allow_body_mirror": True},
+            "expect": {},
+        }
+    ]

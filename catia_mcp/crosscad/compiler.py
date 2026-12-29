@@ -21,6 +21,7 @@ from catia_mcp.crosscad.lowering import (
     lower_loft,
     lower_mate,
     lower_mirror,
+    lower_mirror_body,
     lower_revolve,
     lower_rib,
     lower_shell,
@@ -58,6 +59,7 @@ _LOWERERS = {
     "linear_pattern": lower_linear_pattern,
     "circular_pattern": lower_circular_pattern,
     "mirror": lower_mirror,
+    "mirror_body": lower_mirror_body,
     "combine": lower_combine,
     "surface_planar": lower_surface_planar,
     "surface_revolve": lower_surface_revolve,
@@ -360,6 +362,21 @@ def compile_ir_to_plan(
                 "expect": {},
             })
             active_body = "PartBody"
+        elif ntype == "mirror_body":
+            raw_bodies = node.get("bodies") or []
+            target_body = "PartBody"
+            if isinstance(raw_bodies, list) and raw_bodies:
+                b0 = str(raw_bodies[0])
+                target_body = ctx["node_to_body"].get(b0, "PartBody")
+            if active_body != target_body:
+                steps.append({
+                    "id": f"{nid}_target_body",
+                    "node_id": nid,
+                    "tool": "catia_set_active_body",
+                    "args": {"name": target_body},
+                    "expect": {},
+                })
+                active_body = target_body
         elif needs_body_reactivation(prev_type, ntype):
             steps.append({
                 "id": f"{nid}_body_guard",

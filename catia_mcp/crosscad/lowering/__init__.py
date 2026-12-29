@@ -18,6 +18,7 @@ from catia_mcp.crosscad.lowering.pattern import (
     lower_circular_pattern,
     lower_linear_pattern,
     lower_mirror,
+    lower_mirror_body,
 )
 from catia_mcp.crosscad.lowering.revolve import lower_revolve
 from catia_mcp.crosscad.lowering.sketch import lower_sketch
@@ -48,6 +49,7 @@ __all__ = [
     "lower_loft",
     "lower_mate",
     "lower_mirror",
+    "lower_mirror_body",
     "lower_revolve",
     "lower_rib",
     "lower_shell",
