@@ -2,6 +2,58 @@
 
 All notable changes to this project are documented here.
 
+## [1.11.0] — 2026-12-29 · Flagship 170-Leaf-Instance H-845 Stewart Platform Industrial Showcase
+
+A MINOR release adding the **H-845 6-DOF Stewart Platform**
+(`斯图尔特机器人平台`) industrial assembly showcase — our largest native CATIA V5
+rebuild and interference audit to date (**11 unique parts, 1 nested
+`PinAssembly` sub-assembly, 74 top-level / 170 leaf instances, 14,365 pairs**).
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**.
+
+### Added
+
+* **Stewart Platform IR replayer (`examples/stewart_ir_replayer.py`)**:
+  * Parses Appendix Z (`STEWART-TXT-REBUILD-LEDGER/1.0`) for `P01`–`P11`,
+    synthesizes missing datum sketch frames (`front`/`top`/`right` + offset),
+    supports flat-array splines (`P04`), exact `up_to_surface` blind depths
+    (`P08`), batched multi-hole cuts (`P05`/`P07`), per-extrude edge-list
+    caching (avoids repeated `4+ min` `catia_list_edges` scans on the
+    1,514-edge `P07` baseplate), and nested `SW_A01_PinAssembly` + root
+    `SW_A02_StewartPlatform` assembly builders.
+* **Flagship showcase script (`examples/10_stewart_platform_assembly.py`) &
+  render (`docs/images/stewart_platform_170inst_iso.jpg`)**:
+  * Rebuilds/reuses all 11 parts, runs `catia_assembly_audit` across 14,365
+    pairs BEFORE colorizing, applies an industrial palette recursively, and
+    captures a `1600×1000` tree-free isometric hero render with root-first safe
+    cleanup (`docs: 0 -> 0`).
+* **Offline unit tests (`tests/test_stewart_platform_example_2026_12_29.py`)**:
+  * Zero hardcoded personal paths; covers metadata/color tables, datum frame
+    synthesis, `up_to_surface` depth math, flat spline parsing, `--info` CLI,
+    and optional external TXT ledger parsing (explicit `pytest.skip` if absent).
+
+### Verified (CATIA V5-6R2020 B30 SP0, `docs: 0 -> 0`)
+
+* `P01` / `P02` / `P03`: **`+0.000%`** / **`+0.000%`** / **`-0.000%`**;
+  nested `SW_A01_PinAssembly` (5 inst): **`41,951.2 mm³` (`+0.000%`)**.
+* `P04` (splines): **`+0.649%`**; `P05` (197 faces, 91 holes): **`+0.096%`**;
+  `P07` (769 faces, 1,514 edges, 188 holes): **`15,346,186.4 mm³` (`+0.005%`)**.
+* `P09` / `P10` / `P11`: **`-1.235%`** / **`-1.184%`** / **`-1.350%`**;
+  `P08` (74 nodes): **`-3.799%`**; `P06` (`-9.028%` — analytic no-chamfer
+  `486,003 mm³` vs CATIA `485,773 mm³`, `-0.047%`; SW concave `21×45°` chamfer
+  adds a `49,876 mm³` conical collar).
+* Root `SW_A02_StewartPlatform` (170 leaf inst): **`40,174,265.5 mm³`
+  (`-1.7755%`)**, `A = 4,449,406.9 mm²`, 14,365-pair BVH audit **`444.21s`**
+  (`bp=105.86s`, `bvh=116.92s`, `aabb_fp_eliminated=408`, `nominal_fits=139`,
+  `true_interferences=47`, `contacts=6`, `near=6`, `clear=14,167`).
+
+### Known Notes
+
+* `catia_assembly_audit` red/blue closeup isolation currently looks up nested
+  instances by flat basename (`SW_P01_AxisPin.1`), which can highlight the
+  first occurrence rather than the specific nested path `PinAssembly.N/...`;
+  BVH detection itself uses exact composed nested world transforms.
+
 ## [1.10.0] — 2026-12-28 · CrossCAD-IR Profile 1.3 (`RFC-001` Draft) Support & B30 SP0 Stage-3 Certification
 
 A MINOR release implementing **CrossCAD-IR Profile 1.3** (`crosscad-ir/1.3`,

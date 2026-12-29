@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.10.0
+# MCP_CATIA_MechDog 1.11.0
 
-![version](https://img.shields.io/badge/version-1.10.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.11.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.10.0**（2026-12-28 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,300+` 离线测试零失败（外部 CrossCAD-IR / 可选规格夹具缺失时显式 `skip`，零静默空过）**）：适配 **CrossCAD-IR Profile 1.3（`RFC-001` 草案 @ `8caf995`）**——支持独立中性面多面拔模 `draft`、双模式显式世界向量 `rib`（含 B30 SP0 单侧竖筋线段定向修复）、开放偏移片体 `surface_offset` 与纯曲面 `final_reload` 测量，黑盒 L1/L2 达 **`48/48`**，首批 4 件 1.3 核心夹具实机 `final_reload` 全部达成机器精度。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.10.0)
+当前正式版 **1.11.0**（2026-12-29 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,300+` 离线测试零失败**）：新增工业级旗舰总装范例 **《斯图尔特六自由度并联机器人平台》（H-845，11 种零件 / 嵌套 `Pin Assembly` / 170 叶实例 / 14,365 对 BVH 审计）**——`P07` 769 面底板体积误差仅 **`+0.005%`**、`A01` 嵌套子装配 **`+0.000%`**，整机 **`-1.7755%`**，消除 `408` 处 AABB 假阳性并完成 1600×1000 工业配色无树渲染。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.11.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -37,6 +37,12 @@
   <img src="docs/images/mechdog_77inst_iso.jpg" width="840" alt="小小机器狗 21 种零件 77 实例原生 CATIA V5 总装">
   <br>
   <em><b>《小小机器狗》MechDog（21 种零件 / 77 叶实例 / 嵌套 HC-SR04 超声波子装配）</b> — 原生 CATIA V5-6R2020 (B30) 构建与无树渲染；<code>V=593,060.35 mm³ (+0.5805%)</code> · <code>A=+0.0849%</code> · <code>COG err=0.4245 mm</code> · 2,926 对 BVH 消除 136 处假阳性</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/stewart_platform_170inst_iso.jpg" width="840" alt="斯图尔特六自由度并联机器人平台 11 种零件 170 叶实例原生 CATIA V5 总装">
+  <br>
+  <em><b>《斯图尔特六自由度并联机器人平台》H-845（11 种零件 / 嵌套 Pin Assembly / 170 叶实例）</b> — 769 面底板 <code>ΔV=+0.005%</code> · 嵌套子装配 <code>ΔV=+0.000%</code> · 整机 <code>V=40,174,265.5 mm³ (-1.7755%)</code> · 14,365 对 BVH 消除 408 处 AABB 假阳性、检出 139 处名义配合（<code>444.21s</code>）</em>
 </p>
 
 | 《直列四缸发动机》（6 件 29 实例） | 《十字接头万向节》（6 件 19 实例） | 《5花开合机构》（5 件 13 实例） |

@@ -2,7 +2,7 @@
 
 > **中文入口见 [README.md](README.md)。** This file is the full English reference: every tool, every measurement behind it, and every known limit.
 
-**1.10.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
+**1.11.0** · [what changed](CHANGELOG.md) · [examples](examples/) ·
 [benchmarks](benchmarks/) ·
 [releases](https://github.com/wudahua/MCP_CATIA_MechDog/releases) ·
 [known limits](#known-limits)
@@ -30,6 +30,12 @@ All renders below were built end-to-end from written specifications, colorized, 
   <img src="docs/images/mechdog_77inst_iso.jpg" width="840" alt="MechDog 21-part 77-instance native CATIA V5 assembly">
   <br>
   <em><b>MechDog Quadruped Robot (21 unique parts, 77 leaf instances, nested HC-SR04 sensor)</b> — native CATIA V5-6R2020 (B30) rebuild &amp; tree-free render; <code>V=593,060.35 mm³ (+0.5805%)</code> · <code>A=+0.0849%</code> · <code>COG err=0.4245 mm</code> · 2,926-pair BVH eliminates 136 AABB FPs</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/stewart_platform_170inst_iso.jpg" width="840" alt="H-845 Stewart Platform 11-part 170-leaf-instance native CATIA V5 assembly">
+  <br>
+  <em><b>H-845 6-DOF Stewart Platform (11 unique parts, nested Pin Assembly, 170 leaf instances)</b> — 769-face baseplate <code>ΔV=+0.005%</code> · nested PinAssembly <code>ΔV=+0.000%</code> · total <code>V=40,174,265.5 mm³ (-1.7755%)</code> · 14,365-pair BVH eliminates 408 AABB FPs &amp; classifies 139 nominal fits (<code>444.21s</code>)</em>
 </p>
 
 | Inline-4 Engine (6 parts, 29 instances) | Cross Joint (6 parts, 19 instances) | Five-Flower Mechanism (5 parts, 13 instances) |
