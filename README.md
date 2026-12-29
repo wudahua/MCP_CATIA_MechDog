@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.12.1
+# MCP_CATIA_MechDog 1.12.2
 
-![version](https://img.shields.io/badge/version-1.12.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.12.2-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.12.1**（2026-12-29 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,330` 离线测试零失败零跳过**）：正式升锁 **`crosscad-ir @ v1.3.0`**（冻结 Profile `1.3.0` / 39 节点，`37ef674`），`catia_server_info` 声明支持 `["1.3", "1.2", "1.1", "1.0"]`，补齐 PR #50 严格门禁回归测试（禁 `extrude.end_condition`、顶层 `anchor_unresolved`、必填 `surface_revolve.axis`），官方黑盒 L1/L2 **`48 / 48`** 零覆写直通。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.12.1)
+当前正式版 **1.12.2**（2026-12-29 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,331` 离线测试零失败零跳过**）：闭环 `v1.12.0` 外部验收反馈——在 `v1.12.1` 升锁 **`crosscad-ir @ v1.3.0`** 基础上，将 `catia_export_ir` MCP `inputSchema`、零件/装配导出器统一至单一真值源 `SUPPORTED_EXPORT_SCHEMA_VERSIONS`（放行 `"crosscad-ir/1.3"`）、增加单调版本递增防 `1.3 → 1.2` 降级，并移除 Profile 1.3 测试静默 `skip` 改为硬断言；B30 SP0 复现 40×20×15 + 5° 拔模经 MCP schema 校验导出 **`gaps=0`**。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.12.2)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

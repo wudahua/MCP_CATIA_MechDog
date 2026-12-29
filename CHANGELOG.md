@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented here.
 
+## [1.12.2] — 2026-12-29 · Unblock MCP `catia_export_ir` Profile 1.3 Schema & Hard Test Gates
+
+A PATCH release closing the remaining P0 items reported against `v1.12.0`
+(`crosscad-ir@v1.3.0` dependency lock was already completed in `v1.12.1`).
+
+### Fixed
+
+* **Single source of truth for export `schema_version` enum
+  ([exporter.py](catia_mcp/crosscad/exporter.py),
+  [assembly_exporter.py](catia_mcp/crosscad/assembly_exporter.py),
+  [planner.py](catia_mcp/tools/planner.py))**:
+  * Exposes `SUPPORTED_EXPORT_SCHEMA_VERSIONS = ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2", "crosscad-ir/1.3")`
+    and reuses it across `catia_export_ir`'s MCP `inputSchema` (was capped at
+    `1.2`, causing `INVALID_ARGUMENT`), `export_part_to_ir`, and
+    `export_assembly_to_ir`.
+  * Updates `catia_execute_ir` tool description to advertise `crosscad-ir/1.3`.
+* **Prevent monotonic version downgrade during export
+  ([exporter.py](catia_mcp/crosscad/exporter.py))**:
+  * Adds `_bump_schema_version(ctx, min_version)` so encountering
+    `VarRadEdgeFillet` or `Split` never overwrites `crosscad-ir/1.3` back down
+    to `crosscad-ir/1.2`.
+
+### Changed
+
+* **Remove Profile 1.3 silent `pytest.skip` escape hatches
+  ([test_v1100_profile13_draft_rib_surface_2026_12_28.py](tests/test_v1100_profile13_draft_rib_surface_2026_12_28.py),
+  [test_v1111_pr49_surface_revolve_and_draft_export_2026_12_29.py](tests/test_v1111_pr49_surface_revolve_and_draft_export_2026_12_29.py))**:
+  * Hard-asserts `_supports_profile_13()` now that `pyproject.toml` locks
+    `crosscad-ir@v1.3.0`, and adds
+    `test_export_ir_mcp_schema_lockstep_and_monotonic_version()`.
+
+### Verified (CATIA V5-6R2020 B30 SP0 + installed `crosscad-ir 1.3.0`, `docs: 0 -> 0`)
+
+* Exact feedback repro (`40×20×15` pad + 5° `catia_draft`) validated against
+  MCP `inputSchema`: both `catia_export_ir(schema_version="crosscad-ir/1.3")`
+  and `catia_export_ir(schema_version="crosscad-ir/1.2")` (auto-upgraded)
+  return `ok=True`, `gaps=[]`, `schema_version="crosscad-ir/1.3"`,
+  `validation.ok=True`.
+
 ## [1.12.1] — 2026-12-29 · Lock `crosscad-ir @ v1.3.0` (Frozen Profile 1.3.0 & PR #50 Compliance)
 
 A PATCH release upgrading the official `CrossCAD-IR` dependency pin from

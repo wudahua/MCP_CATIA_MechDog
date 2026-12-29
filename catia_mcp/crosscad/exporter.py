@@ -248,6 +248,26 @@ def _collect_predraft_faces_by_brp(
     return result
 
 
+SUPPORTED_EXPORT_SCHEMA_VERSIONS: tuple[str, ...] = (
+    "crosscad-ir/1.0",
+    "crosscad-ir/1.1",
+    "crosscad-ir/1.2",
+    "crosscad-ir/1.3",
+)
+_SCHEMA_VERSION_RANK: dict[str, int] = {
+    v: i for i, v in enumerate(SUPPORTED_EXPORT_SCHEMA_VERSIONS)
+}
+
+
+def _bump_schema_version(ctx: dict[str, Any], min_version: str) -> str:
+    """Monotonically raise ``ctx['schema_version']`` without ever downgrading."""
+    cur = str(ctx.get("schema_version") or "crosscad-ir/1.1")
+    if _SCHEMA_VERSION_RANK.get(min_version, -1) > _SCHEMA_VERSION_RANK.get(cur, -1):
+        ctx["schema_version"] = min_version
+        return min_version
+    return cur
+
+
 def _supports_profile_13() -> bool:
     try:
         import crosscad_ir.profiles as cx_profiles
@@ -912,7 +932,7 @@ def _export_body_shapes(
                         "message": f"Expected >=2 imposed vertices, got {len(cps)}.",
                     })
                     continue
-                ctx["schema_version"] = "crosscad-ir/1.2"
+                _bump_schema_version(ctx, "crosscad-ir/1.2")
                 vfid = _slug_id(sh_name, "var_fillet", i, used_ids)
                 nodes.append({
                     "id": vfid,
@@ -950,7 +970,7 @@ def _export_body_shapes(
                 })
                 nodes.append({"id": surf_id, "type": "surface_planar", "sketch": sk_id})
                 nodes.append({"id": cut_id, "type": "surface_cut", "surface": surf_id, "side": side})
-                ctx["schema_version"] = "crosscad-ir/1.2"
+                _bump_schema_version(ctx, "crosscad-ir/1.2")
                 catia_name_to_node_id[sh_name] = cut_id
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "SPLIT_READ_FAILED", "feature": sh_name, "message": str(exc)})
@@ -1316,7 +1336,7 @@ def _export_body_shapes(
 
                 did = _slug_id(sh_name, "draft", i, used_ids)
                 dnode = _build_draft_node(did, angle_deg, pull_vec, neutral_plane, faces)
-                ctx["schema_version"] = "crosscad-ir/1.3"
+                _bump_schema_version(ctx, "crosscad-ir/1.3")
                 nodes.append(dnode)
                 catia_name_to_node_id[sh_name] = did
             except Exception as exc:  # noqa: BLE001
@@ -1397,7 +1417,7 @@ def export_part_to_ir(
     """Export active ``.CATPart`` or ``.CATProduct`` to validated CrossCAD-IR Layer 1."""
     raw_sv = args.get("schema_version")
     schema_version = str(raw_sv or "crosscad-ir/1.1").strip()
-    if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2", "crosscad-ir/1.3"):
+    if schema_version not in SUPPORTED_EXPORT_SCHEMA_VERSIONS:
         raise CodedError(
             f"Unsupported export schema_version {schema_version!r}.",
             code="EXPORT_INVALID_INPUT",

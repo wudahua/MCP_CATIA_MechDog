@@ -21,7 +21,13 @@ import pytest
 
 from catia_mcp.crosscad.adapter import evaluate_fixture
 from catia_mcp.crosscad.compiler import compile_ir_to_plan
-from catia_mcp.crosscad.exporter import _build_draft_node, _extract_brp_key, _supports_profile_13
+from catia_mcp.crosscad.exporter import (
+    SUPPORTED_EXPORT_SCHEMA_VERSIONS,
+    _build_draft_node,
+    _bump_schema_version,
+    _extract_brp_key,
+    _supports_profile_13,
+)
 from catia_mcp.crosscad.lowering.surface import lower_surface_revolve
 from catia_mcp.results import ArgumentRejected, CodedError
 
@@ -237,8 +243,7 @@ def test_extract_brp_key_nested_and_simple() -> None:
 
 
 def test_pr49_profile_13_validation_and_adapter() -> None:
-    if not _supports_profile_13():
-        pytest.skip("Installed crosscad_ir predates Profile 1.3.")
+    assert _supports_profile_13(), "pyproject.toml locks crosscad-ir@v1.3.0; Profile 1.3 must be available."
 
     from crosscad_ir import validate as cx_validate
 
@@ -302,8 +307,7 @@ def test_pr49_profile_13_validation_and_adapter() -> None:
 
 def test_pr50_profile_13_strict_rules() -> None:
     """Verify PR #50 rules enforced by frozen crosscad-ir v1.3.0 (no PYTHONPATH)."""
-    if not _supports_profile_13():
-        pytest.skip("Installed crosscad_ir predates Profile 1.3.")
+    assert _supports_profile_13(), "pyproject.toml locks crosscad-ir@v1.3.0; Profile 1.3 must be available."
 
     base_sk = {
         "id": "sk_base",
@@ -361,6 +365,24 @@ def test_pr50_profile_13_strict_rules() -> None:
     assert any(g.get("code") == "ANCHOR_UNRESOLVED" for g in l1_unres["gaps"])
     assert l2_unres["compiled"] is False
     assert any(g.get("code") == "ANCHOR_UNRESOLVED" for g in l2_unres["gaps"])
+
+
+def test_export_ir_mcp_schema_lockstep_and_monotonic_version() -> None:
+    """Guard against MCP schema enum drift and 1.3 -> 1.2 export downgrades."""
+    import jsonschema
+
+    from catia_mcp.server import CATIAMCPServer
+
+    srv = CATIAMCPServer()
+    schema = srv._schemas["catia_export_ir"]
+    enum = schema["properties"]["schema_version"]["enum"]
+    assert enum == list(SUPPORTED_EXPORT_SCHEMA_VERSIONS)
+    assert "crosscad-ir/1.3" in enum
+    jsonschema.validate({"schema_version": "crosscad-ir/1.3"}, schema)
+
+    assert _bump_schema_version({"schema_version": "crosscad-ir/1.3"}, "crosscad-ir/1.2") == "crosscad-ir/1.3"
+    assert _bump_schema_version({"schema_version": "crosscad-ir/1.1"}, "crosscad-ir/1.3") == "crosscad-ir/1.3"
+    assert _bump_schema_version({"schema_version": "crosscad-ir/1.0"}, "crosscad-ir/1.2") == "crosscad-ir/1.2"
 
     # 3. Profile 1.3 requires surface_revolve.axis
     bad_srev = {

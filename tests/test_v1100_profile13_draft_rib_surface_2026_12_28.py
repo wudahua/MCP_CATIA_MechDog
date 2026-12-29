@@ -215,8 +215,7 @@ def test_draft_coplanar_neutral_missing_raises_gap() -> None:
 
 
 def test_profile_13_adapter_all_10_fixtures() -> None:
-    if not _supports_profile_13():
-        pytest.skip("Installed crosscad_ir predates Profile 1.3 (set PYTHONPATH to CrossCAD-IR@8caf995).")
+    assert _supports_profile_13(), "pyproject.toml locks crosscad-ir@v1.3.0; Profile 1.3 must be available."
     cx_repo = require_crosscad_ir_repo("Profile 1.3 conformance fixtures")
     valid_expected_ok = {
         "draft_neutral_block.json",

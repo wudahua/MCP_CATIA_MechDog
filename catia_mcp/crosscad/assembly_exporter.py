@@ -564,9 +564,11 @@ def export_assembly_to_ir(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     """Export active ``.CATProduct`` (including nested sub-assemblies) to Layer 1 IR."""
+    from catia_mcp.crosscad.exporter import SUPPORTED_EXPORT_SCHEMA_VERSIONS
+
     raw_sv = args.get("schema_version")
     schema_version = str(raw_sv or "crosscad-ir/1.2").strip()
-    if schema_version not in ("crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"):
+    if schema_version not in SUPPORTED_EXPORT_SCHEMA_VERSIONS:
         raise CodedError(
             f"Unsupported export schema_version {schema_version!r}.",
             code="EXPORT_INVALID_INPUT",

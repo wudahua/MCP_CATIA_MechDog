@@ -61,6 +61,12 @@ class PlannerTools:
         self._router = router
         self._schemas = None
 
+    @staticmethod
+    def _export_schema_versions() -> tuple[str, ...]:
+        from catia_mcp.crosscad.exporter import SUPPORTED_EXPORT_SCHEMA_VERSIONS
+
+        return SUPPORTED_EXPORT_SCHEMA_VERSIONS
+
     def get_tool_definitions(self) -> list[dict[str, Any]]:
         return [
             {
@@ -361,7 +367,7 @@ class PlannerTools:
                 "name": "catia_execute_ir",
                 "description": (
                     "Validate, compile offline, and execute a CrossCAD-IR Layer 1 "
-                    "graph (crosscad-ir/1.0, 1.1, 1.2) on CATIA V5 with deterministic "
+                    "graph (crosscad-ir/1.0, 1.1, 1.2, 1.3) on CATIA V5 with deterministic "
                     "direction basis (auto_flip=False), S0/S1 rollback hard assertions, "
                     "optional final_reload save/close/reopen verification, and "
                     "crosscad_ir.baseline.compare(). Rejects invalid or GAP graphs "
@@ -450,7 +456,7 @@ class PlannerTools:
                         },
                         "schema_version": {
                             "type": "string",
-                            "enum": ["crosscad-ir/1.0", "crosscad-ir/1.1", "crosscad-ir/1.2"],
+                            "enum": list(self._export_schema_versions()),
                             "default": "crosscad-ir/1.1",
                         },
                         "include_baseline": {
