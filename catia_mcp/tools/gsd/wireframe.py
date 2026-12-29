@@ -1256,15 +1256,24 @@ class GSDWireframeMixin:
         center_ref = self._point_ref(args["center"])
         support_ref = self._ref(args["support_plane"])
         radius = args["radius"]
+        start_a = args.get("start_angle")
+        end_a = args.get("end_angle")
 
-        # AddNewCircleCtrRad(center, support, geodesic, radius); limitation 1 = whole circle
-        circle = self._factory().AddNewCircleCtrRad(center_ref, support_ref, False, radius)
-        circle.SetLimitation(1)
+        if start_a is not None and end_a is not None:
+            circle = self._factory().AddNewCircleCtrRadWithAngles(
+                center_ref, support_ref, False, radius, float(start_a), float(end_a)
+            )
+            desc = (
+                f"3D arc created: radius {radius} mm "
+                f"({float(start_a):g}..{float(end_a):g} deg) on '{args['support_plane']}'."
+            )
+        else:
+            # AddNewCircleCtrRad(center, support, geodesic, radius); limitation 1 = whole circle
+            circle = self._factory().AddNewCircleCtrRad(center_ref, support_ref, False, radius)
+            circle.SetLimitation(1)
+            desc = f"3D circle created: radius {radius} mm on '{args['support_plane']}'."
 
-        return self._finish(
-            circle, args.get("name"),
-            f"3D circle created: radius {radius} mm on '{args['support_plane']}'.",
-        )
+        return self._finish(circle, args.get("name"), desc)
 
     def _sketch_outline_length_mm(
             self, element_name: str) -> tuple[float, int, int] | None:

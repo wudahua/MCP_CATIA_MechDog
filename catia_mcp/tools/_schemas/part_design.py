@@ -1207,6 +1207,16 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                             "the batch is attempted and the reply says so."
                         ),
                     },
+                    "propagation": {
+                        "type": "string",
+                        "enum": ["minimal", "none", "tangency"],
+                        "description": (
+                            "Chamfer propagation mode: 'minimal' (default, "
+                            "catMinimalChamfer=1) or 'tangency' "
+                            "(catTangencyChamfer=0, propagates along tangent-"
+                            "continuous closed loops such as filleted perimeters)."
+                        ),
+                    },
                     "allow_overcut": {
                         "type": "boolean",
                         "default": False,

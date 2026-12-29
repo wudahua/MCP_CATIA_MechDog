@@ -786,6 +786,56 @@ def _execute_assembly_ir(
             _close_product_then_parts(app, all_built_paths, product_doc=doc)
 
 
+def _bind_assoc_formulas(
+    part: Any,
+    expect: dict[str, Any],
+    sketch_name: str,
+    node_features: dict[str, str],
+    runtime_warnings: list[dict[str, Any]],
+) -> None:
+    """Create native CATIA Formulas for top-face tracking."""
+    pad_nid = expect.get("bind_z_to_pad")
+    if not pad_nid:
+        return
+    try:
+        params = part.Parameters
+        rels = part.Relations
+        all_params: list[tuple[str, Any]] = []
+        for i in range(1, int(params.Count) + 1):
+            p = params.Item(i)
+            all_params.append((str(p.Name), p))
+
+        pad_feat = str(node_features.get(str(pad_nid)) or "Pad.1")
+        src_p = next(
+            (
+                p for nm, p in all_params
+                if (f"\\{pad_feat}\\" in nm or "\\Pad.1\\" in nm or "\\凸台.1\\" in nm)
+                and ("\\FirstLimit\\" in nm or "\\第一限制\\" in nm)
+                and (nm.lower().endswith("\\length") or nm.endswith("\\长度"))
+            ),
+            None,
+        )
+        if src_p is not None:
+            src_expr = str(params.GetNameToUseInRelation(src_p))
+            for pt_tag in ("O", "U", "V"):
+                dst_p = next(
+                    (
+                        p for nm, p in all_params
+                        if f"\\{sketch_name}_FRAME.{pt_tag}\\Z" in nm
+                    ),
+                    None,
+                )
+                if dst_p is not None:
+                    rels.CreateFormula(f"assoc_{sketch_name}_{pt_tag}_z", "", dst_p, src_expr)
+            part.Update()
+    except Exception as exc:  # noqa: BLE001
+        runtime_warnings.append({
+            "code": "ASSOC_FORMULA_BIND_FAILED",
+            "node_id": sketch_name,
+            "message": f"Associative formula binding skipped for '{sketch_name}': {exc}",
+        })
+
+
 def execute_ir(
     conn: Any,
     tool_router: dict[str, Any],
@@ -901,6 +951,14 @@ def execute_ir(
                     created_features.append(str(fname))
             # Check volume sign expect if provided
             expect = step.get("expect") or {}
+            if step["tool"] == "catia_create_sketch" and expect.get("bind_z_to_pad"):
+                _bind_assoc_formulas(
+                    part,
+                    expect,
+                    str(fname or step["args"].get("name") or step["node_id"]),
+                    node_features,
+                    runtime_warnings,
+                )
             dv = data.get("delta_volume_mm3")
             if data.get("zero_material_delta") is True and expect.get("allow_zero_delta") is True:
                 runtime_warnings.append({

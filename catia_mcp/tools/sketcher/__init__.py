@@ -138,6 +138,7 @@ class SketcherTools(
                     p1=arguments.get("p1"), p2=arguments.get("p2"),
                     direction=arguments.get("direction") or "ccw",
                     major=bool(arguments.get("major", False)),
+                    constrain_radius=bool(arguments.get("constrain_radius", False)),
                 )
             case "catia_sketch_spline":
                 return self._draw_spline(

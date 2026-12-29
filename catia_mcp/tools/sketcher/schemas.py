@@ -494,6 +494,16 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                             "be read back rather than assumed."
                         ),
                     },
+                    "constrain_radius": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "When true, add native sketch constraints for "
+                            "parametric radius editing (radius dimension, "
+                            "fixed center, and H/V axis incidence for axis-"
+                            "aligned endpoints)."
+                        ),
+                    },
                 },
                 "required": ["cx", "cy", "radius"],
             },

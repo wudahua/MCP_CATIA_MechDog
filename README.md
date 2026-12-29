@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.13.0
+# MCP_CATIA_MechDog 1.13.1
 
-![version](https://img.shields.io/badge/version-1.13.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.13.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.13.0**（2026-12-29 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,337` 离线测试零失败零跳过**）：正式打通 CrossCAD-IR **Phase 3** 2 号弯管曲面三节点 **`surface_sweep` / `trim_surface` / `thicken`**（含 `catia_gsd_split(keep_point, keep_side)` 与 D6 `side="both"` = `2T`）并完成 B30 SP0 全套预演——弯管 **`600π² / 880π² / 1600π² / 1300π²`**、0 号 A/B 孔板原位改厚 **`250π / 125π`**、1 号安装板 4 步连续原位改参 **`T20→SP30→CNT4→Ø8`** 全部小数点后 4 位精确一致。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.13.0)
+当前正式版 **1.13.1**（2026-12-29 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,341` 离线测试零失败零跳过**）：修复 Phase 3 Pilot #1/#2 实机联调发现的 4 项关联与降低问题（`catia_chamfer` `catTangencyChamfer=0` 切向传播、负特征 `mirror` → 2D `catia_rect_pattern` 融合、`ref.face` 顶面 `Z` 关联公式、`surface_sweep` 原生 `AddNewCircleCtrRadWithAngles` + `AddNewSweepCircle Mode=6` 关联扫掠）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.13.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

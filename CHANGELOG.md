@@ -2,6 +2,59 @@
 
 All notable changes to this project are documented here.
 
+## [1.13.1] — 2026-12-29 · Pilot #1/#2 Associativity, Mirror Fusion & Chamfer Tangent Propagation
+
+A PATCH release addressing real live CATIA V5-6R2020 (B30 SP0) associativity
+and lowering defects discovered during Phase 3 Pilot #1 (`mounting_plate`) and
+Pilot #2 (`bent_pipe`) execution. Public tools: **174** (`core`: **82**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**.
+
+### Fixed
+
+* **Chamfer `propagate_tangent` (`catTangencyChamfer = 0`)
+  ([chamfer_and_var_fillet.py](catia_mcp/tools/part_design/chamfer_and_var_fillet.py),
+  [dressup.py](catia_mcp/tools/part_design/dressup.py),
+  [part_design.py](catia_mcp/tools/_schemas/part_design.py),
+  [lowering/dressup.py](catia_mcp/crosscad/lowering/dressup.py))**:
+  * Forwards `self._propagation(args, kind="chamfer")` instead of hardcoded
+    `catMinimalChamfer = 1`, fixes the overcut `enforce` comparison to check
+    `_CHAMFER_PROPAGATION["tangency"]`, exposes optional `propagation` on
+    `catia_chamfer`, and reduces closed planar mixed line+arc tangent loops
+    to a single seed anchor in `lower_chamfer`.
+* **Negative-feature `mirror` → native 2D `catia_rect_pattern` fusion
+  ([compiler.py](catia_mcp/crosscad/compiler.py))**:
+  * Fuses negative-feature `mirror` nodes (`cut`/`hole` + `linear_pattern`)
+    across canonical `top`/`right` datums into a 2D `catia_rect_pattern`
+    (`dir2_count=2`, `dir2_spacing=2*|offset|`) instead of whole-body
+    `catia_mirror`, while preserving whole-body `catia_mirror` for boss/omitted
+    `features`.
+* **Associative top-face `ref.face` Formula binding
+  ([compiler.py](catia_mcp/crosscad/compiler.py),
+  [executor.py](catia_mcp/crosscad/executor.py))**:
+  * Binds counterbore/top-face sketch frame `Z` coordinates (`O/U/V`) to the
+    driving blind boss `Pad.1` length via native CATIA Formulas so thickening
+    moves counterbore depth automatically (`10 -> 20 mm`: `bottom_z = 17 mm`).
+* **Native associative circular `surface_sweep` lowering
+  ([wireframe.py](catia_mcp/tools/gsd/wireframe.py),
+  [sweeps_and_engrave.py](catia_mcp/tools/gsd/sweeps_and_engrave.py),
+  [gsd.py](catia_mcp/tools/_schemas/gsd.py),
+  [compiler.py](catia_mcp/crosscad/compiler.py))**:
+  * Adds optional `start_angle`/`end_angle` (`AddNewCircleCtrRadWithAngles`)
+    on `catia_gsd_circle` and optional `radius` (`AddNewSweepCircle Mode=6`)
+    on `catia_gsd_sweep`.
+  * Compiles circular-section `surface_sweep` along a canonical-plane
+    `arc_3point` path sketch directly to associative GSD circle + circular
+    sweep (workaround for B30 `AddNewSweepExplicit` freezing swept radius on
+    guide edits; live verified `880π² -> 1100π² -> 1300π²`).
+
+### Added
+
+* **Optional `constrain_radius` on `catia_sketch_arc`
+  ([curves.py](catia_mcp/tools/sketcher/curves.py),
+  [sketcher/__init__.py](catia_mcp/tools/sketcher/__init__.py),
+  [sketcher/schemas.py](catia_mcp/tools/sketcher/schemas.py))** and unit tests
+  ([test_v1131_pilot123_associativity_and_mirror_2026_12_29.py](tests/test_v1131_pilot123_associativity_and_mirror_2026_12_29.py)).
+
 ## [1.13.0] — 2026-12-29 · Phase 3 Surface Chain (`surface_sweep` / `trim_surface` / `thicken`) & L4 Pilot Pre-Flight
 
 A MINOR release closing the remaining CrossCAD-IR **Phase 3** Pilot 2 node

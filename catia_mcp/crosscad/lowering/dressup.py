@@ -37,9 +37,34 @@ def lower_chamfer(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
         args["length2"] = m_to_mm(float(node.get("distance2", node.get("length2"))))
     if node.get("angle") is not None:
         args["angle"] = round(rad_to_deg(float(node["angle"])), 6)
-    if isinstance(node.get("edges"), list):
-        pts = _anchor_points_mm(node["edges"])
+    propagate_tangent = bool(node.get("propagate_tangent", False))
+    if propagate_tangent:
+        args["propagation"] = "tangency"
+    raw_edges = node.get("edges")
+    if isinstance(raw_edges, list):
+        pts = _anchor_points_mm(raw_edges)
         if pts:
+            if propagate_tangent and len(pts) > 1:
+                z0 = pts[0][2]
+                same_z = all(abs(p[2] - z0) <= 1e-3 for p in pts)
+                kinds = {
+                    str(e.get("kind") or "").strip().lower()
+                    for e in raw_edges
+                    if isinstance(e, dict)
+                }
+                if same_z and ("line" in kinds) and (("circle" in kinds) or ("arc" in kinds)):
+                    first_line = next(
+                        (
+                            vec_m_to_mm(e["near"])
+                            for e in raw_edges
+                            if isinstance(e, dict)
+                            and str(e.get("kind") or "").strip().lower() == "line"
+                            and isinstance(e.get("near"), (list, tuple))
+                            and len(e["near"]) == 3
+                        ),
+                        pts[0],
+                    )
+                    pts = [first_line]
             args["edge_anchors"] = pts
             args["anchor_tol"] = 1.0
     return [{"id": nid, "node_id": nid, "tool": "catia_chamfer", "args": args, "expect": {}}]

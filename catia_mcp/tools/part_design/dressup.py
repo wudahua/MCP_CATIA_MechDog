@@ -387,12 +387,8 @@ class PartDesignDressupMixin:
             def add(ref: Any) -> Any:
                 return sf.AddNewChamfer(
                     ref,
-                    # catMinimalChamfer = 1 - NOT the tangency value, whatever
-                    # the comment said before 0.3.166. Read from PartTypeLib.tlb
-                    # on B30 2026-12-02: catTangencyChamfer = 0,
-                    # catMinimalChamfer = 1. Kept as it was, so no chamfer changes
-                    # shape; only the sentence about it was wrong.
-                    1,
+                    # catTangencyChamfer = 0, catMinimalChamfer = 1 (PartTypeLib.tlb).
+                    propagation,
                     mode,     # 0 = length/length, 1 = length/angle
                     0,        # catNoReverseChamfer
                     value,
@@ -417,13 +413,18 @@ class PartDesignDressupMixin:
         else:
             estimates = [self._round_removal_mm3(value, length)
                          for length in lengths]
+        tangency_val = (
+            self._CHAMFER_PROPAGATION["tangency"]
+            if kind == "chamfer"
+            else self._PROPAGATION["tangency"]
+        )
         try:
             out = self._apply_fillets(value, labels, refs, add, part=part,
                                       label=label,
                                       body=body,
                                       estimates=estimates,
                                       allow_overcut=allow_overcut,
-                                      enforce=propagation != self._PROPAGATION["tangency"],
+                                      enforce=propagation != tangency_val,
                                       # THE RETRY MUST RE-RESOLVE THE ANCHORS, not
                                       # re-use the references it already has.
                                       # `resolve` is only called after a failed

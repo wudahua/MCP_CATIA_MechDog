@@ -478,6 +478,8 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "description": "Alias for support_plane",
                     },
                     "radius": {"type": "number", "description": "Radius (mm)"},
+                    "start_angle": {"type": "number", "description": "Optional start angle (degrees) to create an associative 3D arc"},
+                    "end_angle": {"type": "number", "description": "Optional end angle (degrees) to create an associative 3D arc"},
                     "name": {"type": "string", "description": "Optional name for the circle"},
                 },
                 # support_plane is NOT required here for the sole reason that
@@ -1099,11 +1101,12 @@ def get_tool_definitions() -> list[dict[str, Any]]:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "profile": {"type": "string", "description": "Profile curve element name"},
+                    "profile": {"type": "string", "description": "Profile curve element name (omit when radius is given for circular sweep)"},
                     "guide": {"type": "string", "description": "Guide curve element name"},
+                    "radius": {"type": "number", "description": "Optional circle radius (mm) for native associative HybridShapeSweepCircle (Mode=6)"},
                     "name": {"type": "string", "description": "Optional name for the surface"},
                 },
-                "required": ["profile", "guide"],
+                "required": ["guide"],
             },
         },
         {

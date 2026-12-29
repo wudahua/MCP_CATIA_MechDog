@@ -380,6 +380,7 @@ class SketcherCurvesMixin:
         start_angle: float | None = None, end_angle: float | None = None,
         p1: list[float] | None = None, p2: list[float] | None = None,
         direction: str = "ccw", major: bool = False,
+        constrain_radius: bool = False,
     ) -> str:
         self._ensure_sketch_open()
         factory = self._active_factory
@@ -536,7 +537,49 @@ class SketcherCurvesMixin:
         # normalize sweeps that wrap past 0 degrees.
         while end_rad <= start_rad:
             end_rad += 2 * math.pi
-        factory.CreateCircle(cx, cy, radius, start_rad, end_rad)
+        arc_obj = factory.CreateCircle(cx, cy, radius, start_rad, end_rad)
+        if constrain_radius and arc_obj is not None:
+            try:
+                sketch = self._active_sketch
+                part = self.conn.get_active_part()
+                csts = sketch.Constraints
+                abs_axis = sketch.AbsoluteAxis
+                h_ref = part.CreateReferenceFromObject(abs_axis.HorizontalReference)
+                v_ref = part.CreateReferenceFromObject(abs_axis.VerticalReference)
+                r_cst = csts.AddMonoEltCst(14, part.CreateReferenceFromObject(arc_obj))
+                r_cst.Dimension.Value = float(radius)
+                try:
+                    center_pt = factory.CreatePoint(cx, cy)
+                    center_pt.Construction = True
+                    arc_obj.CenterPoint = center_pt
+                    center_ref = part.CreateReferenceFromObject(center_pt)
+                    if abs(cx) <= 1e-4 and abs(cy) <= 1e-4:
+                        csts.AddBiEltCst(2, center_ref, h_ref)
+                        csts.AddBiEltCst(2, center_ref, v_ref)
+                    else:
+                        csts.AddMonoEltCst(0, center_ref)
+                except Exception as c_exc:  # noqa: BLE001
+                    notes.append(f" [center_pin warning: {c_exc}]")
+                sx_pt = cx + radius * math.cos(start_rad)
+                sy_pt = cy + radius * math.sin(start_rad)
+                ex_pt = cx + radius * math.cos(end_rad)
+                ey_pt = cy + radius * math.sin(end_rad)
+                for pt_attr, px, py in (
+                    ("StartPoint", sx_pt, sy_pt),
+                    ("EndPoint", ex_pt, ey_pt),
+                ):
+                    try:
+                        ep = getattr(arc_obj, pt_attr)
+                        ep_ref = part.CreateReferenceFromObject(ep)
+                        if abs(py) <= 1e-4 and abs(px) > 1e-4:
+                            csts.AddBiEltCst(2, ep_ref, h_ref)
+                        elif abs(px) <= 1e-4 and abs(py) > 1e-4:
+                            csts.AddBiEltCst(2, ep_ref, v_ref)
+                    except Exception as e_exc:  # noqa: BLE001
+                        notes.append(f" [{pt_attr}_pin warning: {e_exc}]")
+                notes.append(" [parametric radius constrained]")
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f" [constrain_radius warning: {exc}]")
         sweep = math.degrees(end_rad - start_rad)
         swept = (f"{sweep:.0f}deg MAJOR arc (more than a half circle)"
                  if sweep > 180.5 else

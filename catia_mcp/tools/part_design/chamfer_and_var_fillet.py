@@ -104,7 +104,8 @@ class PartDesignChamferVarFilletMixin:
             # test double already has (the same rule the measurement code uses).
             extra = {"length2": length2} if length2 else {}
             res = self._edges_by_anchor(
-                float(args["length"]), specs, anchors, tol, 1,
+                float(args["length"]), specs, anchors, tol,
+                self._propagation(args, kind="chamfer"),
                 kind="chamfer", angle=float(args.get("angle", 45)),
                 on_miss=str(args.get("on_anchor_miss") or "fail"),
                 allow_overcut=bool(args.get("allow_overcut")),

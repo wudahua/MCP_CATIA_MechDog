@@ -619,8 +619,17 @@ class GSDSweepsMixin:
 
     def _sweep(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
-        profile_ref = self._ref(args["profile"])
         guide_ref = self._ref(args["guide"])
+        if args.get("radius") is not None:
+            r_mm = float(args["radius"])
+            sweep = self._factory().AddNewSweepCircle(guide_ref)
+            sweep.Mode = 6
+            sweep.SetRadius(1, r_mm)
+            return self._finish(
+                sweep, args.get("name"),
+                f"Circular swept surface created: radius {r_mm:g} mm along guide '{args['guide']}'.",
+            )
+        profile_ref = self._ref(args["profile"])
         sweep = self._factory().AddNewSweepExplicit(profile_ref, guide_ref)
         try:
             return self._finish(
