@@ -291,13 +291,324 @@ def lower_sweep(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any
     ]
 
 
+def _point_in_polygon_2d(x: float, y: float, poly: list[tuple[float, float]]) -> bool:
+    """Ray-casting point-in-polygon check for a simple 2D polygon."""
+    inside = False
+    n = len(poly)
+    if n < 3:
+        return False
+    x0, y0 = poly[-1]
+    for x1, y1 in poly:
+        if (y1 > y) != (y0 > y):
+            x_int = (x0 - x1) * (y - y1) / (y0 - y1) + x1
+            if x < x_int:
+                inside = not inside
+        x0, y0 = x1, y1
+    return inside
+
+
+def _min_dist_to_poly_edges_2d(x: float, y: float, poly: list[tuple[float, float]]) -> float:
+    """Minimum Euclidean distance from ``(x, y)`` to any edge of ``poly``."""
+    best = float("inf")
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        dx, dy = x2 - x1, y2 - y1
+        seg_len2 = dx * dx + dy * dy
+        if seg_len2 <= 1e-18:
+            d = math.hypot(x - x1, y - y1)
+        else:
+            t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / seg_len2))
+            d = math.hypot(x - (x1 + t * dx), y - (y1 + t * dy))
+        if d < best:
+            best = d
+    return best
+
+
+def _polygon_interior_point_2d(poly: list[tuple[float, float]]) -> tuple[float, float]:
+    """Return a guaranteed strictly-interior point for a simple convex or concave polygon."""
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    u_min, u_max = min(xs), max(xs)
+    v_min, v_max = min(ys), max(ys)
+    span = max(u_max - u_min, v_max - v_min, 1.0)
+    cx = 0.5 * (u_min + u_max)
+    cy = 0.5 * (v_min + v_max)
+    if _point_in_polygon_2d(cx, cy, poly) and _min_dist_to_poly_edges_2d(cx, cy, poly) > 1e-3 * span:
+        return cx, cy
+
+    uniq_ys = sorted({round(y, 9) for y in ys})
+    best_pt = (cx, cy)
+    best_width = -1.0
+    n = len(poly)
+    for idx in range(len(uniq_ys) - 1):
+        y_mid = 0.5 * (uniq_ys[idx] + uniq_ys[idx + 1])
+        crossings: list[float] = []
+        for i in range(n):
+            x1, y1 = poly[i]
+            x2, y2 = poly[(i + 1) % n]
+            if (y1 > y_mid) != (y2 > y_mid):
+                crossings.append(x1 + (y_mid - y1) * (x2 - x1) / (y2 - y1))
+        crossings.sort()
+        for k in range(0, len(crossings) - 1, 2):
+            w = crossings[k + 1] - crossings[k]
+            if w > best_width:
+                best_width = w
+                best_pt = (0.5 * (crossings[k] + crossings[k + 1]), y_mid)
+    return best_pt
+
+
+def _sample_arc_points_mm(ent: dict[str, Any], segments: int = 8) -> list[tuple[float, float]] | None:
+    """Sample a 2D arc entity into ``segments + 1`` ordered chord points in mm."""
+    if all(k in ent for k in ("cx", "cy", "x1", "y1", "x2", "y2")):
+        cx, cy = m_to_mm(float(ent["cx"])), m_to_mm(float(ent["cy"]))
+        x1, y1 = m_to_mm(float(ent["x1"])), m_to_mm(float(ent["y1"]))
+        x2, y2 = m_to_mm(float(ent["x2"])), m_to_mm(float(ent["y2"]))
+        r = math.hypot(x1 - cx, y1 - cy)
+        if r <= 1e-9:
+            return None
+        a1 = math.atan2(y1 - cy, x1 - cx)
+        a2 = math.atan2(y2 - cy, x2 - cx)
+        ccw = bool(ent.get("ccw", True))
+        if ccw:
+            sweep = (a2 - a1) % (2.0 * math.pi)
+            if sweep <= 1e-9:
+                sweep = 2.0 * math.pi
+        else:
+            sweep = -((a1 - a2) % (2.0 * math.pi))
+            if abs(sweep) <= 1e-9:
+                sweep = -2.0 * math.pi
+        return [
+            (cx + r * math.cos(a1 + sweep * i / segments), cy + r * math.sin(a1 + sweep * i / segments))
+            for i in range(segments + 1)
+        ]
+
+    if "radius" in ent and ("start_angle" in ent or "end_angle" in ent):
+        if "cx" in ent or "cy" in ent:
+            cx, cy = m_to_mm(float(ent.get("cx", 0.0))), m_to_mm(float(ent.get("cy", 0.0)))
+        else:
+            c = ent.get("center") or [0.0, 0.0]
+            cx, cy = m_to_mm(float(c[0])), m_to_mm(float(c[1]))
+        r = m_to_mm(float(ent["radius"]))
+        if r <= 1e-9:
+            return None
+        a1 = math.radians(float(ent.get("start_angle", 0.0)))
+        a2 = math.radians(float(ent.get("end_angle", 180.0)))
+        sweep = a2 - a1
+        return [
+            (cx + r * math.cos(a1 + sweep * i / segments), cy + r * math.sin(a1 + sweep * i / segments))
+            for i in range(segments + 1)
+        ]
+
+    if all(k in ent for k in ("p1", "pm", "p2")):
+        p1 = (m_to_mm(float(ent["p1"][0])), m_to_mm(float(ent["p1"][1])))
+        pm = (m_to_mm(float(ent["pm"][0])), m_to_mm(float(ent["pm"][1])))
+        p2 = (m_to_mm(float(ent["p2"][0])), m_to_mm(float(ent["p2"][1])))
+        ax, ay = p1
+        bx, by = pm
+        cx, cy = p2
+        d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+        if abs(d) <= 1e-9:
+            return [p1, pm, p2]
+        ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d
+        uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d
+        r = math.hypot(ax - ux, ay - uy)
+        a1 = math.atan2(ay - uy, ax - ux)
+        am = math.atan2(by - uy, bx - ux)
+        a2 = math.atan2(cy - uy, cx - ux)
+        # Choose direction that passes through am
+        ccw_2 = (a2 - a1) % (2.0 * math.pi)
+        ccw_m = (am - a1) % (2.0 * math.pi)
+        if ccw_m <= ccw_2:
+            sweep = ccw_2
+        else:
+            sweep = -((a1 - a2) % (2.0 * math.pi))
+        return [
+            (ux + r * math.cos(a1 + sweep * i / segments), uy + r * math.sin(a1 + sweep * i / segments))
+            for i in range(segments + 1)
+        ]
+
+    return None
+
+
+def _extract_bounded_profile_2d(
+    profile: Any,
+) -> tuple[str, Any, tuple[float, float] | None]:
+    """Classify a sketch profile for bounded ``surface_planar`` lowering.
+
+    Returns ``(kind, payload, keep_point_2d_mm)`` where ``kind`` is:
+      * ``"rectangle"``: single non-construction rectangle; ``payload`` is ``(cx, cy, w, h)`` in mm.
+      * ``"single_loop"``: single closed non-rectangular loop; ``payload`` is ``(u_min, v_min, u_max, v_max)`` in mm.
+      * ``"unsupported"``: empty, open, or multi-loop profile; ``payload`` is a human-readable reason.
+    """
+    if isinstance(profile, dict):
+        raw_ents = profile.get("entities") or []
+    elif isinstance(profile, list):
+        raw_ents = profile
+    else:
+        raw_ents = []
+
+    ents = [e for e in raw_ents if isinstance(e, dict) and not bool(e.get("construction", False))]
+    if not ents:
+        return "unsupported", "sketch has no non-construction entities", None
+
+    if len(ents) == 1:
+        ent = ents[0]
+        kind = str(ent.get("kind") or ent.get("type") or "").lower()
+        if kind == "rectangle":
+            p1 = ent.get("corner1") or ent.get("p1") or ent.get("start")
+            p2 = ent.get("corner2") or ent.get("p2") or ent.get("end")
+            if p1 is not None and p2 is not None:
+                x1, y1 = m_to_mm(float(p1[0])), m_to_mm(float(p1[1]))
+                x2, y2 = m_to_mm(float(p2[0])), m_to_mm(float(p2[1]))
+                return "rectangle", (0.5 * (x1 + x2), 0.5 * (y1 + y2), abs(x2 - x1), abs(y2 - y1)), (0.5 * (x1 + x2), 0.5 * (y1 + y2))
+            if "width" in ent and "height" in ent:
+                if "cx" in ent or "cy" in ent:
+                    cx, cy = m_to_mm(float(ent.get("cx", 0.0))), m_to_mm(float(ent.get("cy", 0.0)))
+                else:
+                    c = ent.get("center") or [0.0, 0.0]
+                    cx, cy = m_to_mm(float(c[0])), m_to_mm(float(c[1]))
+                return "rectangle", (cx, cy, m_to_mm(float(ent["width"])), m_to_mm(float(ent["height"]))), (cx, cy)
+            return "unsupported", "rectangle entity missing dimensions", None
+
+        if kind == "circle":
+            if "cx" in ent or "cy" in ent:
+                cx, cy = m_to_mm(float(ent.get("cx", 0.0))), m_to_mm(float(ent.get("cy", 0.0)))
+            else:
+                c = ent.get("center") or [0.0, 0.0]
+                cx, cy = m_to_mm(float(c[0])), m_to_mm(float(c[1]))
+            r = m_to_mm(float(ent["diameter"])) * 0.5 if "diameter" in ent else m_to_mm(float(ent.get("radius", 0.0)))
+            if r <= 1e-9:
+                return "unsupported", "circle entity has non-positive radius", None
+            return "single_loop", (cx - r, cy - r, cx + r, cy + r), (cx, cy)
+
+        if kind == "ellipse":
+            if all(k in ent for k in ("x1", "y1", "x2", "y2")):
+                cx = m_to_mm(float(ent.get("cx", 0.0)))
+                cy = m_to_mm(float(ent.get("cy", 0.0)))
+                rx = math.hypot(m_to_mm(float(ent["x1"])) - cx, m_to_mm(float(ent["y1"])) - cy)
+                ry = math.hypot(m_to_mm(float(ent["x2"])) - cx, m_to_mm(float(ent["y2"])) - cy)
+                rmax = max(rx, ry)
+            else:
+                if "cx" in ent or "cy" in ent:
+                    cx, cy = m_to_mm(float(ent.get("cx", 0.0))), m_to_mm(float(ent.get("cy", 0.0)))
+                else:
+                    c = ent.get("center") or [0.0, 0.0]
+                    cx, cy = m_to_mm(float(c[0])), m_to_mm(float(c[1]))
+                rmax = max(m_to_mm(float(ent.get("major", ent.get("major_radius", 0.0)))), m_to_mm(float(ent.get("minor", ent.get("minor_radius", 0.0)))))
+            if rmax <= 1e-9:
+                return "unsupported", "ellipse entity has non-positive semi-axis", None
+            return "single_loop", (cx - rmax, cy - rmax, cx + rmax, cy + rmax), (cx, cy)
+
+        if kind == "slot":
+            x1, y1 = m_to_mm(float(ent["x1"])), m_to_mm(float(ent["y1"]))
+            x2, y2 = m_to_mm(float(ent["x2"])), m_to_mm(float(ent["y2"]))
+            r = m_to_mm(float(ent["width"])) * 0.5
+            if r <= 1e-9:
+                return "unsupported", "slot entity has non-positive width", None
+            u_min, u_max = min(x1, x2) - r, max(x1, x2) + r
+            v_min, v_max = min(y1, y2) - r, max(y1, y2) + r
+            return "single_loop", (u_min, v_min, u_max, v_max), (0.5 * (x1 + x2), 0.5 * (y1 + y2))
+
+        if kind == "spline":
+            if not bool(ent.get("closed", False)):
+                return "unsupported", "spline entity is open (closed=false)", None
+            raw_pts = ent.get("points") or []
+            if not raw_pts:
+                return "unsupported", "closed spline has no control points", None
+            if isinstance(raw_pts[0], (list, tuple)):
+                pts = [(m_to_mm(float(p[0])), m_to_mm(float(p[1]))) for p in raw_pts]
+            elif len(raw_pts) >= 6 and len(raw_pts) % 2 == 0:
+                pts = [(m_to_mm(float(raw_pts[k])), m_to_mm(float(raw_pts[k + 1]))) for k in range(0, len(raw_pts), 2)]
+            else:
+                return "unsupported", "closed spline has fewer than 3 control points", None
+            if len(pts) < 3:
+                return "unsupported", "closed spline has fewer than 3 control points", None
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            return "single_loop", (min(xs), min(ys), max(xs), max(ys)), _polygon_interior_point_2d(pts)
+
+        return "unsupported", f"unsupported single sketch entity kind {kind!r}", None
+
+    # Multi-segment profile: chain line/arc segments into one closed loop.
+    chains: list[list[tuple[float, float]]] = []
+    for ent in ents:
+        kind = str(ent.get("kind") or ent.get("type") or "").lower()
+        if kind == "line":
+            if all(k in ent for k in ("x1", "y1", "x2", "y2")):
+                p1 = (m_to_mm(float(ent["x1"])), m_to_mm(float(ent["y1"])))
+                p2 = (m_to_mm(float(ent["x2"])), m_to_mm(float(ent["y2"])))
+            else:
+                s = ent.get("start") or ent.get("p1") or [0.0, 0.0]
+                e = ent.get("end") or ent.get("p2") or [0.0, 0.0]
+                p1 = (m_to_mm(float(s[0])), m_to_mm(float(s[1])))
+                p2 = (m_to_mm(float(e[0])), m_to_mm(float(e[1])))
+            chains.append([p1, p2])
+        elif kind == "arc":
+            pts = _sample_arc_points_mm(ent)
+            if not pts or len(pts) < 2:
+                return "unsupported", "arc segment could not be sampled", None
+            chains.append(pts)
+        else:
+            return "unsupported", f"multi-entity profile contains non-chainable kind {kind!r} (multi-loop bounded planar surfaces are unsupported)", None
+
+    tol = 1e-3
+    used = [False] * len(chains)
+    used[0] = True
+    loop: list[tuple[float, float]] = list(chains[0])
+
+    for _ in range(len(chains) - 1):
+        cur_end = loop[-1]
+        matched = False
+        for j, seg in enumerate(chains):
+            if used[j]:
+                continue
+            if math.hypot(seg[0][0] - cur_end[0], seg[0][1] - cur_end[1]) <= tol:
+                loop.extend(seg[1:])
+                used[j] = True
+                matched = True
+                break
+            if math.hypot(seg[-1][0] - cur_end[0], seg[-1][1] - cur_end[1]) <= tol:
+                loop.extend(reversed(seg[:-1]))
+                used[j] = True
+                matched = True
+                break
+        if not matched:
+            return "unsupported", "profile segments do not form a single closed loop (open or multi-loop)", None
+
+    if not all(used):
+        return "unsupported", "profile contains multiple disjoint loops", None
+    if math.hypot(loop[-1][0] - loop[0][0], loop[-1][1] - loop[0][1]) > tol:
+        return "unsupported", "profile segment chain is open", None
+
+    poly = loop[:-1]
+    if len(poly) < 3:
+        return "unsupported", "closed loop has fewer than 3 vertices", None
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    return "single_loop", (min(xs), min(ys), max(xs), max(ys)), _polygon_interior_point_2d(poly)
+
+
 def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """Lower Profile 1.2/1.3 ``surface_planar``.
 
-    When referenced by ``surface_offset`` (Profile 1.3 open offset sheet) and
-    backed by a rectangular sketch, emits a bounded planar sheet via
-    ``catia_gsd_line`` + ``catia_gsd_extrude`` so its measured surface area is
-    exact. Otherwise keeps the infinite datum plane path used by ``surface_cut``.
+    When referenced by ``surface_offset`` (Profile 1.3 open offset sheet):
+      * Single ``rectangle`` sketch emits an associative 1-line constrained
+        sketch (``{nid}_edge_sk``) + ``catia_gsd_extrude`` (preserves exact
+        ``mvp_09`` / ``surface_offset_open_v13`` behavior).
+      * Any other single closed loop (``circle``, ``ellipse``, ``slot``,
+        closed ``spline``, or closed ``line``/``arc`` chain including concave
+        polygons) emits a generous finite planar base sheet +
+        ``catia_gsd_split`` by ``sk_id`` with a guaranteed strictly-interior
+        ``keep_point``, preserving full parametric associativity to downstream
+        ``HybridShapeOffset``.
+      * Multi-loop (e.g. concentric ring) or open profiles fail closed with
+        ``GAP_UNSUPPORTED_BOUNDED_PLANAR_PROFILE`` rather than falling back to
+        an infinite datum plane.
+
+    Otherwise (e.g. ``surface_cut``, ``trim_surface``) keeps the infinite datum
+    plane path.
     """
     nid = str(node["id"])
     sk_id = str(node["sketch"]) if node.get("sketch") else ""
@@ -320,18 +631,12 @@ def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
     # Bounded open sheet path for surface_offset consumers.
     if nid in (ctx.get("bounded_planar_surfaces") or set()) and sk_id:
         sk_node = (ctx.get("sketch_nodes") or {}).get(sk_id) or {}
-        prof = sk_node.get("profile") or []
-        if len(prof) == 1 and isinstance(prof[0], dict) and prof[0].get("kind") == "rectangle":
-            rect = prof[0]
-            cx = m_to_mm(float(rect.get("cx", 0.0)))
-            cy = m_to_mm(float(rect.get("cy", 0.0)))
-            w_mm = m_to_mm(float(rect["width"]))
-            h_mm = m_to_mm(float(rect["height"]))
+        kind, payload, keep_2d = _extract_bounded_profile_2d(sk_node.get("profile"))
+        if kind == "rectangle":
+            cx, cy, w_mm, h_mm = payload
             u_min = cx - w_mm * 0.5
             u_max = cx + w_mm * 0.5
             v_min = cy - h_mm * 0.5
-            p1 = [origin_mm[i] + u_min * u_vec[i] + v_min * v_vec[i] for i in range(3)]
-            p2 = [origin_mm[i] + u_max * u_vec[i] + v_min * v_vec[i] for i in range(3)]
             edge_sk_name = f"{nid}_edge_sk"
             ctx.setdefault("bounded_surface_normals", {})[nid] = normal
             return [
@@ -380,6 +685,62 @@ def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
                     "expect": {},
                 },
             ]
+
+        if kind == "single_loop" and keep_2d is not None:
+            u_min, v_min, u_max, v_max = payload
+            u_in, v_in = keep_2d
+            span = max(u_max - u_min, v_max - v_min, 10.0)
+            margin = max(span * 2.0, 100.0)
+            su_min = u_min - margin
+            su_max = u_max + margin
+            sv_min = v_min - margin
+            sv_len = (v_max - v_min) + 2.0 * margin
+            p1 = [origin_mm[i] + su_min * u_vec[i] + sv_min * v_vec[i] for i in range(3)]
+            p2 = [origin_mm[i] + su_max * u_vec[i] + sv_min * v_vec[i] for i in range(3)]
+            keep_pt = [origin_mm[i] + u_in * u_vec[i] + v_in * v_vec[i] for i in range(3)]
+            base_edge = f"{nid}_base_edge"
+            base_sheet = f"{nid}_base_sheet"
+            ctx.setdefault("bounded_surface_normals", {})[nid] = normal
+            return [
+                {
+                    "id": base_edge,
+                    "node_id": nid,
+                    "tool": "catia_gsd_line",
+                    "args": {"point1": p1, "point2": p2, "name": base_edge},
+                    "expect": {},
+                },
+                {
+                    "id": base_sheet,
+                    "node_id": nid,
+                    "tool": "catia_gsd_extrude",
+                    "args": {
+                        "profile": base_edge,
+                        "direction": v_vec,
+                        "limit1": sv_len,
+                        "limit2": 0.0,
+                        "name": base_sheet,
+                    },
+                    "expect": {},
+                },
+                {
+                    "id": nid,
+                    "node_id": nid,
+                    "tool": "catia_gsd_split",
+                    "args": {
+                        "element": base_sheet,
+                        "cutter": sk_id,
+                        "keep_point": keep_pt,
+                        "name": nid,
+                    },
+                    "expect": {},
+                },
+            ]
+
+        raise ArgumentRejected(
+            f"Bounded surface_planar node {nid!r} (sketch {sk_id!r}) cannot be lowered for surface_offset: {payload}.",
+            code="GAP_UNSUPPORTED_BOUNDED_PLANAR_PROFILE",
+            stage="validate",
+        )
 
     for plane_name, canonical_n, axis_idx in _CANONICAL_PLANES:
         dot_val = _dot(normal, canonical_n)
