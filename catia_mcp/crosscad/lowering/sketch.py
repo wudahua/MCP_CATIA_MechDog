@@ -205,6 +205,10 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
     else:
         entities = []
 
+    solid_ent_count = sum(
+        1 for e in entities if isinstance(e, dict) and not bool(e.get("construction", False))
+    )
+
     for idx, ent in enumerate(entities):
         if not isinstance(ent, dict):
             continue
@@ -296,11 +300,14 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                 p1_mm = [m_to_mm(p1[0]), m_to_mm(p1[1])]
                 pm_mm = [m_to_mm(pm[0]), m_to_mm(pm[1])]
                 p2_mm = [m_to_mm(p2[0]), m_to_mm(p2[1])]
+            arc_args = _arc_3point_to_catia(p1_mm, pm_mm, p2_mm)
+            if not construction and solid_ent_count == 1:
+                arc_args["constrain_radius"] = True
             steps.append({
                 "id": sid,
                 "node_id": nid,
                 "tool": "catia_sketch_arc",
-                "args": _arc_3point_to_catia(p1_mm, pm_mm, p2_mm),
+                "args": arc_args,
                 "expect": {},
             })
         elif etype == "arc":

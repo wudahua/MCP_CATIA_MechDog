@@ -798,12 +798,18 @@ def _export_body_shapes(
                 })
                 continue
             cid = _slug_id(sh_name, "chamfer", i, used_ids)
-            nodes.append({
+            ch_node: dict[str, Any] = {
                 "id": cid,
                 "type": "chamfer",
                 "distance": _round_m(mm_to_m(len1_mm)),
                 "edges": anchors,
-            })
+            }
+            try:
+                if int(sh.Propagation) == 0:  # catTangencyChamfer (PartTypeLib.tlb: 0=tangency, 1=minimal)
+                    ch_node["propagate_tangent"] = True
+            except Exception:  # noqa: BLE001
+                pass
+            nodes.append(ch_node)
 
         elif vb_type == "Shell":
             try:
@@ -1143,6 +1149,8 @@ def _export_body_shapes(
                 feat_ref = catia_name_to_node_id.get(item_name, item_name)
                 try:
                     d1_vec = [float(x) for x in _vb_eval(app, "cx_rp_d1", [sh])]
+                    if not bool(getattr(sh, "FirstOrientation", True)):
+                        d1_vec = [-c for c in d1_vec]
                     d1 = _vec_to_cardinal_axis(d1_vec, allow_neg=True)
                 except Exception:  # noqa: BLE001
                     d1 = "x"
@@ -1163,6 +1171,8 @@ def _export_body_shapes(
                         pnode["spacing2"] = _round_m(mm_to_m(float(rep2.Spacing.Value)))
                         try:
                             d2_vec = [float(x) for x in _vb_eval(app, "cx_rp_d2", [sh])]
+                            if not bool(getattr(sh, "SecondOrientation", True)):
+                                d2_vec = [-c for c in d2_vec]
                             pnode["direction2"] = _vec_to_cardinal_axis(d2_vec, allow_neg=True)
                         except Exception:  # noqa: BLE001
                             pass

@@ -710,6 +710,16 @@ def export_assembly_to_ir(
             mf.write_bytes((json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
             written_files.append(str(mf))
         else:
+            if out_path.exists() and out_path.is_dir():
+                from catia_mcp.results import ArgumentRejected
+
+                raise ArgumentRejected(
+                    f"output_path {str(out_path)!r} is a directory; pass format='package' "
+                    "to write a crosscad-package/1 bundle, or specify a .ir.json file path.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                    modified=False,
+                )
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             written_files.append(str(out_path))
