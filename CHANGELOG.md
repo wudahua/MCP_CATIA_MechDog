@@ -2,6 +2,60 @@
 
 All notable changes to this project are documented here.
 
+## [1.17.1] — 2026-12-29 · Fix Golden s19 `FAKE_ZERO_ANCHOR`, Offline Embedded-IR CI Gate & Runtime Guards
+
+A PATCH release addressing the `v1.17.0` external acceptance report where
+`scripts/golden_suite.py` scenario 19 failed `FAKE_ZERO_ANCHOR` after locking
+`crosscad-ir@v1.3.2`, closing the offline CI blind spot, and hardening three
+runtime/UX edge cases. Public tools: **177** (`core`: **84**). `bare_tools`:
+**0**. `scan_bare_raises`: **0**.
+
+### Fixed
+
+* **`scripts/golden_suite.py` (`s19_nested_subassembly_and_datum_mates`)**:
+  * Added `"origin_anchor_verified": true` to all 8 exact `[0.0, 0.0, 0.0]`
+    `datum_plane` anchors across both `sub_ir` and `top_ir`, standardized
+    `"distance": 0.01` → `"value": 0.01`, and switched cleanup to
+    `_close_parent_before_child`.
+* **`catia_mcp/crosscad/lowering/assembly.py`**:
+  * Preserves `"origin_anchor_verified": true` when explicitly set on lowered
+    non-datum anchors (instead of unconditionally popping it during unit
+    conversion).
+
+### Added
+
+* **Permanent Offline Embedded-IR CI Gate
+  (`tests/test_v1171_golden_embedded_ir_and_runtime_guards_2026_12_29.py`)**:
+  * Intercepts and validates all 8 embedded CrossCAD-IR payloads inside
+    `golden_suite.py` (`s19`, `s20`, `s24`, `s25`) with both
+    `crosscad_ir.validate()` and `compile_ir_to_plan()` (0 errors, 0 gaps) on
+    every CI run.
+  * Covers dynamic `catia_server_info` capabilities, `origin_anchor_verified`
+    preservation, and duplicate CATIA server warnings in `write_client_config`.
+
+### Changed
+
+* **`catia_mcp/tools/diagnostics.py` (`_server_info_tool`)**:
+  * Computes `crosscad.profiles_supported` and `crosscad.conformance_level`
+    dynamically from the installed `crosscad_ir.__version__`
+    (`unavailable` / `<1.3.0` / `1.3.0–1.3.1` → `L3` / `>=1.3.2` → `L4`).
+* **`catia_mcp/cli.py` (`write_client_config`)**:
+  * Detects any other existing `mcpServers` entry referencing `catia_mcp`
+    (e.g., `"MCP_CATIA_MechDog"`), returns `existing_catia_servers` and
+    `warnings`, and prints a warning advising `--server-name <existing_key>` to
+    avoid duplicate COM contention.
+* **`README.md`**: clarified line 13 to
+  `CrossCAD-IR Profile 1.3.0（包 v1.3.2，官方 L0–L4 ✅）`.
+
+### Verified
+
+* Live CATIA V5-6R2020 (B30 SP0) full golden suite:
+  **`25/25 passed in 834.96s (docs 0 -> 0)`** (including
+  `19_nested_subassembly_and_datum_mates` `64.33s`, `s23` `42.37s`,
+  `s24` `63.38s`, `s25` `107.07s`).
+* CrossCAD-IR `v1.3.2` conformance: **`L1 48/48`**, **`L2 48/48`**.
+* Offline test suite: **`3,381 passed`** (0 failed, 0 skipped).
+
 ## [1.17.0] — 2026-12-29 · Official CrossCAD-IR L0–L4 (@v1.3.2), Non-Rect Surface Planar, Open Surface Export & Golden Suite 25
 
 A MINOR release aligning `MCP_CATIA_MechDog` with

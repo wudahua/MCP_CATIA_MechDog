@@ -114,6 +114,7 @@ def test_lower_mate_supports_pure_layer1_sides_and_si_anchors() -> None:
         "near": [0.0, 0.0, 20.0],
         "geometry_name": 4,
         "tol_mm": 5.0,
+        "origin_anchor_verified": True,
     }
 
     # Distance with SI ``value`` in meters

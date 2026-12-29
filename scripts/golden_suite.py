@@ -997,18 +997,18 @@ def s19_nested_subassembly_and_datum_mates(srv: CATIAMCPServer) -> dict[str, Any
                     "type": "mate",
                     "mate_type": "coincident",
                     "sides": [
-                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
-                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
+                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
+                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
                     ],
                 },
                 {
                     "id": "m_sub_xy",
                     "type": "mate",
                     "mate_type": "distance",
-                    "distance": 0.01,
+                    "value": 0.01,
                     "sides": [
-                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
-                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
+                        {"component": "b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
+                        {"component": "b2", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
                     ],
                 },
             ],
@@ -1027,18 +1027,18 @@ def s19_nested_subassembly_and_datum_mates(srv: CATIAMCPServer) -> dict[str, Any
                     "type": "mate",
                     "mate_type": "coincident",
                     "sides": [
-                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
-                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0]}},
+                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
+                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0], "origin_anchor_verified": True}},
                     ],
                 },
                 {
                     "id": "m_datum_xy",
                     "type": "mate",
                     "mate_type": "distance",
-                    "distance": 0.01,
+                    "value": 0.01,
                     "sides": [
-                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
-                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0]}},
+                        {"component": "base", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
+                        {"component": "sub_1/b1", "kind": "datum_plane", "anchor": {"kind": "datum_plane", "near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, 1.0], "origin_anchor_verified": True}},
                     ],
                 },
             ],
@@ -1066,6 +1066,7 @@ def s19_nested_subassembly_and_datum_mates(srv: CATIAMCPServer) -> dict[str, Any
             "solved_poses_count": len(verify.get("solved_poses_mm") or {}),
         }
     finally:
+        _close_parent_before_child(srv.connection.app)
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 

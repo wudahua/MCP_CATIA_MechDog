@@ -1513,12 +1513,34 @@ class DiagnosticsTools:
             cx_ver = str(getattr(crosscad_ir, "__version__", "unknown"))
         except Exception:  # noqa: BLE001
             cx_ver = "unavailable"
+        profiles_supported: list[str]
+        conformance_level: str
+        if cx_ver in ("unavailable", "unknown", ""):
+            profiles_supported = []
+            conformance_level = "unavailable"
+        else:
+            parts = []
+            for tok in cx_ver.split("+", 1)[0].split("-", 1)[0].split(".")[:3]:
+                try:
+                    parts.append(int(tok))
+                except ValueError:
+                    break
+            ver_tuple = tuple(parts + [0] * (3 - len(parts))) if parts else (0, 0, 0)
+            if ver_tuple >= (1, 3, 2):
+                profiles_supported = ["1.3", "1.2", "1.1", "1.0"]
+                conformance_level = "L4"
+            elif ver_tuple >= (1, 3, 0):
+                profiles_supported = ["1.3", "1.2", "1.1", "1.0"]
+                conformance_level = "L3"
+            else:
+                profiles_supported = ["1.2", "1.1", "1.0"]
+                conformance_level = "L3"
         info["crosscad"] = {
             "package_version": cx_ver,
-            "profiles_supported": ["1.3", "1.2", "1.1", "1.0"],
+            "profiles_supported": profiles_supported,
             "export_default": "1.1",
             "extensions_namespace": "catia",
-            "conformance_level": "L4",
+            "conformance_level": conformance_level,
         }
         release = catia.get("release") if catia["connected"] else "not connected"
         return {

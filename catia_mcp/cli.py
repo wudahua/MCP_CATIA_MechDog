@@ -292,6 +292,22 @@ def write_client_config(
             "server_name": server_name,
             "error": "existing config key 'mcpServers' must be a JSON object",
         }
+    existing_catia_servers: list[str] = []
+    for k, v in servers_map.items():
+        if k == server_name or not isinstance(v, dict):
+            continue
+        raw_args = v.get("args")
+        cmd_str = " ".join(str(x) for x in raw_args) if isinstance(raw_args, list) else str(v.get("command") or "")
+        if "catia_mcp" in cmd_str:
+            existing_catia_servers.append(str(k))
+    warnings: list[str] = []
+    if existing_catia_servers:
+        warnings.append(
+            f"Existing CATIA MCP entry found ({', '.join(existing_catia_servers)}); "
+            f"pass --server-name {existing_catia_servers[0]!r} to update it in place "
+            "instead of adding a duplicate entry that could contend for CATIA COM."
+        )
+
     servers_map[server_name] = entry
     merged["mcpServers"] = servers_map
 
@@ -303,6 +319,8 @@ def write_client_config(
             "path": target,
             "backup_path": None,
             "server_name": server_name,
+            "existing_catia_servers": existing_catia_servers,
+            "warnings": warnings,
             "config": merged,
         }
 
@@ -341,6 +359,8 @@ def write_client_config(
         "path": target,
         "backup_path": backup,
         "server_name": server_name,
+        "existing_catia_servers": existing_catia_servers,
+        "warnings": warnings,
         "config": merged,
     }
 
@@ -503,6 +523,8 @@ def doctor(
                 print(f"BACKUP: {wr['backup_path']}")
         else:
             print(f"\nWRITE FAILED: {wr.get('error')}")
+        for warn in wr.get("warnings") or []:
+            print(f"WARNING: {warn}")
     if report["problems"]:
         cfg = _pyvenv_cfg() or "<venv>\\pyvenv.cfg"
         print("\nNOT ABLE TO START: " + "; ".join(report["problems"]) + ". "

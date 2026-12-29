@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.17.0
+# MCP_CATIA_MechDog 1.17.1
 
-![version](https://img.shields.io/badge/version-1.17.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.17.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.17.0**（2026-12-29 MINOR，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：依赖升锁 **[`crosscad-ir@v1.3.2`](https://github.com/wudahua/CrossCAD-IR/releases/tag/v1.3.2)**，**正式获颁 CrossCAD-IR `L0–L4 ✅` 五级合规认证**（Pilot #0–#3 `23/23`、MVP-10 `7/8 + 1 GAP`、`38/38` 回执全绿）；新增**非矩形单闭合环 `surface_planar → surface_offset` 关联支撑**（`circle`/`ellipse`/`slot`/闭合 `spline`/凹多边形）、**Profile 1.3 开放 `surface_offset` 导出与纯曲面基线回退**，并将黄金回归集 `golden_suite.py` 扩至 **`25` 场景**（`3,374 passed`）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.17.0)
+当前正式版 **1.17.1**（2026-12-29 PATCH，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：修复升锁 `crosscad-ir@v1.3.2` 后 `golden_suite.py` 场景 19 `FAKE_ZERO_ANCHOR` 失败（补齐 8 处 `origin_anchor_verified: true`、统一 `"value"` 并采用先父后子关闭），实现**全量实机黄金回归 `25/25` 通过**（`834.96s`，`docs 0 -> 0`）；新增**嵌入 IR 永久离线 CI 门禁**（校验并编译 `s19/s20/s24/s25` 全部 8 份 IR），保留降阶非基准面 `origin_anchor_verified: true`，改为动态计算 `catia_server_info.crosscad` 能力字段，并为 `catia-mcp init` 新增重复 CATIA 服务键名告警。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.17.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 
@@ -10,7 +10,7 @@
 
 **MCP_CATIA_MechDog** 是由 **[机械狗社区](https://mechdog.cn/about.html)** 发起并开源的本地 MCP 服务（stdio，可选 HTTP）。它把 CATIA V5 官方 **COM Automation** 封装成标准工具（当前 **177 个工具**，14 组），让 **WorkBuddy、Claude Desktop、Cursor** 等 AI 客户端直接听懂你的自然语言，在本机 CATIA V5 中生成带草图、尺寸、约束与特征树的 `.CATPart` / `.CATProduct`，保存到磁盘，并把体积、面积、重心、面/边/顶点数读回来核对。
 
-本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 177 个工具 = 上游 98 + 本 fork 增补 79（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解、纯数学渐开线齿轮生成、B30/B32 实测可用的 9 类装配约束、变半径圆角 `catia_var_fillet`、筋特征 `catia_stiffener`、CrossCAD-IR Profile 1.3.0 双向闭环 `catia_execute_ir`/`catia_export_ir`（含草图曲线、抽壳、扫掠、切割、多截面、筋与多体布尔）、跨重建面/边指纹解析、二阶段装配干涉体检与红蓝视觉诊断、6-DOF 探针 `catia_probe_assembly_dofs`、L4 只读发现 `catia_inspect_editable_parameters` 与守卫改参 `catia_l4_edit_parameter` 等）。
+本仓库是 [daiemon12/catia-v5-mcp-server](https://github.com/daiemon12/catia-v5-mcp-server)（MIT，Adam M'HAMDI）的 **lite fork**：只保留「按书面规格把实体建出来、并且自己验证」这一条主线，只做加法与修补，不重写 COM 层；上游注释里那些实机验证过的坑，是本项目最大的资产。当前 177 个工具 = 上游 98 + 本 fork 增补 79（知识工程、工程图与蓝图、诊断与计划、纯数学位姿对齐求解、纯数学渐开线齿轮生成、B30/B32 实测可用的 9 类装配约束、变半径圆角 `catia_var_fillet`、筋特征 `catia_stiffener`、CrossCAD-IR Profile 1.3.0（包 v1.3.2，官方 L0–L4 ✅）双向闭环 `catia_execute_ir`/`catia_export_ir`（含草图曲线、抽壳、扫掠、切割、多截面、筋与多体布尔）、跨重建面/边指纹解析、二阶段装配干涉体检与红蓝视觉诊断、6-DOF 探针 `catia_probe_assembly_dofs`、L4 只读发现 `catia_inspect_editable_parameters` 与守卫改参 `catia_l4_edit_parameter` 等）。
 
 - **适合**：重复性参数化建模、按图纸/规格批量出零件、AI 驱动的「草图 → 实体/曲面 → 孔/圆角 → 装配 → 工程图」工作流、接管已有模型继续改、需要数值验收的自动化建模。
 - **不适合**：高度依赖手工交互的复杂自由曲面造型、需要 CATIA 专业模块完整封装的工作、没有真实 CATIA V5 与许可的「纯云端建模」。

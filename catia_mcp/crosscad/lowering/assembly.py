@@ -144,7 +144,10 @@ def _normalize_mate_element(
                 anc["tol_mm"] = m_to_mm(float(anc.pop("tol")))
             else:
                 anc["tol_mm"] = 5.0
-            anc.pop("origin_anchor_verified", None)
+            if anc.get("origin_anchor_verified") is True:
+                anc["origin_anchor_verified"] = True
+            else:
+                anc.pop("origin_anchor_verified", None)
         else:
             raw_anc_kind = str(anc.get("kind") or "").lower()
         out["anchor"] = anc
