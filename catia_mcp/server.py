@@ -163,8 +163,31 @@ TOOL_PROFILES: dict[str, tuple[str, ...] | None] = {
 }
 
 
+#: Tools explicitly permitted in ``--read-only`` mode in addition to pure
+#: inspection/measurement prefixes (excludes disk-writing export/screenshot).
+READ_ONLY_MODE_EXTRAS = frozenset(
+    {
+        "catia_connect",
+        "catia_disconnect",
+        "catia_open_document",
+        "catia_inspect_editable_parameters",
+        "catia_probe_assembly_dofs",
+    }
+)
+READ_ONLY_MODE_BLOCKED = frozenset({"catia_screenshot"})
+
+
+def _is_read_only_mode_tool(name: str) -> bool:
+    """True if *name* is safe to expose when ``--read-only`` mode is enabled."""
+    if name in READ_ONLY_MODE_BLOCKED or name.startswith("catia_export"):
+        return False
+    if name in READ_ONLY_MODE_EXTRAS:
+        return True
+    return is_read_only(name)
+
+
 class CATIAMCPServer:
-    def __init__(self, profile: str = "full") -> None:
+    def __init__(self, profile: str = "full", read_only: bool = False) -> None:
         normalized_profile = (profile or "full").strip().lower()
         if normalized_profile not in TOOL_PROFILES:
             raise ArgumentRejected(
@@ -174,6 +197,7 @@ class CATIAMCPServer:
                 stage="validate",
             )
         self.profile = normalized_profile
+        self.read_only = bool(read_only)
         # Pass the project version explicitly. Without it the mcp library fills
         # in ITS OWN version, so a client doing initialize saw
         # serverInfo.version = "1.30.0" - the version of the dependency - for a
@@ -231,6 +255,8 @@ class CATIAMCPServer:
                 name = definition["name"]
                 if name in self._tool_router:
                     raise InternalError(f"Duplicate tool: {name}")
+                if self.read_only and not _is_read_only_mode_tool(name):
+                    continue
                 self._tool_router[name] = module
                 self._schemas[name] = definition["inputSchema"]
         # The planner dispatches sub-steps through this same router, so it can
@@ -248,6 +274,7 @@ class CATIAMCPServer:
                 Tool(**definition)
                 for module in self._tool_modules
                 for definition in module.get_tool_definitions()
+                if definition["name"] in self._tool_router
             ]
 
         @self.server.call_tool(validate_input=False)
@@ -391,6 +418,16 @@ class CATIAMCPServer:
         # and the exception was the wrong half (reported 2026-10-28, §P3).
         read_only = is_read_only(name)
         if module is None:
+            if getattr(self, "read_only", False):
+                return failure(
+                    "READ_ONLY_MODE",
+                    f"Tool '{name}' is not available: the server runs in read-only "
+                    "mode and only exposes inspection and measurement tools.",
+                    "validate",
+                    False,
+                    name,
+                    recovery=NO_RECOVERY,
+                )
             return structured_result(reject_validation(
                 tool=name, code="UNKNOWN_TOOL",
                 message=f"Unknown tool: {name}",
@@ -615,7 +652,11 @@ class CATIAMCPServer:
             self._executor.shutdown(wait=True)
 
     async def run(self) -> None:
-        logger.info("Starting CATIA V5 MCP Server: %d tools", len(self._tool_router))
+        logger.info(
+            "Starting CATIA V5 MCP Server: %d tools%s",
+            len(self._tool_router),
+            " (READ-ONLY mode)" if self.read_only else "",
+        )
         try:
             async with stdio_server() as (read_stream, write_stream):
                 await self.server.run(
@@ -664,6 +705,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=os.environ.get("CATIA_MCP_PROFILE", "full"),
         help="Toolset profile to expose (default: full, or CATIA_MCP_PROFILE env var).",
     )
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        default=os.environ.get("CATIA_MCP_READ_ONLY", "").strip().lower()
+        in {"1", "true", "yes", "on"},
+        help="Expose only inspection and measurement tools; nothing can be created, "
+        "modified, saved or exported (also: CATIA_MCP_READ_ONLY=1).",
+    )
     return parser.parse_args(argv)
 
 
@@ -702,9 +751,13 @@ def main(argv: list[str] | None = None) -> None:
         from catia_mcp.http_transport import check_bind
 
         check_bind(args.host, args.token)
-        asyncio.run(CATIAMCPServer(profile=args.profile).run_http(args.host, args.port, args.token))
+        asyncio.run(
+            CATIAMCPServer(profile=args.profile, read_only=args.read_only).run_http(
+                args.host, args.port, args.token
+            )
+        )
         return
-    asyncio.run(CATIAMCPServer(profile=args.profile).run())
+    asyncio.run(CATIAMCPServer(profile=args.profile, read_only=args.read_only).run())
 
 
 if __name__ == "__main__":

@@ -878,26 +878,53 @@ class CATIAConnection:
     def get_active_part_body(self) -> Any:
         """Get the solid body new features should go into.
 
-        Defaults to MainBody, but catia_new_body switches it: a part can hold
-        several solid bodies, and each pad/pocket/hole belongs to exactly one.
-        The handle is remembered on the connection because part.Bodies is a
-        collection with no "current" notion of its own.
-
-        THE REMEMBERED HANDLE IS CHECKED AGAINST THE ACTIVE PART, not merely
-        asked whether it still answers to ``.Name``. A body from a document that
-        is still open stays alive and keeps its name, so "it is alive" was true
-        for a body belonging to a different part - and every tool that read the
-        in-work body then worked in the wrong document (2026-11-14 report, N11).
+        Resolution order:
+        1. ``self.active_body`` if remembered and still owned by the active part
+           (preserves multi-document safety from ``catia_set_active_body``).
+        2. The body owning ``part.InWorkObject`` (direct Body, ``.Parent`` walk
+           up to 5 hops, or name scan across each body's ``Shapes`` / ``Sketches``;
+           aligned with upstream #17).
+        3. ``part.MainBody`` when ``InWorkObject`` is unset or a Geometrical Set.
         """
         part = self.get_active_part()
         remembered = getattr(self, "active_body", None)
         if remembered is not None:
             if self.body_in_part(part, remembered):
                 return remembered
-            # Not this part's - including "could not ask". MainBody is the honest
-            # answer then; catia_set_active_body re-points it when the caller
-            # really did mean another body.
+            # Not this part's - including "could not ask". MainBody/InWorkObject
+            # is the honest answer then; catia_set_active_body re-points it when
+            # the caller really did mean another body.
             self.active_body = None
+
+        try:
+            in_work = part.InWorkObject
+        except Exception:  # noqa: BLE001
+            return part.MainBody
+        if in_work is None:
+            return part.MainBody
+
+        cur = in_work
+        for _ in range(5):
+            if cur is None or cur is part:
+                break
+            if _is_part_body(cur):
+                return cur
+            try:
+                cur = cur.Parent
+            except Exception:  # noqa: BLE001
+                break
+
+        try:
+            name = in_work.Name
+            bodies = part.Bodies
+            for i in range(1, int(bodies.Count) + 1):
+                body = bodies.Item(i)
+                for attr in ("Shapes", "Sketches"):
+                    if _collection_contains_name(getattr(body, attr, None), name):
+                        return body
+        except Exception:  # noqa: BLE001
+            pass
+
         return part.MainBody
 
     def get_origin_elements(self) -> dict[str, Any]:
@@ -921,6 +948,31 @@ class CATIAConnection:
 # read it differently: the message printed five readings while `catia_diagnose`
 # returned none of them, so the message's "catia_diagnose reports both" pointed
 # at an empty place (reported 2026-10-27). One reader, two presentations.
+
+
+def _is_part_body(obj: Any) -> bool:
+    """Return True if *obj* looks like a CATIA Part Design Body."""
+    try:
+        return hasattr(obj, "Shapes")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _collection_contains_name(collection: Any, name: str) -> bool:
+    """Return True if a 1-based CATIA COM collection contains an item named *name*."""
+    if collection is None:
+        return False
+    try:
+        count = int(collection.Count)
+    except Exception:  # noqa: BLE001
+        return False
+    for idx in range(1, count + 1):
+        try:
+            if collection.Item(idx).Name == name:
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
 
 
 def _geoset_total(count: int, owner: Any) -> int:

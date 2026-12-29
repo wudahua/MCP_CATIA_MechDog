@@ -2225,3 +2225,176 @@ class GSDWireframeMixin:
         return (f" - which is {position * length:.3f} mm along a {length:.3f} mm "
                 "curve, because position is a fraction of the length")
 
+
+# ── RFC-003 P0-A5-2 reusable associative GSD builders ────────────────────
+
+
+def build_point_on_curve_percent(
+    part: Any,
+    geoset: Any,
+    curve_ref: Any,
+    ratio: float,
+    *,
+    name: str | None = None,
+) -> Any:
+    """Create and update a ``PointOnCurveFromPercent`` at normalized ``ratio`` in ``[0, 1]``."""
+    r = float(ratio)
+    if not 0.0 <= r <= 1.0:
+        raise ArgumentOutOfRange(
+            f"ratio must be in [0.0, 1.0], got {ratio!r}.",
+            code="POSITION_OUT_OF_RANGE",
+            stage="validate",
+        )
+    factory = part.HybridShapeFactory
+    point = factory.AddNewPointOnCurveFromPercent(curve_ref, r, 0)
+    if name:
+        point.Name = name
+    geoset.AppendHybridShape(point)
+    part.UpdateObject(point)
+    return point
+
+
+def build_associative_plane_on_curve(
+    part: Any,
+    geoset: Any,
+    curve_ref: Any,
+    ratio: float,
+    *,
+    mode: str = "curve_normal",
+    ref_plane: Any = None,
+    normal_offset_mm: float = 0.0,
+    name: str | None = None,
+) -> dict[str, Any]:
+    """Build a curve-attached associative datum plane (``curve_normal`` or ``point_on_curve``).
+
+    Matches RFC-003 ``sketch.ref.attach`` semantics verified on B30 SP0.
+    """
+    if mode not in ("curve_normal", "point_on_curve"):
+        raise ArgumentRejected(
+            f"Unsupported attach mode {mode!r}; expected 'curve_normal' or 'point_on_curve'.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    if mode == "point_on_curve" and ref_plane is None:
+        raise ArgumentRejected(
+            "mode='point_on_curve' requires ref_plane.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    factory = part.HybridShapeFactory
+    pt = build_point_on_curve_percent(
+        part, geoset, curve_ref, ratio, name=f"{name}_pt" if name else None
+    )
+    pt_ref = part.CreateReferenceFromObject(pt)
+    if mode == "curve_normal":
+        base_plane = factory.AddNewPlaneNormal(curve_ref, pt_ref)
+        if name:
+            base_plane.Name = name
+        geoset.AppendHybridShape(base_plane)
+        part.UpdateObject(base_plane)
+        return {"point": pt, "base_plane": base_plane, "plane": base_plane}
+
+    base_ref = (
+        ref_plane
+        if hasattr(ref_plane, "DisplayName") and not hasattr(ref_plane, "Parent")
+        else part.CreateReferenceFromObject(ref_plane)
+    )
+    base_plane = factory.AddNewPlaneOffsetPt(base_ref, pt_ref)
+    if name:
+        base_plane.Name = f"{name}_base" if abs(float(normal_offset_mm)) > 1e-9 else name
+    geoset.AppendHybridShape(base_plane)
+    part.UpdateObject(base_plane)
+
+    offset = float(normal_offset_mm)
+    if abs(offset) <= 1e-9:
+        return {"point": pt, "base_plane": base_plane, "plane": base_plane}
+
+    final_plane = factory.AddNewPlaneOffset(
+        part.CreateReferenceFromObject(base_plane),
+        abs(offset),
+        offset < 0.0,
+    )
+    if name:
+        final_plane.Name = name
+    geoset.AppendHybridShape(final_plane)
+    part.UpdateObject(final_plane)
+    return {"point": pt, "base_plane": base_plane, "plane": final_plane}
+
+
+def build_point_on_plane_ref(
+    part: Any,
+    geoset: Any,
+    plane_ref: Any,
+    ref_point_ref: Any,
+    u_mm: float,
+    v_mm: float,
+    *,
+    name: str | None = None,
+) -> Any:
+    """Create a ``PointOnPlaneWithReference`` anchored to an associative plane origin."""
+    factory = part.HybridShapeFactory
+    pt = factory.AddNewPointOnPlaneWithReference(
+        plane_ref, ref_point_ref, float(u_mm), float(v_mm)
+    )
+    if name:
+        pt.Name = name
+    geoset.AppendHybridShape(pt)
+    part.UpdateObject(pt)
+    return pt
+
+
+def build_plane3pts(
+    part: Any,
+    geoset: Any,
+    origin_mm: tuple[float, float, float] | list[float],
+    u_dir: tuple[float, float, float] | list[float],
+    v_dir: tuple[float, float, float] | list[float],
+    *,
+    name: str | None = None,
+) -> Any:
+    """Create a datum plane via ``AddNewPlane3Points`` locking exact ``(origin, u_dir, v_dir)``.
+
+    On CATIA V5 B30 SP0, ``OriginElements.PlaneYZ`` / ``PlaneZX`` silently ignore
+    ``Sketch.SetAbsoluteAxisData``; constructing the support via ``AddNewPlane3Points``
+    preserves exact ``(O, H, V)`` orientation.
+    """
+    factory = part.HybridShapeFactory
+    o = [float(x) for x in origin_mm]
+    u = [float(x) for x in u_dir]
+    v = [float(x) for x in v_dir]
+    u_norm = math.sqrt(sum(c * c for c in u))
+    v_norm = math.sqrt(sum(c * c for c in v))
+    if u_norm < 1e-9 or v_norm < 1e-9:
+        raise ArgumentRejected(
+            "u_dir and v_dir must be non-zero vectors.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    cross = (
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    )
+    if math.sqrt(sum(c * c for c in cross)) < 1e-9:
+        raise ArgumentRejected(
+            "u_dir and v_dir must not be parallel.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    pts = []
+    for coords in (
+        o,
+        [o[i] + u[i] / u_norm * 10.0 for i in range(3)],
+        [o[i] + v[i] / v_norm * 10.0 for i in range(3)],
+    ):
+        pt = factory.AddNewPointCoord(*coords)
+        geoset.AppendHybridShape(pt)
+        part.UpdateObject(pt)
+        pts.append(part.CreateReferenceFromObject(pt))
+    pln = factory.AddNewPlane3Points(pts[0], pts[1], pts[2])
+    if name:
+        pln.Name = name
+    geoset.AppendHybridShape(pln)
+    part.UpdateObject(pln)
+    return pln
+

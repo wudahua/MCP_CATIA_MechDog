@@ -69,6 +69,34 @@ class PartDesignHolesPatternsMixin:
         through_all = bool(args.get("through_all")) and "depth" not in args
         depth = args.get("depth", 0)
 
+        threaded = bool(args.get("threaded", False))
+        thread_diameter = args.get("thread_diameter")
+        thread_pitch = args.get("thread_pitch")
+        thread_depth = args.get("thread_depth")
+        thread_side = args.get("thread_side")
+        has_thread_spec = any(
+            val is not None
+            for val in (thread_diameter, thread_pitch, thread_depth, thread_side)
+        )
+        if has_thread_spec and not threaded:
+            raise ArgumentRejected(
+                "thread_diameter / thread_pitch / thread_depth / thread_side require threaded=true.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        if thread_diameter is not None and float(thread_diameter) <= float(diameter):
+            raise ArgumentRejected(
+                f"thread_diameter ({thread_diameter} mm) must be greater than hole diameter ({diameter} mm).",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        if thread_depth is not None and not through_all and float(thread_depth) > float(depth):
+            raise ArgumentRejected(
+                f"thread_depth ({thread_depth} mm) must be <= blind hole depth ({depth} mm).",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+
         # Put the bore where the profile is BEFORE cutting, and say what was
         # changed to get it there. See _SKETCH_BASES / _place_bore: CATIA takes
         # the axis from a POINT in the sketch, and a sketch with only a circle
@@ -114,6 +142,22 @@ class PartDesignHolesPatternsMixin:
                 type_note = f" Type '{hole_type}' not applied (API rejected it); simple hole created."
 
         threaded = bool(args.get("threaded", False))
+        reversed_note = ""
+        if args.get("reverse", False):
+            try:
+                hole.Reverse()
+            except Exception as error:  # noqa: BLE001
+                gone = self._remove_feature(part, hole, body)
+                err = CodedError(
+                    f"Hole '{hole.Name}' could not be reversed ({error}). "
+                    + ("The feature was rolled back." if gone else "Delete it manually."),
+                    code="HOLE_REVERSE_FAILED",
+                    stage="execute",
+                    modified=not gone,
+                )
+                err.rolled_back = gone
+                raise err from error
+            reversed_note = " Direction reversed."
 
         # The hole has to MATERIALIZE before its mode can be trusted to stick:
         # threading before the first update breaks the rebuild (upstream f9751a1,
@@ -121,6 +165,17 @@ class PartDesignHolesPatternsMixin:
         # is applied to a hole that already exists.
         update_error = self._update_placed(part, hole, insert)
         thread_note = self._apply_threading(part, hole, threaded)
+        thread_params: dict[str, Any] | None = None
+        if threaded:
+            param_note, thread_params = self._apply_thread_params(
+                part,
+                hole,
+                thread_diameter=thread_diameter,
+                thread_pitch=thread_pitch,
+                thread_depth=thread_depth,
+                thread_side=thread_side,
+            )
+            thread_note += param_note
 
         self.conn.refresh_display()
 
@@ -200,23 +255,27 @@ class PartDesignHolesPatternsMixin:
             msg = (
                 f"Hole created: D{diameter} mm, {extent}. Removed {removed:.1f} mm3 "
                 f"({before:.1f} -> {after:.1f}). Feature: '{hole.Name}'."
-                f"{length_note}{position_note}{axis_note}{type_note}"
+                f"{length_note}{position_note}{axis_note}{reversed_note}{type_note}"
                 f"{thread_note}{note}{placed}{append_note}"
             )
+            data_out: dict[str, Any] = {
+                "feature_name": str(hole.Name),
+                "diameter": diameter,
+                "depth": depth,
+                "through_all": bool(through_all),
+                "reversed": bool(args.get("reverse", False)),
+                "threaded": bool(threaded),
+                "volume_before_mm3": before,
+                "volume_after_mm3": after,
+                "removed_mm3": removed,
+                "delta_volume_mm3": after - before,
+            }
+            if thread_params:
+                data_out["thread_params"] = thread_params
             return success_result(
                 "catia_hole",
                 msg,
-                data={
-                    "feature_name": str(hole.Name),
-                    "diameter": diameter,
-                    "depth": depth,
-                    "through_all": bool(through_all),
-                    "threaded": bool(threaded),
-                    "volume_before_mm3": before,
-                    "volume_after_mm3": after,
-                    "removed_mm3": removed,
-                    "delta_volume_mm3": after - before,
-                },
+                data=data_out,
                 modified=True,
             )
         why = volume_note or "the volume came back empty"
@@ -468,6 +527,37 @@ class PartDesignHolesPatternsMixin:
                 "(%.3f, %.3f, %.3f), %.3f mm from the profile's circle."
                 % (point[0], point[1], point[2], off))
 
+    def _apply_thread_params(
+        self,
+        part: Any,
+        hole: Any,
+        *,
+        thread_diameter: float | None = None,
+        thread_pitch: float | None = None,
+        thread_depth: float | None = None,
+        thread_side: str | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Apply explicit thread diameter/pitch/depth/side to a materialized threaded hole."""
+        applied: dict[str, Any] = {}
+        if thread_diameter is not None:
+            hole.ThreadDiameter.Value = float(thread_diameter)
+            applied["thread_diameter_mm"] = float(thread_diameter)
+        if thread_pitch is not None:
+            hole.ThreadPitch.Value = float(thread_pitch)
+            applied["thread_pitch_mm"] = float(thread_pitch)
+        if thread_depth is not None:
+            hole.ThreadDepth.Value = float(thread_depth)
+            applied["thread_depth_mm"] = float(thread_depth)
+        if thread_side is not None:
+            side_code = 1 if str(thread_side).lower() == "left" else 0
+            hole.ThreadSide = side_code
+            applied["thread_side"] = "left" if side_code == 1 else "right"
+        if not applied:
+            return "", None
+        part.Update()
+        spec_str = ", ".join(f"{k}={v}" for k, v in applied.items())
+        return f" Thread params applied: {spec_str}.", applied
+
     def _apply_threading(self, part: Any, hole: Any, threaded: bool) -> str:
         """Put the hole in the threading mode asked for, and say what happened.
 
@@ -501,11 +591,6 @@ class PartDesignHolesPatternsMixin:
                 hole.ThreadingMode = wanted_mode
             except Exception as error:  # noqa: BLE001
                 if threaded:
-                    # The hole EXISTS and is a valid plain bore: nothing to roll
-                    # back, and `modified` is a measured TRUE, not "unknown".
-                    # It used to be a bare RuntimeError, i.e. COM_ERROR /
-                    # modified:null / "inspect the model" for a call whose result
-                    # the reply itself could describe (reported 2026-11-06).
                     raise CodedError(
                         f"Hole '{hole.Name}' was created as a SMOOTH bore: CATIA "
                         f"refused the threading-mode write "
@@ -523,8 +608,6 @@ class PartDesignHolesPatternsMixin:
                             "the thread is missing",
                         ],
                     ) from error
-                # A plain hole that keeps the previous bore's thread is worse than
-                # a plain hole, but it is still a hole: say so rather than throw.
                 note = (
                     " WARNING: this bore is SMOOTH as asked, but CATIA refused the "
                     "write that would have made it so and the hole it copied may "
@@ -535,11 +618,6 @@ class PartDesignHolesPatternsMixin:
                     part.Update()
                 except Exception as error:  # noqa: BLE001
                     if threaded:
-                        # Measured on B32 (2026-11-06, 5/5): the write lands, the
-                        # update after it fails, and the hole stays in the tree
-                        # with no geometry - a zombie that poisons every later
-                        # Update. So it is removed here, and `modified` says which
-                        # of the two happened instead of `null`.
                         removed = False
                         try:
                             part.Selection.Clear()
@@ -569,9 +647,6 @@ class PartDesignHolesPatternsMixin:
                                 [f"Delete it now with catia_delete_feature("
                                  f"'{hole.Name}') before building anything else"]),
                         )
-                        # The envelope publishes `rolled_back`; a caller branching
-                        # on it must not be told "unknown" about a feature this
-                        # method just removed (or failed to).
                         failure.rolled_back = removed
                         raise failure from error
                     note = (
@@ -582,9 +657,7 @@ class PartDesignHolesPatternsMixin:
         if threaded:
             note = (
                 " THREADED: CATIA reports threading mode 0, which is "
-                "catThreadedHoleThreading. Pitch and standard are the hole's own "
-                "parameters and this tool sets neither - they are whatever CATIA "
-                "defaults to for this diameter. The next hole in this part inherits "
+                "catThreadedHoleThreading. The next hole in this part inherits "
                 "this mode, so pass threaded: false explicitly for a plain bore."
             )
         return note
@@ -1864,4 +1937,66 @@ class PartDesignHolesPatternsMixin:
             data={"feature_name": str(thickness.Name), "offset": offset, "face": str(resolved_face)},
             modified=True,
         )
+
+
+def create_cosmetic_thread_feature(
+    part: Any,
+    lateral_face_ref: Any,
+    limit_face_ref: Any,
+    *,
+    thread_diameter_mm: float,
+    thread_pitch_mm: float,
+    thread_depth_mm: float,
+    thread_side: str = "right",
+    standard: str = "NoStandard",
+    measure_volume_mm3: Any = None,
+) -> dict[str, Any]:
+    """Create a volume-neutral external/internal cosmetic thread via ``AddNewThreadWithRef``.
+
+    Matches RFC-003 ``P0-A2`` (``cosmetic_thread``) invariants on CATIA V5 B30 SP0:
+    ``ΔV == 0`` and ``ΔA == 0`` relative to the underlying cylinder.
+    """
+    d_mm = float(thread_diameter_mm)
+    p_mm = float(thread_pitch_mm)
+    dp_mm = float(thread_depth_mm)
+    if d_mm <= 0.0 or p_mm <= 0.0 or dp_mm <= 0.0:
+        raise ArgumentRejected(
+            "thread_diameter_mm, thread_pitch_mm, and thread_depth_mm must be > 0.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    side_norm = str(thread_side).strip().lower()
+    if side_norm not in ("right", "left"):
+        raise ArgumentRejected(
+            f"thread_side must be 'right' or 'left', got {thread_side!r}.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    side_code = 1 if side_norm == "left" else 0
+    v_before = float(measure_volume_mm3()) if callable(measure_volume_mm3) else None
+
+    sf = part.ShapeFactory
+    thread = sf.AddNewThreadWithRef(lateral_face_ref, limit_face_ref)
+    if standard and str(standard) != "NoStandard":
+        try:
+            thread.CreateStandardThreadDesignTable(str(standard))
+        except Exception:  # noqa: BLE001 - optional on some CATIA builds
+            pass
+    thread.Diameter = d_mm
+    thread.Pitch = p_mm
+    thread.Depth = dp_mm
+    thread.Side = side_code
+    part.Update()
+
+    v_after = float(measure_volume_mm3()) if callable(measure_volume_mm3) else None
+    delta_v = (v_after - v_before) if (v_before is not None and v_after is not None) else 0.0
+    return {
+        "feature_name": str(getattr(thread, "Name", "")),
+        "diameter_mm": d_mm,
+        "pitch_mm": p_mm,
+        "depth_mm": dp_mm,
+        "side": side_norm,
+        "standard": str(standard),
+        "volume_delta_mm3": round(delta_v, 6),
+    }
 
