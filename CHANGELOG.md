@@ -2,6 +2,74 @@
 
 All notable changes to this project are documented here.
 
+## [1.16.0] — 2026-12-29 · MVP-10 L4 Associativity, Industrial Gear Pump & Differential Assemblies, Async Collab Bus
+
+A MINOR release completing the CATIA V5-6R2020 (B30 SP0) side of CrossCAD-IR
+Phase 3 **MVP-10** (`8/8` applicable tasks, `15` `crosscad-edit-trial/0`
+receipts merged in [CrossCAD-IR PR #65](https://github.com/wudahua/CrossCAD-IR/pull/65)
+at `12d99f5`; `38/38` total CATIA L4 receipts across Pilot #0–#3 + MVP-10),
+shipping two industrial multi-part assembly examples with L4 stroke & audit
+loops, and adopting the CrossCAD-IR GitHub async collaboration protocol.
+Public tools: **177** (`core`: **84**, `Assembly`: **20**, `Measurement`: **11**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. Max single source file: `2,949` lines.
+
+### Added
+
+* **Industrial Assembly Examples & Offline Tests (`8205139`)**:
+  * **Gear Pump v6** (`examples/11_gear_pump_assembly.py`, 11 parts / 18 instances):
+    `P01` `192,408.20 mm³` (`ΔV=+0.448%`), `P03`/`P08`/`P09` analytic match
+    `0.00 mm³`, BVH eliminates `25` AABB false positives (`11` nominal / `9` true),
+    `0°/9°/18°` meshing sweep, `v1.15.0` L4 gland stroke
+    `-83.236 → -81.236 → -85.236 mm` (`translation_z`, reset `0.0 mm`), and
+    standard JPEG render `docs/images/gear_pump_18inst_iso.jpg`.
+  * **Def Gearbox v1.3** (`examples/def_gearbox_replayer.py`,
+    `examples/12_def_gearbox_differential.py`, 8 parts / 7 instances):
+    Appendix I zero-hand-copy rebuild (`Part1`–`Part7` `ΔV ≤ 0.77%`, `Part7`
+    `0.00%`), lofted 13-tooth bevel gears `gear1`–`gear3` (22-lobe bore & 15 hub
+    slots), total `288,159.04 mm³` (`ΔV=+2.89%`), `0°/10°/20°` sweep, `MATE08`
+    L4 clearance `1.0 → 2.0 → 0.5 mm` (`translation_x`, reset `0.0 mm`), and
+    standard JPEG render `docs/images/def_gearbox_7inst_iso.jpg`.
+  * Offline regression tests in
+    `tests/test_gear_pump_and_def_gearbox_examples_2026_12_29.py`.
+* **GitHub Async Collaboration Protocol (`272b176`)**:
+  * Added `AGENTS.md` syncing `wudahua/CrossCAD-IR` §7.2 (dynamic `collab-board`
+    label lookup, PR-driven review/receipt bus, `<=8`-line `[FROM:CATIA]` short
+    cards, and UTF-8 `--body-file` rule).
+* **MVP-10 L4 Lowering Unit Tests (`3206a4f`)**:
+  * Added `tests/test_crosscad_mvp10_l4_lowering_2026_12_29.py` (4/4) covering
+    `hole_z_binds` positive & ambiguous/zero-offset guards, constrained slot
+    directions/construction skipping, and associative `mvp_07`/`mvp_09` plans.
+
+### Changed
+
+* **MVP-10 L4 Lowering Upgrades (`3206a4f`)**:
+  * `catia_mcp/crosscad/compiler.py`: added `hole_z_binds` to bind
+    `expect.bind_z_to_pad` on `hole` sketches referencing `on.datum == "front"`
+    with a unique matching blind boss pad depth (fixes `mvp_03` thickness edit
+    decoupling: S1 `err=-1.392e-14 m³`, S2 `err=-2.628e-14 m³`).
+  * `catia_mcp/crosscad/lowering/sketch.py`: upgraded `_slot_d2_steps` to emit
+    `horizontal`/`vertical`/`parallel`, `4× tangent`, and width `distance`
+    constraints for parametric L4 slot-width edits (`mvp_07`: S1 `err=+8.882e-15 m³`,
+    S2 `err=-5.108e-15 m³`).
+  * `catia_mcp/crosscad/lowering/surface.py`: upgraded bounded
+    `lower_surface_planar` to emit a 1-line constrained sketch
+    (`{nid}_edge_sk`) + `HybridShapeExtrude` so downstream `HybridShapeOffset`
+    stays associatively linked (`mvp_09`: `0.0016 → 0.0024 m²` at signed
+    `z=+12.000 mm`; L3 `surface_offset_open_v13.json`: `0.0016 m²`, `z=+5.000 mm`).
+  * Updated `tests/test_v1100_profile13_draft_rib_surface_2026_12_28.py` to
+    assert the new associative 5-step bounded `surface_planar` lowering.
+
+### Verified
+
+* Offline suite: **`3,360 passed`** (0 failed, 0 skipped).
+* CrossCAD-IR `v1.3.0` conformance: **`L1 48/48`**, **`L2 48/48`**,
+  **`L0 48/48`**, plus B30 L3 `surface_offset_open_v13.json` pass (`+5.000 mm`).
+* CrossCAD-IR Phase 3 MVP-10 (`catia` denominator **`8/8`**, `15` receipts):
+  `7/8` two-step `task_satisfied` (`mvp_01`, `mvp_03`, `mvp_05`, `mvp_06`,
+  `mvp_07`, `mvp_09`, `mvp_10`), `1/8` explicit `GAP_NO_SHEET_METAL_GEOMETRY`
+  (`mvp_08`, `write_called=false`), `0` failed / `0` silent loss; merged at
+  [`CrossCAD-IR@12d99f5`](https://github.com/wudahua/CrossCAD-IR/pull/65).
+
 ## [1.15.0] — 2026-12-29 · L4 Cold-Start Discovery, Atomic Batch Edits & Nested Subassembly L4 Loops
 
 A MINOR release preparing `MCP_CATIA_MechDog` for CrossCAD-IR Phase 3 `P3-D`
