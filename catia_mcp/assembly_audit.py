@@ -1087,7 +1087,12 @@ def audit_assembly_records(
     for idx, comp in enumerate(components, start=1):
         if not isinstance(comp, dict):
             raise ArgumentRejected(f"components[{idx - 1}] must be an object.")
-        name = str(comp.get("name") or comp.get("path") or comp.get("component") or f"component_{idx}")
+        raw_path = str(comp.get("path") or "")
+        name = (
+            raw_path
+            if "/" in raw_path
+            else str(comp.get("name") or raw_path or comp.get("component") or f"component_{idx}")
+        )
         part_number = str(comp.get("part_number") or comp.get("component") or name)
         vol = _optional_float(comp.get("volume_mm3"))
         area = _optional_float(comp.get("area_mm2"))

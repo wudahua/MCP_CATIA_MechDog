@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.11.1
+# MCP_CATIA_MechDog 1.12.0
 
-![version](https://img.shields.io/badge/version-1.11.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.12.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.11.1**（2026-12-29 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,320+` 离线测试零失败**）：同步 `wudahua/CrossCAD-IR` **PR #49**（`b747a96`）勘误——`lower_surface_revolve` 支持 Profile 1.3 必填 `{x1, y1, x2, y2}` 旋转轴对象并实测精确命中 `5026.548246 mm²`，`catia_export_ir` 新增原生 `Draft` 特征导出并打通 `draft_neutral_block.json` `final_reload` 往返（`V=41976.3698 mm³`，`gaps=0`）；离线黑盒适配器 **`48 / 48`** 合规夹具全通过。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.11.1)
+当前正式版 **1.12.0**（2026-12-29 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,320+` 离线测试零失败**）：清掉 `v1.11.0`/`v1.11.1` 实机暴露的 3 处工程硬骨头——① `catia_list_edges` 改为单次 CATScript VB 批处理扫描（132/132 边零差异，热态 **`2.0×`** / 冷态单边 **`~2.7×`** 提速）；② 修复嵌套多实例子装配完整路径与 `interference_closeup_dir` 顶层隔离红蓝特写（双实例共享引用不再互相隐藏）；③ `Draft` 导出临时停用拔模特征并正交反投影至未倾斜平面，5°/15° 拔模锚点误差均压至 **`0.000 mm`** 且 `final_reload` 往返精确一致。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.12.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

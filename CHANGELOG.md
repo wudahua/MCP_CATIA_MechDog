@@ -2,6 +2,72 @@
 
 All notable changes to this project are documented here.
 
+## [1.12.0] — 2026-12-29 · Large-Part VB Edge Sweep, Nested Interference Closeups & Exact Draft Anchors
+
+A MINOR release fixing three real-world engineering bottlenecks discovered
+during `v1.11.0` / `v1.11.1` live CATIA V5-6R2020 (B30 SP0) testing.
+Public tools: **174** (`core`: **82**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Zero files `>= 3,000` lines.
+
+### Improved
+
+* **`catia_list_edges` CATScript VB batch sweep
+  ([dressup_anchors.py](catia_mcp/tools/part_design/dressup_anchors.py),
+  [topology.py](catia_mcp/tools/part_design/topology.py))**:
+  * Adds `_BATCH_EDGE_SWEEP` (`catia_mcp_edge_sweep`) to enumerate solid
+    edges, mirror `topo_search.construction_reason` filtering, and read
+    `Type`, NLS path, and SPA `Length` inside **one** in-process CATScript
+    call, eliminating the duplicate `_raw_topology_count` search pass and
+    falling back seamlessly to Python `_edge_table` on mock/unsupported hosts.
+  * Adds `_BATCH_EDGE_LENGTHS` (`catia_mcp_edge_lengths`) inside
+    `_length_filler` when `len(pending) >= 8`.
+
+### Fixed
+
+* **Nested sub-assembly instance paths & `interference_closeup_dir`
+  ([assembly_audit.py](catia_mcp/assembly_audit.py),
+  [audit.py](catia_mcp/tools/assembly/audit.py))**:
+  * `audit_assembly_records` preserves unique `"SubAsm.k/Leaf.1"` paths for
+    nested components (while keeping flat assemblies unchanged), stopping
+    shared sub-assembly leaf names from collapsing to bare `"Pin.1"`.
+  * `_capture_interference_closeups` uses `_plan_closeup_visibility()` to
+    hide uninvolved sub-assemblies at the **top level** (never toggling shared
+    `ReferenceProduct` inner children), hides non-pair siblings inside involved
+    sub-assemblies, shows the colliding pair last, highlights red/blue, and
+    restores all top-level/inner Show/NoShow states and RGB colors in
+    `finally`.
+* **Exact pre-draft face anchors for steep `Draft` export
+  ([exporter.py](catia_mcp/crosscad/exporter.py))**:
+  * `_collect_predraft_faces_by_brp` temporarily deactivates `draft_shape`
+    (`part.Inactivate` + `InWorkObject = prev_shape`, unconditionally restored
+    via `part.Activate` + `part.Update()` in `finally`) so `Brp:(...)` lookup
+    reads true pre-draft centroids instead of post-draft tilted centroids.
+  * Adds `_project_point_onto_plane()` as a zero-drift orthogonal projection
+    safety net onto each face's exact pre-draft plane.
+
+### Added
+
+* **Unit tests ([test_v1120_edge_sweep_nested_closeup_and_draft_anchor_2026_12_29.py](tests/test_v1120_edge_sweep_nested_closeup_and_draft_anchor_2026_12_29.py))**:
+  * Zero hardcoded personal paths; covers `_batch_edge_sweep` parsing and
+    fallback, nested `audit_assembly_records` paths,
+    `_plan_closeup_visibility`, mocked nested closeup state restoration, and
+    `_project_point_onto_plane` at 5° / 15°.
+
+### Verified (CATIA V5-6R2020 B30 SP0 + `CrossCAD-IR @ b747a96`, `docs: 0 -> 0`)
+
+* **Test 1 (`catia_list_edges`, 60-hole plate, 132 solid / 137 raw edges)**:
+  `PARITY_MISMATCHES: 0`; warm **`1.473s` vs `2.947s` (`2.0×`)**; cold
+  single-edge cost **`19.6 ms/edge`** (vs historical `53 ms/edge`, **`~2.7×`**).
+* **Test 2 (2-instance nested sub-assembly `interference_closeup_dir`)**:
+  Reported full nested paths (`Sub.1/Pin.1`, `Sub.1/Washer.1`, `Sub.2/Pin.1`,
+  `Sub.2/Washer.1`), captured two isolated red/blue closeups (`104,930` B /
+  `102,242` B), and restored visibility/RGB cleanly.
+* **Test 3 (`5°` & `15°` `Draft` export + `final_reload` roundtrip)**:
+  * `5°`: `gaps=0`, face anchors **`[±0.02, 0.0, 0.015]` / `[0.0, ±0.02, 0.015]`**
+    (**`0.000 mm` error**, down from `1.33 mm`), replay **`V=41976.3698 mm³`**.
+  * `15°`: `gaps=0`, face anchors **`[±0.02, 0.0, 0.015]` / `[0.0, ±0.02, 0.015]`**
+    (**`0.000 mm` error**, down from `~3.85 mm`), replay **`V=31292.3419 mm³`**.
+
 ## [1.11.1] — 2026-12-29 · CrossCAD-IR PR #49 Sync (Profile 1.3 `surface_revolve.axis` + Native `Draft` Export)
 
 A PATCH release aligning with `wudahua/CrossCAD-IR` **PR #49** (`b747a96`,

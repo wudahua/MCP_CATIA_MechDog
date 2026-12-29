@@ -146,28 +146,73 @@ def _extract_brp_key(display_name: str) -> str | None:
     return None
 
 
+def _project_point_onto_plane(
+    pt: list[float] | tuple[float, ...],
+    plane_origin: list[float] | tuple[float, ...],
+    plane_normal: list[float] | tuple[float, ...],
+) -> list[float]:
+    """Orthogonally project 3D point ``pt`` onto ``(plane_origin, plane_normal)``."""
+    if len(pt) < 3 or len(plane_origin) < 3 or len(plane_normal) < 3:
+        return [float(c) for c in pt[:3]]
+    nx, ny, nz = float(plane_normal[0]), float(plane_normal[1]), float(plane_normal[2])
+    nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if nlen <= 1e-12:
+        return [float(pt[0]), float(pt[1]), float(pt[2])]
+    ux, uy, uz = nx / nlen, ny / nlen, nz / nlen
+    dx = float(pt[0]) - float(plane_origin[0])
+    dy = float(pt[1]) - float(plane_origin[1])
+    dz = float(pt[2]) - float(plane_origin[2])
+    dist = dx * ux + dy * uy + dz * uz
+    return [
+        float(pt[0]) - dist * ux,
+        float(pt[1]) - dist * uy,
+        float(pt[2]) - dist * uz,
+    ]
+
+
 def _collect_predraft_faces_by_brp(
     app: Any,
     doc: Any,
     part: Any,
     spa: Any,
     owner_body: Any,
-    prev_shape: Any,
+    draft_shape: Any,
+    prev_shape: Any | None,
+    *,
+    is_last_shape: bool = True,
 ) -> dict[str, tuple[list[float], list[float]]]:
     """Read pre-draft planar face centroids (mm) and normals keyed by BRep ``Brp:(...)``.
 
     ``Draft.FacesToDraft`` returns MF BRep selecting references whose
     ``SPAWorkbench.GetMeasurable(...).GetCOG`` reports ``plane_origin`` (with
-    ``Area == 0``) on CATIA V5-6R2020. Temporarily rolling ``InWorkObject``
-    back to the preceding solid shape gives the exact pre-draft face centroid
-    and normal, then restores ``InWorkObject`` unconditionally.
+    ``Area == 0``) on CATIA V5-6R2020. Temporarily deactivating ``draft_shape``
+    (and rolling ``InWorkObject`` back to ``prev_shape``) exposes the exact
+    pre-draft BRep faces before restoring everything unconditionally in ``finally``.
     """
     result: dict[str, tuple[list[float], list[float]]] = {}
     orig_iwo = part.InWorkObject
     sel = doc.Selection
+    inactivated = False
     try:
-        part.InWorkObject = prev_shape
-        part.Update()
+        was_inactive = False
+        try:
+            was_inactive = bool(part.IsInactive(draft_shape))
+        except Exception:  # noqa: BLE001
+            was_inactive = False
+        if not was_inactive:
+            try:
+                part.Inactivate(draft_shape)
+                inactivated = True
+            except Exception:  # noqa: BLE001
+                inactivated = False
+        if prev_shape is not None:
+            part.InWorkObject = prev_shape
+            if not is_last_shape:
+                part.UpdateObject(prev_shape)
+            else:
+                part.Update()
+        elif inactivated:
+            part.Update()
         sel.Clear()
         sel.Add(owner_body)
         search_topology(sel, "Face")
@@ -193,6 +238,11 @@ def _collect_predraft_faces_by_brp(
             sel.Clear()
         except Exception:  # noqa: BLE001
             pass
+        if inactivated:
+            try:
+                part.Activate(draft_shape)
+            except Exception:  # noqa: BLE001
+                pass
         part.InWorkObject = orig_iwo
         part.Update()
     return result
@@ -1182,10 +1232,18 @@ def _export_body_shapes(
 
                 predraft_map: dict[str, tuple[list[float], list[float]]] = {}
                 part_doc = ctx.get("doc")
-                if i > 1 and part_doc is not None:
+                if part_doc is not None:
                     try:
+                        prev_sh = shapes.Item(i - 1) if i > 1 else None
                         predraft_map = _collect_predraft_faces_by_brp(
-                            app, part_doc, part, spa, owner_body, shapes.Item(i - 1)
+                            app,
+                            part_doc,
+                            part,
+                            spa,
+                            owner_body,
+                            sh,
+                            prev_sh,
+                            is_last_shape=(i == int(shapes.Count)),
                         )
                     except Exception:  # noqa: BLE001
                         predraft_map = {}
@@ -1234,6 +1292,16 @@ def _export_body_shapes(
                         fcog_mm, _ = predraft_map[f_key]
                     else:
                         fcog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [fm])]
+                    try:
+                        fpinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [fm])]
+                        f_norm = _norm(_cross(fpinfo[3:6], fpinfo[6:9])) if len(fpinfo) >= 9 else _norm(
+                            [float(x) for x in _vb_eval(app, "cx_dir", [fm])]
+                        )
+                    except Exception:  # noqa: BLE001
+                        fpinfo = []
+                        f_norm = [0.0, 0.0, 0.0]
+                    if len(fpinfo) >= 9 and math.sqrt(sum(c * c for c in f_norm)) > 1e-6:
+                        fcog_mm = _project_point_onto_plane(fcog_mm, fpinfo[0:3], f_norm)
                     fcog_m = _round_vec_m(fcog_mm)
                     if all(abs(c) <= 1e-12 for c in fcog_m):
                         warnings.append({
@@ -1241,13 +1309,6 @@ def _export_body_shapes(
                             "message": f"Draft {sh_name!r} face {k} COG was [0,0,0]; skipped.",
                         })
                         continue
-                    try:
-                        fpinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [fm])]
-                        f_norm = _norm(_cross(fpinfo[3:6], fpinfo[6:9])) if len(fpinfo) >= 9 else _norm(
-                            [float(x) for x in _vb_eval(app, "cx_dir", [fm])]
-                        )
-                    except Exception:  # noqa: BLE001
-                        f_norm = [0.0, 0.0, 0.0]
                     f_anchor: dict[str, Any] = {"kind": "plane", "near": fcog_m}
                     if math.sqrt(sum(c * c for c in f_norm)) > 1e-6:
                         f_anchor["dir"] = _round_dir(f_norm)

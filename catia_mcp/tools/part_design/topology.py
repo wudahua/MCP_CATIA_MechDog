@@ -39,6 +39,7 @@ from catia_mcp.topo_search import (
     topology_references,
 )
 from catia_mcp.update_errors import describe, failing_elements
+from catia_mcp.tools.part_design.dressup_anchors import _batch_edge_sweep
 from catia_mcp.tools.part_design.helpers import (
     _EDGE_ANCHOR_PROPERTIES,
     _SKETCH_BASES,
@@ -1795,8 +1796,31 @@ class PartDesignTopologyMixin:
         part = self.conn.get_active_part()
         body = self._prepare_body(part)
 
+        table: list[dict[str, Any]] | None = None
+        raw_total: int | None = None
+        used_batch_sweep = False
         try:
-            table = self._edge_table(body)
+            if not coords and not samples:
+                spa = self._topo_measure(part)
+                sel = self.conn.hso
+                for attempt in (1, 2):
+                    sel.Clear()
+                    sel.Add(body)
+                    search_topology(sel, "Edge")
+                    sweep = _batch_edge_sweep(
+                        getattr(self.conn, "app", None), sel, spa, read_lengths=True
+                    )
+                    if sweep is None:
+                        break
+                    r_total, b_rows = sweep
+                    if attempt == 1 and len(b_rows) <= 1 and r_total >= 8:
+                        continue
+                    raw_total = r_total
+                    table = b_rows
+                    used_batch_sweep = True
+                    break
+            if table is None:
+                table = self._edge_table(body)
         except Exception as e:
             return operation_result(
                 tool="catia_list_edges",
@@ -1810,7 +1834,8 @@ class PartDesignTopologyMixin:
             self._clear_selection()
 
         total = len(table)
-        raw_total = self._raw_topology_count(body, "Edge")
+        if not used_batch_sweep:
+            raw_total = self._raw_topology_count(body, "Edge")
         wanted = [f for f in (faces or []) if f]
         rows = table
         if wanted:
@@ -1843,10 +1868,13 @@ class PartDesignTopologyMixin:
                 "fingerprint": entry["fingerprint"],
                 "bounded_by": entry["bounded_by"],
             }
-            try:
-                item["type"] = str(entry["cell"].Type)
-            except Exception:
-                pass
+            if entry.get("type"):
+                item["type"] = str(entry["type"])
+            elif "cell" in entry:
+                try:
+                    item["type"] = str(entry["cell"].Type)
+                except Exception:
+                    pass
             if entry["length"] is None:
                 # SPA hands back a placeholder rather than raising for topology
                 # it cannot resolve, so "unknown" has to be said out loud.

@@ -105,6 +105,32 @@ def _bbox_from_transformed_verts(
     }
 
 
+def _plan_closeup_visibility(
+    top_names: list[str],
+    leaf_paths: list[str],
+    pair: tuple[str, str],
+) -> dict[str, list[str]]:
+    """Compute top-level and inner-leaf hide/show lists for an isolated pair closeup.
+
+    Hiding uninvolved sub-assemblies at the TOP level prevents toggling shared
+    ``ReferenceProduct`` child visibility from hiding the active colliding leaf.
+    """
+    pair_set = set(pair)
+    keep_tops = {p.split("/", 1)[0] for p in pair if p}
+    hide_tops = [t for t in top_names if t not in keep_tops]
+    hide_inner_leaves = [
+        lp
+        for lp in leaf_paths
+        if "/" in lp and lp.split("/", 1)[0] in keep_tops and lp not in pair_set
+    ]
+    return {
+        "keep_tops": [t for t in top_names if t in keep_tops],
+        "hide_tops": hide_tops,
+        "hide_inner_leaves": hide_inner_leaves,
+        "show_leaves": list(pair),
+    }
+
+
 class AssemblyAuditMixin:
     """Audit methods for AssemblyTools."""
 
@@ -367,10 +393,28 @@ class AssemblyAuditMixin:
         out_dir.mkdir(parents=True, exist_ok=True)
         sel = doc.Selection
 
-        # Recursively collect leaf components so both flat and nested sub-assemblies work.
+        # Collect top-level children AND recursive leaves so nested sub-assemblies
+        # isolate uninvolved sub-assemblies at top level instead of toggling
+        # shared ReferenceProduct inner children.
+        top_products: list[tuple[str, Any]] = []
+        top_by_name: dict[str, Any] = {}
+        try:
+            root_children = product.Products
+            for i in range(1, int(root_children.Count) + 1):
+                try:
+                    tch = root_children.Item(i)
+                    tnm = str(getattr(tch, "Name", "") or "")
+                    top_products.append((tnm, tch))
+                    if tnm:
+                        top_by_name[tnm] = tch
+                except Exception:  # noqa: BLE001
+                    continue
+        except Exception:  # noqa: BLE001
+            pass
+
         all_leaves: list[tuple[str, str, Any]] = []
         leaf_by_path: dict[str, int] = {}
-        leaf_by_name: dict[str, int] = {}
+        leaf_by_name: dict[str, list[int]] = {}
 
         def _walk_leaves(parent: Any, prefix: str) -> None:
             try:
@@ -396,38 +440,72 @@ class AssemblyAuditMixin:
                     all_leaves.append((path_key, nm, ch))
                     if path_key:
                         leaf_by_path[path_key] = leaf_idx
-                    if nm and nm not in leaf_by_name:
-                        leaf_by_name[nm] = leaf_idx
+                    if nm:
+                        leaf_by_name.setdefault(nm, []).append(leaf_idx)
 
         _walk_leaves(product, "")
 
-        # Snapshot original show state (0=show, 1=noshow) for every leaf component.
-        orig_show: dict[int, int] = {}
-        for idx, (_pk, _nm, ch) in enumerate(all_leaves):
+        def _read_show_state(obj: Any) -> int:
             try:
                 sel.Clear()
-                sel.Add(ch)
+                sel.Add(obj)
                 st = sel.VisProperties.GetShow()
                 if isinstance(st, (tuple, list)):
-                    code = int(st[-1]) if st else 0
-                else:
-                    code = int(st)
-                orig_show[idx] = code
+                    return int(st[-1]) if st else 0
+                return int(st)
             except Exception:  # noqa: BLE001
-                orig_show[idx] = 0
+                return 0
 
         def _resolve_leaf_idx(key: str) -> int | None:
             if key in leaf_by_path:
                 return leaf_by_path[key]
-            return leaf_by_name.get(key)
+            name_hits = leaf_by_name.get(key)
+            if name_hits:
+                return name_hits[0]
+            suffix = f"/{key}"
+            suffix_hits = [idx for pk, _nm, _ch in all_leaves if pk.endswith(suffix)]
+            if len(suffix_hits) == 1:
+                return suffix_hits[0]
+            return None
+
+        resolved_pairs: list[tuple[int, dict[str, Any], int, int]] = []
+        touched_indices: set[int] = set()
+        touched_tops: set[str] = set()
+        for rank, it in enumerate(selected, start=1):
+            pair = [str(x) for x in (it.get("pair") or [])]
+            if len(pair) != 2:
+                continue
+            ia = _resolve_leaf_idx(pair[0])
+            ib = _resolve_leaf_idx(pair[1])
+            if ia is None or ib is None:
+                continue
+            resolved_pairs.append((rank, it, ia, ib))
+            touched_indices.add(ia)
+            touched_indices.add(ib)
+            touched_tops.add(all_leaves[ia][0].split("/", 1)[0])
+            touched_tops.add(all_leaves[ib][0].split("/", 1)[0])
+
+        if not resolved_pairs:
+            return []
+
+        top_names = [tnm for tnm, _tch in top_products]
+        leaf_paths = [pk for pk, _nm, _ch in all_leaves]
+        leaf_idx_by_path = {pk: idx for idx, (pk, _nm, _ch) in enumerate(all_leaves)}
+
+        # Snapshot original Show/NoShow for all top-level products and for inner
+        # leaves inside any top-level sub-assembly referenced by selected pairs.
+        orig_top_show: dict[int, int] = {
+            tidx: _read_show_state(tch) for tidx, (_tnm, tch) in enumerate(top_products)
+        }
+        snapshot_leaf_indices: set[int] = set(touched_indices)
+        for idx, (pk, _nm, _ch) in enumerate(all_leaves):
+            if "/" in pk and pk.split("/", 1)[0] in touched_tops:
+                snapshot_leaf_indices.add(idx)
+        orig_leaf_show: dict[int, int] = {
+            idx: _read_show_state(all_leaves[idx][2]) for idx in snapshot_leaf_indices
+        }
 
         # Snapshot original RGB color via read_rgb (4-tuple status+RGB safe on B30).
-        touched_indices: set[int] = set()
-        for it in selected:
-            for p in it.get("pair") or []:
-                li = _resolve_leaf_idx(str(p))
-                if li is not None:
-                    touched_indices.add(li)
         orig_rgb: dict[int, tuple[int, int, int] | None] = {}
         for li in touched_indices:
             ch = all_leaves[li][2]
@@ -451,24 +529,49 @@ class AssemblyAuditMixin:
                 except Exception:  # noqa: BLE001
                     pass
 
-            for rank, item in enumerate(selected, start=1):
-                pair = [str(x) for x in (item.get("pair") or [])]
-                if len(pair) != 2:
-                    continue
-                name_a, name_b = pair
-                idx_a = _resolve_leaf_idx(name_a)
-                idx_b = _resolve_leaf_idx(name_b)
-                if idx_a is None or idx_b is None:
-                    continue
-                ch_a = all_leaves[idx_a][2]
-                ch_b = all_leaves[idx_b][2]
-                # Hide all non-pair leaves; show the colliding pair.
-                for idx, (_pk, _nm, ch) in enumerate(all_leaves):
-                    is_pair = idx == idx_a or idx == idx_b
+            for rank, item, idx_a, idx_b in resolved_pairs:
+                path_a, _nm_a, ch_a = all_leaves[idx_a]
+                path_b, _nm_b, ch_b = all_leaves[idx_b]
+                plan = _plan_closeup_visibility(top_names, leaf_paths, (path_a, path_b))
+                # 1. Hide uninvolved top-level items (never touches shared sub-assembly inner leaves).
+                for tnm in plan["hide_tops"]:
+                    tch = top_by_name.get(tnm)
+                    if tch is None:
+                        continue
+                    try:
+                        sel.Clear()
+                        sel.Add(tch)
+                        sel.VisProperties.SetShow(1)
+                    except Exception:  # noqa: BLE001
+                        pass
+                # 2. Show involved top-level items.
+                for tnm in plan["keep_tops"]:
+                    tch = top_by_name.get(tnm)
+                    if tch is None:
+                        continue
+                    try:
+                        sel.Clear()
+                        sel.Add(tch)
+                        sel.VisProperties.SetShow(0)
+                    except Exception:  # noqa: BLE001
+                        pass
+                # 3. Hide non-pair inner leaves inside involved sub-assemblies.
+                for lp in plan["hide_inner_leaves"]:
+                    lidx = leaf_idx_by_path.get(lp)
+                    if lidx is None:
+                        continue
+                    try:
+                        sel.Clear()
+                        sel.Add(all_leaves[lidx][2])
+                        sel.VisProperties.SetShow(1)
+                    except Exception:  # noqa: BLE001
+                        pass
+                # 4. Show colliding pair LAST so shared sub-assembly instances stay visible.
+                for ch in (ch_a, ch_b):
                     try:
                         sel.Clear()
                         sel.Add(ch)
-                        sel.VisProperties.SetShow(0 if is_pair else 1)
+                        sel.VisProperties.SetShow(0)
                     except Exception:  # noqa: BLE001
                         pass
                 # Highlight A red (#E53935), B blue (#1E88E5).
@@ -489,8 +592,8 @@ class AssemblyAuditMixin:
                         win.ActiveViewer.Reframe()
                 except Exception:  # noqa: BLE001
                     pass
-                safe_a = "".join(c if c.isalnum() or c in "._-" else "_" for c in name_a)
-                safe_b = "".join(c if c.isalnum() or c in "._-" else "_" for c in name_b)
+                safe_a = "".join(c if c.isalnum() or c in "._-" else "_" for c in path_a)
+                safe_b = "".join(c if c.isalnum() or c in "._-" else "_" for c in path_b)
                 img_path = out_dir / f"interference_{rank}_{safe_a}_vs_{safe_b}.jpg"
                 exporter._screenshot(
                     str(img_path),
@@ -502,16 +605,23 @@ class AssemblyAuditMixin:
                 item["closeup_image"] = str(img_path)
                 captured.append({
                     "rank": rank,
-                    "pair": [name_a, name_b],
+                    "pair": [path_a, path_b],
                     "penetration_depth_mm": item.get("penetration_depth_mm", 0.0),
                     "image_path": str(img_path),
                 })
         finally:
-            for idx, (_pk, _nm, ch) in enumerate(all_leaves):
+            for idx, code in orig_leaf_show.items():
                 try:
                     sel.Clear()
-                    sel.Add(ch)
-                    sel.VisProperties.SetShow(orig_show.get(idx, 0))
+                    sel.Add(all_leaves[idx][2])
+                    sel.VisProperties.SetShow(code)
+                except Exception:  # noqa: BLE001
+                    pass
+            for tidx, code in orig_top_show.items():
+                try:
+                    sel.Clear()
+                    sel.Add(top_products[tidx][1])
+                    sel.VisProperties.SetShow(code)
                 except Exception:  # noqa: BLE001
                     pass
             for li, rgb in orig_rgb.items():

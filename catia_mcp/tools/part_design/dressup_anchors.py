@@ -32,6 +32,126 @@ from catia_mcp.topo_search import (
     topology_reference,
     topology_references,
 )
+
+_BATCH_EDGE_SWEEP = (
+    # Enumerate solid edges, filter construction geometry, read Type/NLS and
+    # optionally SPA Length inside ONE CATScript call (avoids ~5 COM roundtrips
+    # per edge; measured 4-6 min on a 1,514-edge baseplate in Python loop).
+    "Public Function catia_mcp_edge_sweep(sel, spa, read_lengths)\n"
+    "    Dim i, n, out(), kept, name, head, skip, etype, L\n"
+    "    n = sel.Count\n"
+    "    ReDim out(2 + 3 * n)\n"
+    "    kept = 0\n"
+    "    On Error Resume Next\n"
+    "    For i = 1 To n\n"
+    "        Err.Clear\n"
+    "        name = \"\"\n"
+    "        name = sel.Item(i).Value.Name\n"
+    "        head = name\n"
+    "        If InStr(name, \":\") > 0 Then head = Left(name, InStr(name, \":\") - 1)\n"
+    "        skip = False\n"
+    "        If InStr(head, \"Wire\") > 0 Then skip = True\n"
+    "        If InStr(head, \"Border\") > 0 Then skip = True\n"
+    "        If InStr(name, \"Brp:(GSMPlane.\") > 0 Then skip = True\n"
+    "        If Not skip Then\n"
+    "            etype = \"\"\n"
+    "            etype = sel.Item(i).Type\n"
+    "            L = -1.0\n"
+    "            If read_lengths <> 0 Then\n"
+    "                Err.Clear\n"
+    "                L = spa.GetMeasurable(sel.Item(i).Reference).Length\n"
+    "                If Err.Number <> 0 Then L = -1.0\n"
+    "            End If\n"
+    "            out(2 + 3 * kept) = CStr(etype)\n"
+    "            out(2 + 3 * kept + 1) = CStr(name)\n"
+    "            out(2 + 3 * kept + 2) = CDbl(L)\n"
+    "            kept = kept + 1\n"
+    "        End If\n"
+    "    Next\n"
+    "    out(0) = n\n"
+    "    out(1) = kept\n"
+    "    catia_mcp_edge_sweep = out\n"
+    "End Function\n"
+)
+
+_BATCH_EDGE_LENGTHS = (
+    "Public Function catia_mcp_edge_lengths(spa, refs)\n"
+    "    Dim i, n, out(), L\n"
+    "    n = UBound(refs) + 1\n"
+    "    ReDim out(n - 1)\n"
+    "    On Error Resume Next\n"
+    "    For i = 0 To n - 1\n"
+    "        Err.Clear\n"
+    "        L = -1.0\n"
+    "        L = spa.GetMeasurable(refs(i)).Length\n"
+    "        If Err.Number <> 0 Then L = -1.0\n"
+    "        out(i) = CDbl(L)\n"
+    "    Next\n"
+    "    catia_mcp_edge_lengths = out\n"
+    "End Function\n"
+)
+
+
+def _valid_edge_length(raw: Any) -> float | None:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value <= 0.0 or value > 1e5:
+        return None
+    return value
+
+
+def _batch_edge_sweep(
+    app: Any,
+    sel: Any,
+    spa: Any,
+    *,
+    read_lengths: bool = True,
+) -> tuple[int, list[dict[str, Any]]] | None:
+    """Return ``(raw_total, rows)`` from one CATScript pass, or None on fallback."""
+    if app is None:
+        return None
+    try:
+        sel_count = int(sel.Count)
+    except Exception:  # noqa: BLE001
+        return None
+    if sel_count <= 0:
+        return 0, []
+    do_len = 1 if (read_lengths and spa is not None) else 0
+    spa_arg = spa if do_len else sel
+    try:
+        raw = app.SystemService.Evaluate(
+            _BATCH_EDGE_SWEEP, 0, "catia_mcp_edge_sweep", [sel, spa_arg, do_len]
+        )
+        seq = list(raw)
+        if len(seq) < 2:
+            return None
+        raw_total = int(seq[0])
+        kept = int(seq[1])
+        if len(seq) < 2 + 3 * kept:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+
+    rows: list[dict[str, Any]] = []
+    for k in range(kept):
+        base = 2 + 3 * k
+        etype = str(seq[base] or "")
+        nls = str(seq[base + 1] or "")
+        faces = face_keys(nls)
+        length = _valid_edge_length(seq[base + 2]) if do_len else None
+        index = k + 1
+        rows.append({
+            "index": index,
+            "name": f"Edge.{index}",
+            "type": etype,
+            "nls": nls,
+            "bounded_by": faces,
+            "length": length,
+            "fingerprint": edge_fingerprint(faces, length) if read_lengths else None,
+        })
+    return raw_total, rows
 from catia_mcp.update_errors import describe, failing_elements
 from catia_mcp.tools.part_design.helpers import (
     _EDGE_ANCHOR_PROPERTIES,
@@ -549,6 +669,23 @@ class PartDesignDressupAnchorsMixin:
                 return
             part = self.conn.get_active_part()
             spa = self._topo_measure(part)
+            app = getattr(self.conn, "app", None)
+            if spa is not None and app is not None and len(pending) >= 8:
+                try:
+                    refs = [entry["cell"].Reference for entry in pending]
+                    raw = app.SystemService.Evaluate(
+                        _BATCH_EDGE_LENGTHS, 0, "catia_mcp_edge_lengths", [spa, refs]
+                    )
+                    vals = list(raw)
+                    if len(vals) == len(pending):
+                        for entry, raw_len in zip(pending, vals):
+                            entry["length"] = _valid_edge_length(raw_len)
+                            entry["fingerprint"] = edge_fingerprint(
+                                entry["bounded_by"], entry["length"]
+                            )
+                        return
+                except Exception:  # noqa: BLE001 - fall back to per-edge reads
+                    pass
             for entry in pending:
                 entry["length"] = self._cell_measure(
                     spa, entry["cell"], "Length",
