@@ -110,8 +110,90 @@ def lower_box(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]
     ]
 
 
+def _resolve_surface_revolve_axis(
+    raw_axis: Any,
+    sketch_id: str,
+    nid: str,
+    angle1_deg: float,
+    angle2_deg: float,
+    ctx: dict[str, Any],
+) -> tuple[list[dict[str, Any]], str]:
+    """Resolve ``surface_revolve.axis`` (PR #49 2D segment dict or legacy string/omitted)."""
+    if raw_axis is None or (isinstance(raw_axis, str) and not raw_axis.strip()):
+        frame = (ctx.get("sketch_frames") or {}).get(sketch_id) or {}
+        return [], _axis_letter(frame.get("ydir") or [0.0, 1.0, 0.0], default="y")
+
+    if isinstance(raw_axis, dict):
+        if not all(k in raw_axis for k in ("x1", "y1", "x2", "y2")):
+            raise ArgumentRejected(
+                f"surface_revolve node {nid!r} axis object must specify x1, y1, x2, y2.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        try:
+            x1 = float(raw_axis["x1"])
+            y1 = float(raw_axis["y1"])
+            x2 = float(raw_axis["x2"])
+            y2 = float(raw_axis["y2"])
+        except (TypeError, ValueError) as exc:
+            raise ArgumentRejected(
+                f"surface_revolve node {nid!r} axis endpoints must be numeric.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            ) from exc
+        if math.hypot(x2 - x1, y2 - y1) <= 1e-12:
+            raise ArgumentRejected(
+                f"surface_revolve node {nid!r} axis segment endpoints must not coincide.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+
+        frame = (ctx.get("sketch_frames") or {}).get(sketch_id)
+        if isinstance(frame, dict) and all(k in frame for k in ("origin", "xdir", "ydir")):
+            origin_mm = vec_m_to_mm(frame["origin"])
+            u_vec = [float(c) for c in frame["xdir"]]
+            v_vec = [float(c) for c in frame["ydir"]]
+        else:
+            origin_mm = [0.0, 0.0, 0.0]
+            u_vec = [1.0, 0.0, 0.0]
+            v_vec = [0.0, 1.0, 0.0]
+
+        x1_mm, y1_mm = m_to_mm(x1), m_to_mm(y1)
+        x2_mm, y2_mm = m_to_mm(x2), m_to_mm(y2)
+        p1_mm = [round(origin_mm[i] + x1_mm * u_vec[i] + y1_mm * v_vec[i], 9) for i in range(3)]
+        p2_mm = [round(origin_mm[i] + x2_mm * u_vec[i] + y2_mm * v_vec[i], 9) for i in range(3)]
+
+        d_vec = _norm([p2_mm[i] - p1_mm[i] for i in range(3)])
+        cross_od = _cross(p1_mm, d_vec)
+        dist_origin = math.sqrt(sum(c * c for c in cross_od))
+        is_full_turn = abs(angle1_deg + angle2_deg - 360.0) <= 1e-4
+        if dist_origin <= 1e-6:
+            for idx, letter in ((0, "x"), (1, "y"), (2, "z")):
+                if d_vec[idx] > 0.999999 or (is_full_turn and abs(d_vec[idx]) > 0.999999):
+                    return [], letter
+
+        line_name = f"{nid}_axis"
+        line_step = {
+            "id": line_name,
+            "node_id": nid,
+            "tool": "catia_gsd_line",
+            "args": {"point1": p1_mm, "point2": p2_mm, "name": line_name},
+            "expect": {},
+        }
+        return [line_step], line_name
+
+    if isinstance(raw_axis, str):
+        return [], raw_axis.strip()
+
+    raise ArgumentRejected(
+        f"surface_revolve node {nid!r} axis must be an {{x1, y1, x2, y2}} object or string.",
+        code="BAD_ARGUMENT",
+        stage="validate",
+    )
+
+
 def lower_surface_revolve(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
-    """Lower Profile 1.1 ``surface_revolve`` to ``catia_gsd_revolve``."""
+    """Lower Profile 1.1/1.3 ``surface_revolve`` to ``catia_gsd_revolve``."""
     nid = str(node["id"])
     sketch = str(node.get("sketch") or "")
     if not sketch:
@@ -122,18 +204,17 @@ def lower_surface_revolve(node: dict[str, Any], ctx: dict[str, Any]) -> list[dic
         )
     angle1_deg = round(rad_to_deg(float(node.get("angle", 2.0 * math.pi))), 6)
     angle2_deg = round(rad_to_deg(float(node.get("angle2", 0.0))), 6)
-    axis = node.get("axis")
-    if not axis:
-        frame = (ctx.get("sketch_frames") or {}).get(sketch) or {}
-        axis = _axis_letter(frame.get("ydir") or [0.0, 1.0, 0.0], default="y")
-    return [
+    pre_steps, axis_ref = _resolve_surface_revolve_axis(
+        node.get("axis"), sketch, nid, angle1_deg, angle2_deg, ctx
+    )
+    return pre_steps + [
         {
             "id": nid,
             "node_id": nid,
             "tool": "catia_gsd_revolve",
             "args": {
                 "profile": sketch,
-                "axis": str(axis),
+                "axis": axis_ref,
                 "angle1": angle1_deg,
                 "angle2": angle2_deg,
                 "name": nid,

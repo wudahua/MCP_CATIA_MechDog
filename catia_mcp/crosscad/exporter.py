@@ -24,6 +24,7 @@ from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
 from catia_mcp.crosscad.units import _cross, _dot, _norm, deg_to_rad, mm_to_m, vec_mm_to_m
 from catia_mcp.results import CodedError, success_result
 from catia_mcp.sketch_frames import read_absolute_axes
+from catia_mcp.topo_search import nls_of, search_topology
 
 _VB_EXPORT_HELPERS = (
     "Public Function cx_typename(obj)\n"
@@ -116,7 +117,148 @@ _VB_EXPORT_HELPERS = (
     "        cx_loft_sec = r.DisplayName\n"
     "    End If\n"
     "End Function\n"
+    "Public Function cx_draft_pull(dom)\n"
+    "    Dim d(2)\n"
+    "    dom.GetPullingDirection d\n"
+    "    cx_draft_pull = d\n"
+    "End Function\n"
 )
+
+
+def _extract_brp_key(display_name: str) -> str | None:
+    """Extract the balanced ``Brp:(...)`` core identifier from a CATIA BRep name."""
+    idx = display_name.find("Face:(")
+    if idx < 0:
+        idx = display_name.find("Brp:(")
+    else:
+        idx += len("Face:(")
+    if idx < 0 or not display_name[idx:].startswith("Brp:("):
+        return None
+    depth = 0
+    for pos in range(idx, len(display_name)):
+        ch = display_name[pos]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return display_name[idx : pos + 1]
+    return None
+
+
+def _collect_predraft_faces_by_brp(
+    app: Any,
+    doc: Any,
+    part: Any,
+    spa: Any,
+    owner_body: Any,
+    prev_shape: Any,
+) -> dict[str, tuple[list[float], list[float]]]:
+    """Read pre-draft planar face centroids (mm) and normals keyed by BRep ``Brp:(...)``.
+
+    ``Draft.FacesToDraft`` returns MF BRep selecting references whose
+    ``SPAWorkbench.GetMeasurable(...).GetCOG`` reports ``plane_origin`` (with
+    ``Area == 0``) on CATIA V5-6R2020. Temporarily rolling ``InWorkObject``
+    back to the preceding solid shape gives the exact pre-draft face centroid
+    and normal, then restores ``InWorkObject`` unconditionally.
+    """
+    result: dict[str, tuple[list[float], list[float]]] = {}
+    orig_iwo = part.InWorkObject
+    sel = doc.Selection
+    try:
+        part.InWorkObject = prev_shape
+        part.Update()
+        sel.Clear()
+        sel.Add(owner_body)
+        search_topology(sel, "Face")
+        for idx in range(1, int(sel.Count) + 1):
+            item = sel.Item(idx)
+            fref = item.Reference
+            fname = nls_of(item) or str(getattr(fref, "DisplayName", "") or "")
+            if fname.startswith(("Selection_Border", "Selection_Wire")):
+                continue
+            key = _extract_brp_key(fname)
+            if not key:
+                continue
+            try:
+                fm = spa.GetMeasurable(fref)
+                cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [fm])]
+                fpinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [fm])]
+                f_norm = _norm(_cross(fpinfo[3:6], fpinfo[6:9])) if len(fpinfo) >= 9 else [0.0, 0.0, 0.0]
+                result[key] = (cog_mm, f_norm)
+            except Exception:  # noqa: BLE001
+                continue
+    finally:
+        try:
+            sel.Clear()
+        except Exception:  # noqa: BLE001
+            pass
+        part.InWorkObject = orig_iwo
+        part.Update()
+    return result
+
+
+def _supports_profile_13() -> bool:
+    try:
+        import crosscad_ir.profiles as cx_profiles
+
+        return "1.3" in getattr(cx_profiles, "PROFILES_SUPPORTED", ())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _build_draft_node(
+    nid: str,
+    angle_deg: float,
+    pull_vec: list[float] | tuple[float, ...],
+    neutral_plane: dict[str, Any],
+    faces: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build a normalized Profile 1.3 ``draft`` node (strictly positive angle in rad)."""
+    if len(pull_vec) < 3:
+        raise CodedError(
+            f"Draft {nid!r} pulling direction has fewer than 3 components.",
+            code="DRAFT_INVALID_PULL_DIR",
+            stage="export",
+            modified=False,
+        )
+    pv = [float(pull_vec[0]), float(pull_vec[1]), float(pull_vec[2])]
+    pnorm = math.sqrt(sum(c * c for c in pv))
+    if pnorm <= 1e-9:
+        raise CodedError(
+            f"Draft {nid!r} pulling direction is zero-length.",
+            code="DRAFT_INVALID_PULL_DIR",
+            stage="export",
+            modified=False,
+        )
+    p_unit = [c / pnorm for c in pv]
+    ang = float(angle_deg)
+    if ang < 0.0:
+        ang = abs(ang)
+        p_unit = [-c for c in p_unit]
+    angle_rad = deg_to_rad(ang)
+    if not (0.0 < angle_rad < (math.pi * 0.5)):
+        raise CodedError(
+            f"Draft {nid!r} angle {ang} deg is outside (0, 90).",
+            code="DRAFT_INVALID_ANGLE",
+            stage="export",
+            modified=False,
+        )
+    if not faces:
+        raise CodedError(
+            f"Draft {nid!r} has no drafted face anchors.",
+            code="DRAFT_NO_FACES",
+            stage="export",
+            modified=False,
+        )
+    return {
+        "id": nid,
+        "type": "draft",
+        "neutral_plane": neutral_plane,
+        "pull_direction": _round_dir(p_unit),
+        "angle": _round_m(angle_rad),
+        "faces": faces,
+    }
 
 _AXIS_TO_DATUM_PAIR = {
     "x": ["front", "top"],
@@ -1022,6 +1164,103 @@ def _export_body_shapes(
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "MIRROR_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
+        elif vb_type == "Draft":
+            if not _supports_profile_13():
+                gaps.append({
+                    "code": "DRAFT_REQUIRES_PROFILE_13",
+                    "feature": sh_name,
+                    "message": (
+                        "Installed crosscad-ir package predates Profile 1.3; "
+                        "install crosscad-ir >= 1.3.0 to export 'draft' nodes."
+                    ),
+                })
+                continue
+            try:
+                dom = sh.DraftDomains.Item(1)
+                angle_deg = float(dom.DraftAngle.Value)
+                pull_vec = [float(x) for x in _vb_eval(app, "cx_draft_pull", [dom])]
+
+                predraft_map: dict[str, tuple[list[float], list[float]]] = {}
+                part_doc = ctx.get("doc")
+                if i > 1 and part_doc is not None:
+                    try:
+                        predraft_map = _collect_predraft_faces_by_brp(
+                            app, part_doc, part, spa, owner_body, shapes.Item(i - 1)
+                        )
+                    except Exception:  # noqa: BLE001
+                        predraft_map = {}
+
+                nref = dom.NeutralElement
+                nm = spa.GetMeasurable(nref)
+                npinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [nm])]
+                if len(npinfo) < 9:
+                    gaps.append({
+                        "code": "DRAFT_NEUTRAL_UNREADABLE",
+                        "feature": sh_name,
+                        "message": "Draft neutral element did not report plane info.",
+                    })
+                    continue
+                n_key = _extract_brp_key(str(getattr(nref, "DisplayName", "") or ""))
+                if n_key and n_key in predraft_map:
+                    ncog_mm, _ = predraft_map[n_key]
+                else:
+                    ncog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [nm])]
+                n_vec = _norm(_cross(npinfo[3:6], npinfo[6:9]))
+                if math.sqrt(sum(c * c for c in ncog_mm)) > 1e-6:
+                    neutral_plane: dict[str, Any] = {
+                        "kind": "plane",
+                        "near": _round_vec_m(ncog_mm),
+                        "dir": _round_dir(n_vec),
+                    }
+                else:
+                    origin_m = _round_vec_m(npinfo[0:3])
+                    classified = _classify_sketch_ref(origin_m, npinfo[3:6], npinfo[6:9])
+                    if "datum" not in classified:
+                        gaps.append({
+                            "code": "DRAFT_NEUTRAL_ANCHOR_ZERO",
+                            "feature": sh_name,
+                            "message": "Oblique neutral face COG is [0,0,0] and cannot form a valid non-zero anchor.",
+                        })
+                        continue
+                    neutral_plane = classified
+
+                faces: list[dict[str, Any]] = []
+                ftd = dom.FacesToDraft
+                for k in range(1, int(ftd.Count) + 1):
+                    fref = ftd.Item(k)
+                    fm = spa.GetMeasurable(fref)
+                    f_key = _extract_brp_key(str(getattr(fref, "DisplayName", "") or ""))
+                    if f_key and f_key in predraft_map:
+                        fcog_mm, _ = predraft_map[f_key]
+                    else:
+                        fcog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [fm])]
+                    fcog_m = _round_vec_m(fcog_mm)
+                    if all(abs(c) <= 1e-12 for c in fcog_m):
+                        warnings.append({
+                            "code": "DRAFT_FACE_ANCHOR_ZERO_SKIPPED",
+                            "message": f"Draft {sh_name!r} face {k} COG was [0,0,0]; skipped.",
+                        })
+                        continue
+                    try:
+                        fpinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [fm])]
+                        f_norm = _norm(_cross(fpinfo[3:6], fpinfo[6:9])) if len(fpinfo) >= 9 else _norm(
+                            [float(x) for x in _vb_eval(app, "cx_dir", [fm])]
+                        )
+                    except Exception:  # noqa: BLE001
+                        f_norm = [0.0, 0.0, 0.0]
+                    f_anchor: dict[str, Any] = {"kind": "plane", "near": fcog_m}
+                    if math.sqrt(sum(c * c for c in f_norm)) > 1e-6:
+                        f_anchor["dir"] = _round_dir(f_norm)
+                    faces.append(f_anchor)
+
+                did = _slug_id(sh_name, "draft", i, used_ids)
+                dnode = _build_draft_node(did, angle_deg, pull_vec, neutral_plane, faces)
+                ctx["schema_version"] = "crosscad-ir/1.3"
+                nodes.append(dnode)
+                catia_name_to_node_id[sh_name] = did
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "DRAFT_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
         else:
             gaps.append({
                 "code": "UNSUPPORTED_CATIA_FEATURE",
@@ -1043,6 +1282,7 @@ def _export_part_doc_to_graph(
     part = part_obj if part_obj is not None else part_doc.Part
     spa = part_doc.GetWorkbench("SPAWorkbench")
     ctx: dict[str, Any] = {
+        "doc": part_doc,
         "nodes": [],
         "warnings": [],
         "gaps": [],

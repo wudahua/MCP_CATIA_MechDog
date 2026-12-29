@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.11.0
+# MCP_CATIA_MechDog 1.11.1
 
-![version](https://img.shields.io/badge/version-1.11.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.11.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.11.0**（2026-12-29 MINOR，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,300+` 离线测试零失败**）：新增工业级旗舰总装范例 **《斯图尔特六自由度并联机器人平台》（H-845，11 种零件 / 嵌套 `Pin Assembly` / 170 叶实例 / 14,365 对 BVH 审计）**——`P07` 769 面底板体积误差仅 **`+0.005%`**、`A01` 嵌套子装配 **`+0.000%`**，整机 **`-1.7755%`**，消除 `408` 处 AABB 假阳性并完成 1600×1000 工业配色无树渲染。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.11.0)
+当前正式版 **1.11.1**（2026-12-29 PATCH，公开工具 **174** / 14 组，`core`: **82**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**、**`3,320+` 离线测试零失败**）：同步 `wudahua/CrossCAD-IR` **PR #49**（`b747a96`）勘误——`lower_surface_revolve` 支持 Profile 1.3 必填 `{x1, y1, x2, y2}` 旋转轴对象并实测精确命中 `5026.548246 mm²`，`catia_export_ir` 新增原生 `Draft` 特征导出并打通 `draft_neutral_block.json` `final_reload` 往返（`V=41976.3698 mm³`，`gaps=0`）；离线黑盒适配器 **`48 / 48`** 合规夹具全通过。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.11.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

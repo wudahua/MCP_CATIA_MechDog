@@ -2,6 +2,61 @@
 
 All notable changes to this project are documented here.
 
+## [1.11.1] — 2026-12-29 · CrossCAD-IR PR #49 Sync (Profile 1.3 `surface_revolve.axis` + Native `Draft` Export)
+
+A PATCH release aligning with `wudahua/CrossCAD-IR` **PR #49** (`b747a96`,
+Profile 1.3 errata) and completing bidirectional Profile 1.3 `draft` export.
+`pyproject.toml` remains pinned to `crosscad-ir @ v1.2.1` while Profile 1.3
+remains `status: "draft"`.
+
+### Fixed
+
+* **`lower_surface_revolve` PR #49 `axis` object support
+  ([surface.py](catia_mcp/crosscad/lowering/surface.py))**:
+  * Supports mandatory `crosscad-ir/1.3` `surface_revolve.axis` 2D segment
+    objects `{"x1", "y1", "x2", "y2"}` (meters in sketch local frame) instead
+    of stringifying dicts.
+  * Maps canonical origin-passing axes (`+X`/`+Y`/`+Z`, and `±` for full 360°)
+    directly to `"x"`/`"y"`/`"z"`; emits a preceding `catia_gsd_line`
+    (`<id>_axis`) + `catia_gsd_revolve(axis="<id>_axis")` for off-origin,
+    oblique, or reversed partial-turn axes.
+  * Rejects degenerate/malformed axis objects with `BAD_ARGUMENT` and preserves
+    legacy `1.1`/`1.2` omitted/string axis compatibility.
+
+### Added
+
+* **Native `Draft` export (`crosscad-ir/1.3`) in `catia_export_ir`
+  ([exporter.py](catia_mcp/crosscad/exporter.py))**:
+  * Adds `cx_draft_pull` VB helper, `_supports_profile_13()`,
+    `_build_draft_node()` (positive angle in `(0, pi/2)` rad; negative angle
+    flips `pull_direction`), `_extract_brp_key()` (balanced nested `Brp:(...)`
+    parser), and `_collect_predraft_faces_by_brp()` (localized-safe
+    `search_topology(sel, "Face")` + `nls_of(item)` resolving MF BRep
+    `Draft.FacesToDraft` references whose direct `GetCOG` returns
+    `plane_origin` with `Area=0`).
+  * Centered `[0, 0, 0]` neutral faces emit datum refs (e.g.
+    `{"datum": "front"}`) instead of forbidden zero anchors; older
+    `crosscad-ir < 1.3.0` installs emit explicit `DRAFT_REQUIRES_PROFILE_13`
+    gaps rather than invalid IR.
+* **Unit tests ([test_v1111_pr49_surface_revolve_and_draft_export_2026_12_29.py](tests/test_v1111_pr49_surface_revolve_and_draft_export_2026_12_29.py))**:
+  * Zero hardcoded personal paths; covers canonical/reversed/off-origin/rotated
+    `surface_revolve` axes, `_build_draft_node`, `_extract_brp_key`, and
+    optional Profile 1.3 validator/adapter checks.
+
+### Verified (CATIA V5-6R2020 B30 SP0 + `CrossCAD-IR @ b747a96`, `docs: 0 -> 0`)
+
+* Offline black-box adapter: **48 / 48** conformance fixtures passed (all 49
+  JSON files excluding `manifest.json`).
+* Live `surface_revolve` off-origin axis (`{x1:0.01, y1:0, x2:0.01, y2:0.05}`,
+  line at `x=0.03`, `h=0.04`): `srev_1_axis` length **`50.0 mm`**, `srev_1`
+  area **`5026.548246 mm²`** vs exact **`5026.548246 mm²`**.
+* Live `draft_neutral_block.json` roundtrip: export `gaps=0`, `warnings=0`,
+  `validation.ok=True`, `neutral_plane={"datum":"front"}`,
+  `pull_direction=[0,0,1]`, `angle=0.087266463 rad`; `final_reload` replay
+  **`V=41976.3698 mm³`** (exact match). Known note: on 5° draft, `Brp:(...)`
+  lookup resolved centroid `[±18.718, 0, 14.649]` (1.33 mm from pre-draft
+  `[±20, 0, 15]`, within the 2.0 mm selector tolerance).
+
 ## [1.11.0] — 2026-12-29 · Flagship 170-Leaf-Instance H-845 Stewart Platform Industrial Showcase
 
 A MINOR release adding the **H-845 6-DOF Stewart Platform**
