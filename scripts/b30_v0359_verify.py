@@ -12,6 +12,7 @@ Run with -u; closes only its own V0359_* documents.
 import json
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -21,7 +22,7 @@ from catia_mcp.tools.gsd import GSDTools
 from catia_mcp.tools.measurement import MeasurementTools
 from catia_mcp.tools.part_design import PartDesignTools
 
-TMP = r"C:\Users\ADMINI~1\AppData\Local\Temp\b30_v0359"
+TMP = os.path.join(tempfile.gettempdir(), "b30_v0359")
 
 
 def say(text: str = "") -> None:

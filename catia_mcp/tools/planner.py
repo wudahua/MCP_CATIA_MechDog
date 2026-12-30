@@ -68,6 +68,9 @@ class PlannerTools:
         return SUPPORTED_EXPORT_SCHEMA_VERSIONS
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
+        _ir_versions = ", ".join(
+            v.split("/", 1)[-1] for v in self._export_schema_versions()
+        )
         return [
             {
                 "name": "catia_run_plan",
@@ -367,7 +370,7 @@ class PlannerTools:
                 "name": "catia_execute_ir",
                 "description": (
                     "Validate, compile offline, and execute a CrossCAD-IR Layer 1 "
-                    "graph (crosscad-ir/1.0, 1.1, 1.2, 1.3) on CATIA V5 with deterministic "
+                    f"graph (crosscad-ir/{_ir_versions}) on CATIA V5 with deterministic "
                     "direction basis (auto_flip=False), S0/S1 rollback hard assertions, "
                     "optional final_reload save/close/reopen verification, and "
                     "crosscad_ir.baseline.compare(). Rejects invalid or GAP graphs "

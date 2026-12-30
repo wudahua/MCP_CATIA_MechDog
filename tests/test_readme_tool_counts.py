@@ -232,13 +232,15 @@ def test_docs_do_not_claim_unconditional_zero_skipped():
 
 
 def test_no_personal_workbuddy_drive_paths_in_code_or_scripts():
-    """Prevent reintroducing author-local personal drive paths in shipped code/scripts."""
-    pat = re.compile(r"F:[\\/]+WorkBuddy", re.I)
+    """Prevent reintroducing author-local personal drive/user paths in shipped code/scripts."""
+    shipped_pat = re.compile(r"[A-Za-z]:[\\/]+WorkBuddy|[A-Za-z]:[\\/]+Users[\\/]+(?!\.\.\.)", re.I)
+    tests_pat = re.compile(r"[A-Za-z]:[\\/]+WorkBuddy|[A-Za-z]:[\\/]+Users[\\/]+(?!me[\\/])", re.I)
     hits: list[str] = []
     for sub in ("catia_mcp", "tests", "scripts", "examples", "benchmarks"):
         base = ROOT / sub
         if not base.is_dir():
             continue
+        pat = tests_pat if sub == "tests" else shipped_pat
         for p in sorted(base.rglob("*")):
             if "__pycache__" in p.parts or not p.is_file() or p.suffix not in (".py", ".md"):
                 continue
@@ -246,6 +248,41 @@ def test_no_personal_workbuddy_drive_paths_in_code_or_scripts():
             for idx, ln in enumerate(text.splitlines(), 1):
                 if pat.search(ln):
                     hits.append(f"{p.relative_to(ROOT)}:{idx}: {ln.strip()}")
-    assert not hits, "Found personal WorkBuddy absolute paths:\n" + "\n".join(hits)
+    assert not hits, "Found personal local drive/user absolute paths:\n" + "\n".join(hits)
+
+
+def test_crosscad_profile_versions_consistent_across_tools_and_readmes():
+    """Keep CrossCAD-IR Profile version lists aligned with SUPPORTED_EXPORT_SCHEMA_VERSIONS."""
+    from catia_mcp.crosscad.exporter import SUPPORTED_EXPORT_SCHEMA_VERSIONS
+    from catia_mcp.server import CATIAMCPServer
+
+    expected_full = set(SUPPORTED_EXPORT_SCHEMA_VERSIONS)
+    expected_minor = {v.split("/", 1)[-1] for v in SUPPORTED_EXPORT_SCHEMA_VERSIONS}
+    latest_minor = max(expected_minor, key=lambda s: tuple(int(p) for p in s.split(".")))
+
+    srv = CATIAMCPServer()
+    info = srv._tool_router["catia_server_info"].execute("catia_server_info", {})
+    assert set(info["data"]["crosscad"]["profiles_supported"]) == expected_minor
+
+    planner_defs = {
+        d["name"]: d for d in srv._tool_router["catia_execute_ir"].get_tool_definitions()
+    }
+    export_enum = set(
+        planner_defs["catia_export_ir"]["inputSchema"]["properties"]["schema_version"]["enum"]
+    )
+    assert export_enum == expected_full
+
+    exec_desc = planner_defs["catia_execute_ir"]["description"]
+    for ver in sorted(expected_minor):
+        assert ver in exec_desc, f"catia_execute_ir description missing Profile {ver}: {exec_desc}"
+
+    zh = chinese_readme_text()
+    assert latest_minor in zh, f"README.md missing latest Profile {latest_minor}"
+
+    en = readme_text()
+    exec_rows = [ln for ln in en.splitlines() if ln.startswith("| `catia_execute_ir` |")]
+    assert len(exec_rows) == 1, f"Expected 1 catia_execute_ir row in README.en.md, got {len(exec_rows)}"
+    for ver in sorted(expected_minor):
+        assert ver in exec_rows[0], f"README.en.md catia_execute_ir row missing {ver}: {exec_rows[0]}"
 
 

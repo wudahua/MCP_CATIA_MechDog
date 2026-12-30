@@ -2,6 +2,40 @@
 
 All notable changes to this project are documented here.
 
+## [1.20.1] — 2026-12-30 · Single-Source-of-Truth Profile 1.4 Descriptions, Path-Guard Hardening & Dual-Env Test Reporting
+
+A PATCH release addressing all findings (P2, P3-1, P3-2) from the third-party
+`v1.19.0` acceptance audit. Dependency lock remains `crosscad-ir @ v1.4.0`
+(frozen Profile 1.4.0, 40 nodes). Public tools: **177** (`core`: **84**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. Max single source file:
+`< 2,900` lines.
+
+### Fixed
+
+* **P2 — Align `catia_execute_ir` description & `README.en.md` to Profile `1.4`**:
+  * Generated the `crosscad-ir/...` version list in `catia_execute_ir`'s MCP
+    tool `description` dynamically from `PlannerTools._export_schema_versions()`
+    (`catia_mcp/tools/planner.py`), eliminating stale `1.0–1.3` drift.
+  * Updated `README.en.md` `catia_execute_ir` reference table row from
+    `1.0, 1.1, 1.2` to `1.0, 1.1, 1.2, 1.3, 1.4`.
+  * Added `test_crosscad_profile_versions_consistent_across_tools_and_readmes()`
+    in `tests/test_readme_tool_counts.py` to enforce single-source-of-truth
+    consistency across `catia_server_info`, `catia_export_ir`,
+    `catia_execute_ir`, `README.md`, and `README.en.md`.
+* **P3-1 — Remove leftover author-local `C:\Users\...\Temp` paths & broaden guard**:
+  * Replaced hardcoded `C:\Users\...\Temp` paths with `tempfile.gettempdir()`
+    in `scripts/b30_bottle_p6.py`, `scripts/b30_v0353_signatures.py`,
+    `scripts/b30_v0359_border_fold.py`, and `scripts/b30_v0359_verify.py`.
+  * Extended `test_no_personal_workbuddy_drive_paths_in_code_or_scripts()` in
+    `tests/test_readme_tool_counts.py` to catch `[A-Za-z]:[\\/]+(WorkBuddy|Users[\\/])`
+    across `catia_mcp`, `scripts`, `examples`, and `benchmarks`, and real user
+    profile paths across `tests` (preserving the synthetic escaping fixture
+    `F:\Users\me\P06.CATPart`).
+* **P3-2 — Dual-environment offline test reporting**:
+  * Documented exact environment premises for offline pytest counts in release
+    notes (dev machine with sibling `CrossCAD-IR` checkout vs clean checkout
+    without optional external fixtures/TXT specs; zero failures in both).
+
 ## [1.20.0] — 2026-12-30 · Reverse-Export Stress-Test Hardening, v1.4 Polish, `visibility.py` Split & Golden 32
 
 A MINOR release hardening zero-hand-edited CATIA V5 → `crosscad-ir/1.4` →

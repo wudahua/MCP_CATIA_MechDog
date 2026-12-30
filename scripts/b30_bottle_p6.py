@@ -19,6 +19,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -29,7 +30,7 @@ from catia_mcp.tools.gsd import GSDTools
 from catia_mcp.tools.measurement import MeasurementTools
 from catia_mcp.tools.part_design import PartDesignTools
 
-TMP = r"C:\Users\ADMINI~1\AppData\Local\Temp\bottle059"
+TMP = os.path.join(tempfile.gettempdir(), "bottle059")
 R_BODY = 33.0
 FEET = 5
 SECTOR = 360.0 / FEET

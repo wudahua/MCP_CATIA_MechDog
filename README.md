@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.20.0
+# MCP_CATIA_MechDog 1.20.1
 
-![version](https://img.shields.io/badge/version-1.20.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.20.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.20.0**（2026-12-30 MINOR，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥2,900 行单文件**）：保持锁定 **`CrossCAD-IR v1.4.0`**（Profile 1.4.0 frozen，40 节点），强化复杂工程零件逆向导出闭环（`sketch.CenterLine` 排除与真实 `revolve.axis` 读取、非 45° `chamfer.angle` 与双距 `chamfer.distance2` 导出、`Pad`/`Pocket` 双侧 `SecondLimit` 等距/反向/非对称 GAP 处理、`catia_pocket` 对 `symmetric=true` 双半侧求值），4 套真实复杂工程零件零手改往返全部实机 `PASS_CORE_STRICT`；同时合入 `v1.4` 装饰螺纹 `start_face`/`through: true` 导出与运行强化、装配 `schema_version` 自动升档、同轴 `faceAnchor.radius` 消歧、`visibility.py` 拆分重构与黄金回归 **32 场景**。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.20.0)
+当前正式版 **1.20.1**（2026-12-30 PATCH，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥2,900 行单文件**）：基于 `v1.20.0` 修复第三方验收报告指出的全部 3 项问题——将 `catia_execute_ir` 工具描述改为由单一事实源动态生成 **`crosscad-ir/1.0–1.4`** 并同步英文参考手册 `README.en.md`、新增 Profile 版本一致性守卫、清理 4 处旧版脚本 `C:\Users\...\Temp` 硬编码并扩展个人路径守卫正则、为发布说明补充双环境离线测试前提。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.20.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

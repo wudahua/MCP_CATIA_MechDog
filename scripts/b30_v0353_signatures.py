@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -70,7 +71,7 @@ def main() -> None:
     gsd = GSDTools(conn)
     document.execute("catia_new_part",
                      {"name": "SIG", "file_path":
-                      r"C:\Users\Administrator\AppData\Local\Temp\b30_v0353\SIG.CATPart"})
+                      os.path.join(tempfile.gettempdir(), "b30_v0353", "SIG.CATPart")})
     print("active:", conn.active_document.Name)
     part = conn.get_active_part()
     dump(part.HybridShapeFactory, "HybridShapeFactory (Part)")
