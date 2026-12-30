@@ -223,9 +223,60 @@ def _measure_last_hybrid_surface(
     return None
 
 
-def _measure_tight_bbox_mm(tool_router: dict[str, Any]) -> dict[str, Any] | None:
+def _vb_get_show_state(app: Any, doc: Any, obj: Any) -> int | None:
+    """Read CATIA VisProperties show state (0=Shown, 1=Hidden) via VBScript."""
+    vb = (
+        "Public Function cx_get_show(doc, o)\n"
+        "    Dim s\n"
+        "    doc.Selection.Clear\n"
+        "    doc.Selection.Add o\n"
+        "    doc.Selection.VisProperties.GetShow s\n"
+        "    doc.Selection.Clear\n"
+        "    cx_get_show = s\n"
+        "End Function\n"
+    )
+    try:
+        val = app.SystemService.Evaluate(vb, 0, "cx_get_show", [doc, obj])
+        return int(val)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _measure_tight_bbox_mm(tool_router: dict[str, Any], part: Any = None) -> dict[str, Any] | None:
     if "catia_get_extreme_point" not in tool_router:
         return None
+
+    hidden_restore: list[tuple[Any, int]] = []
+    main_body_restore: tuple[Any, int] | None = None
+    sel = None
+    if part is not None:
+        try:
+            doc = part.Parent
+            app = getattr(doc, "Application", None)
+            sel = doc.Selection
+            hbs = part.HybridBodies
+            hb_count = int(hbs.Count)
+            if hb_count > 0:
+                for i in range(1, hb_count + 1):
+                    hb = hbs.Item(i)
+                    prev = _vb_get_show_state(app, doc, hb) if app is not None else 0
+                    hidden_restore.append((hb, 0 if prev is None else prev))
+                sel.Clear()
+                for hb, _ in hidden_restore:
+                    sel.Add(hb)
+                sel.VisProperties.SetShow(1)  # catVisPropertyNoShowAttr
+                sel.Clear()
+                mb = part.MainBody
+                mb_prev = _vb_get_show_state(app, doc, mb) if app is not None else 0
+                if mb_prev == 1:
+                    main_body_restore = (mb, 1)
+                sel.Add(mb)
+                sel.VisProperties.SetShow(0)  # catVisPropertyShowAttr
+                sel.Clear()
+        except Exception:  # noqa: BLE001
+            hidden_restore = []
+            main_body_restore = None
+
     try:
         r = _invoke_tool(
             tool_router,
@@ -265,6 +316,20 @@ def _measure_tight_bbox_mm(tool_router: dict[str, Any]) -> dict[str, Any] | None
             return {"min": out_min, "max": out_max}
     except Exception:  # noqa: BLE001
         pass
+    finally:
+        if sel is not None and (hidden_restore or main_body_restore is not None):
+            try:
+                for obj, prev_state in hidden_restore:
+                    sel.Clear()
+                    sel.Add(obj)
+                    sel.VisProperties.SetShow(prev_state)
+                if main_body_restore is not None:
+                    sel.Clear()
+                    sel.Add(main_body_restore[0])
+                    sel.VisProperties.SetShow(main_body_restore[1])
+                sel.Clear()
+            except Exception:  # noqa: BLE001
+                pass
     if "catia_get_bounding_box" in tool_router:
         try:
             bb = _invoke_tool(tool_router, "catia_get_bounding_box", {})
@@ -941,6 +1006,25 @@ def execute_ir(
                 from catia_mcp.crosscad.v14_runtime import dispatch_internal_step
 
                 res = dispatch_internal_step(conn, part, tool_router, step["tool"], resolved_args)
+            elif step["tool"] == "catia_hole":
+                try:
+                    res = _invoke_tool(tool_router, step["tool"], resolved_args)
+                except CodedError as hole_exc:
+                    if "removed no material" in str(hole_exc).lower():
+                        flipped_args = dict(resolved_args)
+                        flipped_args["reverse"] = not bool(resolved_args.get("reverse", False))
+                        res = _invoke_tool(tool_router, step["tool"], flipped_args)
+                        runtime_warnings.append({
+                            "code": "HOLE_AUTO_REVERSED",
+                            "node_id": step["node_id"],
+                            "message": (
+                                f"Hole '{step['node_id']}' removed no material with "
+                                f"reverse={bool(resolved_args.get('reverse', False))}; "
+                                f"retried with reverse={flipped_args['reverse']}."
+                            ),
+                        })
+                    else:
+                        raise
             else:
                 res = _invoke_tool(tool_router, step["tool"], resolved_args)
             if not res.get("ok", True):
@@ -1028,7 +1112,7 @@ def execute_ir(
         baseline_verdict = "NOT_PROVIDED"
 
         if has_solid_mass:
-            tight_bbox = _measure_tight_bbox_mm(tool_router)
+            tight_bbox = _measure_tight_bbox_mm(tool_router, part=part)
             actual_baseline = catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox)
             if baseline is not None:
                 baseline_cmp = compare_baselines(baseline, actual_baseline, tier=baseline_tier)

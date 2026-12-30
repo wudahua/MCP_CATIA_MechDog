@@ -181,6 +181,102 @@ def _select_face_ref_by_anchor(
     return selected_name, face_ref, selected_meta
 
 
+def resolve_through_thread_bounds(
+    faces: list[dict[str, Any]],
+    cyl_meta: dict[str, Any],
+    anchor_near_mm: list[float] | tuple[float, ...],
+) -> tuple[dict[str, Any], float] | None:
+    """Resolve a planar end-cap ``start_face`` and axial ``depth_mm`` for ``through: true`` threads.
+
+    Pure/offline-testable helper over ``catia_list_faces`` face dicts.
+    """
+    cyl_axis = cyl_meta.get("axis") or cyl_meta.get("normal") or cyl_meta.get("direction")
+    cyl_ctr = cyl_meta.get("centroid") or anchor_near_mm
+    if not (isinstance(cyl_ctr, (list, tuple)) and len(cyl_ctr) == 3):
+        return None
+    if isinstance(cyl_axis, (list, tuple)) and len(cyl_axis) == 3:
+        ax_mag = math.sqrt(sum(float(x) ** 2 for x in cyl_axis))
+        ax_vec = [float(x) / ax_mag for x in cyl_axis] if ax_mag > 1e-9 else None
+    else:
+        ax_vec = None
+
+    planes: list[tuple[float, float, dict[str, Any]]] = []
+    for f in faces:
+        ftype = str(f.get("type") or f.get("kind") or "").lower()
+        if "plane" not in ftype and "平面" not in ftype and f.get("normal") is None:
+            continue
+        fn = f.get("normal")
+        fc = f.get("centroid") or f.get("point")
+        if not (
+            isinstance(fn, (list, tuple))
+            and len(fn) == 3
+            and isinstance(fc, (list, tuple))
+            and len(fc) == 3
+        ):
+            continue
+        fmag = math.sqrt(sum(float(x) ** 2 for x in fn))
+        if fmag <= 1e-9:
+            continue
+        n_unit = [float(x) / fmag for x in fn]
+        if ax_vec is not None:
+            if abs(sum(n_unit[i] * ax_vec[i] for i in range(3))) < 0.99:
+                continue
+        else:
+            # Without explicit cylinder axis, require planar normal to be roughly cardinal
+            if max(abs(c) for c in n_unit) < 0.99:
+                continue
+        # Signed projection along plane normal relative to anchor_near_mm
+        dist_plane = sum((float(fc[i]) - float(cyl_ctr[i])) * n_unit[i] for i in range(3))
+        planes.append((dist_plane, _dist3(fc, cyl_ctr), f))
+
+    if not planes:
+        return None
+    # Group by compatible normal direction (prefer planes parallel to cyl_axis or nearest face's axis)
+    planes.sort(key=lambda t: t[1])
+    best_f = planes[0][2]
+    ref_n_raw = best_f["normal"]
+    rmag = math.sqrt(sum(float(x) ** 2 for x in ref_n_raw))
+    ref_n = [float(x) / rmag for x in ref_n_raw]
+
+    # Collect axial positions of all planes parallel to ref_n that overlap laterally near the cylinder
+    cyl_r = float(cyl_meta.get("radius_mm") or 0.0)
+    axial_entries: list[tuple[float, dict[str, Any]]] = []
+    for _, _, pf in planes:
+        pn = pf["normal"]
+        pmag = math.sqrt(sum(float(x) ** 2 for x in pn))
+        if pmag <= 1e-9:
+            continue
+        p_unit = [float(x) / pmag for x in pn]
+        if abs(sum(p_unit[i] * ref_n[i] for i in range(3))) < 0.99:
+            continue
+        pc = pf.get("centroid") or pf.get("point")
+        diff = [float(pc[i]) - float(cyl_ctr[i]) for i in range(3)]
+        s = sum(diff[i] * ref_n[i] for i in range(3))
+        perp = math.sqrt(max(0.0, sum(d * d for d in diff) - s * s))
+        if cyl_r > 0.0 and perp > max(cyl_r * 3.0, 20.0):
+            continue
+        axial_entries.append((s, pf))
+
+    if not axial_entries:
+        return None
+    axial_entries.sort(key=lambda item: item[0])
+    # Pick the closest negative and positive bounding planes relative to cyl_ctr (s=0)
+    neg = [e for e in axial_entries if e[0] <= 1e-3]
+    pos = [e for e in axial_entries if e[0] >= -1e-3]
+    if neg and pos and (pos[0][0] - neg[-1][0]) > 1e-3:
+        cap_face = pos[0][1]
+        depth_mm = float(pos[0][0] - neg[-1][0])
+    elif len(axial_entries) >= 2 and (axial_entries[-1][0] - axial_entries[0][0]) > 1e-3:
+        cap_face = axial_entries[-1][1]
+        depth_mm = float(axial_entries[-1][0] - axial_entries[0][0])
+    elif cyl_meta.get("length_mm"):
+        cap_face = best_f
+        depth_mm = float(cyl_meta["length_mm"])
+    else:
+        return None
+    return cap_face, round(depth_mm, 6)
+
+
 def exec_cosmetic_thread(
     conn: Any,
     part: Any,
@@ -197,19 +293,43 @@ def exec_cosmetic_thread(
         pd, part, body, face_anchor, expect_kind="cylinder"
     )
 
+    depth_mm = args.get("depth_mm")
     sf_anchor = args.get("start_face")
     if isinstance(sf_anchor, dict) and sf_anchor.get("near_mm"):
         lim_name, lim_ref, _ = _select_face_ref_by_anchor(
             pd, part, body, sf_anchor, expect_kind="plane"
         )
+    elif bool(args.get("through", False)):
+        faces_raw = pd._list_faces()
+        faces_payload = (
+            faces_raw["data"]
+            if isinstance(faces_raw, dict) and "ok" in faces_raw and isinstance(faces_raw.get("data"), dict)
+            else faces_raw
+        )
+        faces = faces_payload.get("faces") if isinstance(faces_payload, dict) else faces_payload
+        bounds = resolve_through_thread_bounds(
+            faces if isinstance(faces, list) else [],
+            lat_meta,
+            face_anchor.get("near_mm") or [0.0, 0.0, 0.0],
+        )
+        if bounds is None:
+            raise PreconditionRejected(
+                "Could not resolve planar end-cap face & span for through cosmetic_thread on CATIA B30.",
+                code="GAP_EXT_PRECONDITION_FAILED",
+                stage="validate",
+            )
+        cap_meta, inferred_depth = bounds
+        lim_name = str(cap_meta["name"])
+        lim_ref = pd._topo_reference("Face", pd._topo_index(lim_name, "Face"))
+        if depth_mm is None:
+            depth_mm = inferred_depth
     else:
         raise PreconditionRejected(
-            "cosmetic_thread without start_face is not yet supported on CATIA B30 AddNewThreadWithRef.",
+            "cosmetic_thread without start_face is only supported when through=true on CATIA B30.",
             code="GAP_EXT_PRECONDITION_FAILED",
             stage="validate",
         )
 
-    depth_mm = args.get("depth_mm")
     if depth_mm is None:
         if lat_meta.get("length_mm"):
             depth_mm = float(lat_meta["length_mm"])

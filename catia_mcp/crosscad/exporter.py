@@ -253,6 +253,7 @@ SUPPORTED_EXPORT_SCHEMA_VERSIONS: tuple[str, ...] = (
     "crosscad-ir/1.1",
     "crosscad-ir/1.2",
     "crosscad-ir/1.3",
+    "crosscad-ir/1.4",
 )
 _SCHEMA_VERSION_RANK: dict[str, int] = {
     v: i for i, v in enumerate(SUPPORTED_EXPORT_SCHEMA_VERSIONS)
@@ -275,6 +276,45 @@ def _supports_profile_13() -> bool:
         return "1.3" in getattr(cx_profiles, "PROFILES_SUPPORTED", ())
     except Exception:  # noqa: BLE001
         return False
+
+
+def _supports_profile_14() -> bool:
+    try:
+        import crosscad_ir.profiles as cx_profiles
+
+        return "1.4" in getattr(cx_profiles, "PROFILES_SUPPORTED", ())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _export_gsd_curve_cached(app: Any, part: Any, spa: Any, curve_obj: Any, ctx: dict[str, Any]) -> str | None:
+    """Export a GSD curve (``HybridShapeCircleCtrRad`` or ``Sketch``) once and cache its node ID."""
+    from catia_mcp.crosscad.v14_export import export_gsd_driving_circle
+
+    cname = str(getattr(curve_obj, "Name", "") or "").strip()
+    cache: dict[str, str] = ctx.setdefault("gsd_curve_name_to_id", {})
+    if cname and cname in cache:
+        return cache[cname]
+    if hasattr(curve_obj, "GeometricElements"):
+        sk_id, _ = _export_sketch_node(app, curve_obj, 880 + len(cache), ctx, force_new=False)
+        if sk_id and cname:
+            cache[cname] = sk_id
+        return sk_id
+    try:
+        tn = str(_vb_eval(app, "cx_typename", [curve_obj]) or "")
+    except Exception:  # noqa: BLE001
+        return None
+    if tn == "HybridShapeCircleCtrRad" and _supports_profile_14():
+        nid = _slug_id(cname, "sk_path", 880 + len(cache), ctx["used_ids"])
+        node = export_gsd_driving_circle(app, part, spa, curve_obj, nid, _classify_sketch_ref)
+        ctx["nodes"].append(node)
+        ctx.setdefault("sketch_frames", {})[nid] = node["frame"]
+        ctx["name_to_node_id"][cname] = nid
+        if cname:
+            cache[cname] = nid
+        _bump_schema_version(ctx, "crosscad-ir/1.4")
+        return nid
+    return None
 
 
 def _build_draft_node(
@@ -602,49 +642,16 @@ def _invoke_tool(tool_router: dict[str, Any] | None, name: str, arguments: dict[
     return None
 
 
-def _build_baseline_from_tools(tool_router: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_baseline_from_tools(tool_router: dict[str, Any] | None, part: Any = None) -> dict[str, Any] | None:
     in_res = _invoke_tool(tool_router, "catia_get_inertia", {})
     if not in_res or not in_res.get("ok", True):
         return None
     inertia = in_res.get("data") or {}
     if inertia.get("volume_mm3") is None or inertia.get("area_mm2") is None:
         return None
-    tight_bbox: dict[str, Any] | None = None
-    ext_res = _invoke_tool(tool_router, "catia_get_extreme_point", {"axis": "all", "tolerance_mm": 0.001})
-    if ext_res and ext_res.get("ok", True):
-        ext_data = ext_res.get("data") or {}
-        box = ext_data.get("box")
-        if isinstance(box, dict) and isinstance(box.get("min"), dict) and isinstance(box.get("max"), dict):
-            out_min = {ax: float(box["min"][ax]) for ax in "xyz"}
-            out_max = {ax: float(box["max"][ax]) for ax in "xyz"}
-            mchk = ext_data.get("cross_checked_against_mesh") or {}
-            m_low = mchk.get("mesh_min")
-            m_high = mchk.get("mesh_max")
-            if (
-                isinstance(m_low, (list, tuple))
-                and len(m_low) == 3
-                and isinstance(m_high, (list, tuple))
-                and len(m_high) == 3
-            ):
-                for i, ax in enumerate("xyz"):
-                    out_min[ax] = min(out_min[ax], float(m_low[i]))
-                    out_max[ax] = max(out_max[ax], float(m_high[i]))
-            tight_bbox = {"min": out_min, "max": out_max}
-    if tight_bbox is None:
-        bb_res = _invoke_tool(tool_router, "catia_get_bounding_box", {})
-        if bb_res and bb_res.get("ok", True):
-            bb_data = bb_res.get("data") or {}
-            mn = bb_data.get("min")
-            mx = bb_data.get("max")
-            if (
-                isinstance(mn, dict)
-                and isinstance(mx, dict)
-                and all(ax in mn and ax in mx for ax in "xyz")
-            ):
-                tight_bbox = {
-                    "min": {ax: float(mn[ax]) for ax in "xyz"},
-                    "max": {ax: float(mx[ax]) for ax in "xyz"},
-                }
+    from catia_mcp.crosscad.executor import _measure_tight_bbox_mm
+
+    tight_bbox = _measure_tight_bbox_mm(tool_router or {}, part=part) if tool_router else None
     return catia_inertia_to_baseline(inertia, tight_bbox_mm=tight_bbox, source_cad="catia")
 
 
@@ -774,7 +781,50 @@ def _export_body_shapes(
             continue
 
         if vb_type in ("Pad", "Pocket"):
-            sk_id, sk_err = _export_sketch_node(app, sh.Sketch, i, ctx, force_new=True)
+            sk_obj = None
+            sk_err = None
+            try:
+                sk_obj = sh.Sketch
+            except Exception as exc:  # noqa: BLE001 - PadFromRef/PocketFromRef fails .Sketch on B30
+                sk_err = str(exc)
+
+            sk_id: str | None = None
+            from_ref_reversed: bool | None = None
+            if sk_obj is not None:
+                sk_id, sk_err = _export_sketch_node(app, sk_obj, i, ctx, force_new=True)
+            elif _supports_profile_14():
+                from catia_mcp.crosscad.v14_export import (
+                    _vb as _v14_vb,
+                    export_gsd_attached_wire,
+                    find_closed_gsd_wire_for_extrude,
+                )
+
+                used_wires: set[str] = ctx.setdefault("used_gsd_wires", set())
+                matched = find_closed_gsd_wire_for_extrude(app, part, spa, sh, used_wires)
+                if matched is not None:
+                    wire_obj, wire_normal = matched
+                    wname = str(getattr(wire_obj, "Name", "") or f"wire_{i}")
+                    wid = _slug_id(wname, "sk_att", i, used_ids)
+                    att = export_gsd_attached_wire(
+                        app, part, spa, wire_obj, wid,
+                        lambda co: _export_gsd_curve_cached(app, part, spa, co, ctx),
+                    )
+                    if att is not None:
+                        att_node, _ = att
+                        nodes.append(att_node)
+                        ctx.setdefault("sketch_frames", {})[wid] = att_node["frame"]
+                        catia_name_to_node_id[wname] = wid
+                        used_wires.add(wname)
+                        sk_id = wid
+                        _bump_schema_version(ctx, "crosscad-ir/1.4")
+                        try:
+                            d_raw = _v14_vb(app, "v14_ext_dir", [sh])
+                            d_unit = _norm([float(x) for x in d_raw])
+                            dir_ori_ref = int(getattr(sh, "DirectionOrientation", 0))
+                            eff_dot = _dot(d_unit, wire_normal) * (-1.0 if dir_ori_ref != 0 else 1.0)
+                            from_ref_reversed = eff_dot < 0.0
+                        except Exception:  # noqa: BLE001
+                            from_ref_reversed = None
             if sk_id is None:
                 gaps.append({
                     "code": "SKETCH_EMPTY_PROFILE" if "entities" in (sk_err or "") else "SKETCH_FRAME_UNREADABLE",
@@ -787,7 +837,7 @@ def _export_body_shapes(
             limit_mode = int(fl.LimitMode)
             is_sym = bool(getattr(sh, "IsSymmetric", False))
             dir_ori = int(getattr(sh, "DirectionOrientation", 0))
-            reversed_flag = dir_ori != 0
+            reversed_flag = (from_ref_reversed if from_ref_reversed is not None else (dir_ori != 0))
             if is_sym:
                 end = "mid_plane"
             elif limit_mode == 2:
@@ -954,10 +1004,92 @@ def _export_body_shapes(
                     hnode["through"] = True
                 else:
                     hnode["depth"] = _round_m(mm_to_m(float(bl.Dimension.Value)))
+                if _supports_profile_14() and int(getattr(sh, "ThreadingMode", 1)) == 0:
+                    from catia_mcp.crosscad.v14_export import build_hole_thread_dict
+
+                    td_mm = float(sh.ThreadDiameter.Value)
+                    tp_mm = float(sh.ThreadPitch.Value)
+                    try:
+                        tdep_mm: float | None = float(sh.ThreadDepth.Value)
+                    except Exception:  # noqa: BLE001
+                        tdep_mm = None
+                    tside = int(getattr(sh, "ThreadSide", 0))
+                    th_dict = build_hole_thread_dict(
+                        drill_diameter_m=hnode["diameter"],
+                        hole_depth_m=hnode.get("depth"),
+                        is_through=is_through,
+                        thread_diameter_mm=td_mm,
+                        thread_pitch_mm=tp_mm,
+                        thread_depth_mm=tdep_mm,
+                        thread_side_code=tside,
+                    )
+                    if th_dict is not None:
+                        hnode["thread"] = th_dict
+                        _bump_schema_version(ctx, "crosscad-ir/1.4")
                 nodes.append(hnode)
                 catia_name_to_node_id[sh_name] = hid
             except Exception as exc:  # noqa: BLE001
                 gaps.append({"code": "HOLE_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "Thread":
+            if not _supports_profile_14():
+                gaps.append({
+                    "code": "UNSUPPORTED_CATIA_FEATURE",
+                    "feature": sh_name,
+                    "message": "Thread export requires crosscad-ir/1.4 (Profile 1.4.0).",
+                })
+                continue
+            try:
+                from catia_mcp.crosscad.v14_export import export_thread_shape
+
+                tid = _slug_id(sh_name, "th", i, used_ids)
+                th_node = export_thread_shape(
+                    app, ctx["doc"], part, spa, owner_body, sh, tid, _extract_brp_key
+                )
+                nodes.append(th_node)
+                catia_name_to_node_id[sh_name] = tid
+                _bump_schema_version(ctx, "crosscad-ir/1.4")
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "THREAD_READ_FAILED", "feature": sh_name, "message": str(exc)})
+
+        elif vb_type == "UserPattern":
+            if not _supports_profile_14():
+                gaps.append({
+                    "code": "USER_PATTERN_UNSUPPORTED",
+                    "feature": sh_name,
+                    "message": "UserPattern export requires crosscad-ir/1.4 (hole.points[]).",
+                })
+                continue
+            try:
+                from catia_mcp.crosscad.v14_export import (
+                    merge_user_pattern_into_hole_points,
+                    read_user_pattern_loc_points_m,
+                )
+
+                seed_name = str(sh.ItemToCopy.Name)
+                seed_id = catia_name_to_node_id.get(seed_name)
+                loc_pts_m = read_user_pattern_loc_points_m(app, sh.FeatureToLocatePositions)
+                merged = bool(
+                    seed_id
+                    and merge_user_pattern_into_hole_points(
+                        nodes,
+                        seed_id=seed_id,
+                        loc_points_m=loc_pts_m,
+                        name_to_node_id=catia_name_to_node_id,
+                        seed_catia_name=seed_name,
+                        pattern_catia_name=sh_name,
+                    )
+                )
+                if merged:
+                    _bump_schema_version(ctx, "crosscad-ir/1.4")
+                else:
+                    gaps.append({
+                        "code": "USER_PATTERN_NON_HOLE_UNSUPPORTED",
+                        "feature": sh_name,
+                        "message": f"UserPattern seed {seed_name!r} could not be merged into hole.points[].",
+                    })
+            except Exception as exc:  # noqa: BLE001
+                gaps.append({"code": "USER_PATTERN_READ_FAILED", "feature": sh_name, "message": str(exc)})
 
         elif vb_type == "VarRadEdgeFillet":
             try:
@@ -1083,7 +1215,7 @@ def _export_body_shapes(
                 }
                 try:
                     sym = bool(sh.IsSymmetric)
-                    if ctx.get("schema_version") == "crosscad-ir/1.3":
+                    if _SCHEMA_VERSION_RANK.get(str(ctx.get("schema_version")), -1) >= _SCHEMA_VERSION_RANK["crosscad-ir/1.3"]:
                         is_top = bool(getattr(sh, "IsFromTop", True))
                         rnode["direction"] = "normal_to_sketch" if is_top else "parallel_to_sketch"
                         rnode["thickness_side"] = "both" if sym else "side1"
@@ -1619,8 +1751,33 @@ def _export_gsd_surface_node(
                     "message": f"Could not resolve profile/guide sketch for {hs_name!r}.",
                 })
                 return None
-            prof_id, prof_err = _export_sketch_node(app, prof_obj, 800 + idx, ctx, force_new=False)
-            path_id, path_err = _export_sketch_node(app, guide_obj, 850 + idx, ctx, force_new=False)
+            if hasattr(guide_obj, "GeometricElements"):
+                path_id, path_err = _export_sketch_node(app, guide_obj, 850 + idx, ctx, force_new=False)
+            else:
+                path_id = _export_gsd_curve_cached(app, part, spa, guide_obj, ctx)
+                path_err = None if path_id else "Could not export GSD guide curve."
+            if hasattr(prof_obj, "GeometricElements"):
+                prof_id, prof_err = _export_sketch_node(app, prof_obj, 800 + idx, ctx, force_new=False)
+            elif _supports_profile_14():
+                from catia_mcp.crosscad.v14_export import export_gsd_attached_wire
+
+                p_name = str(getattr(prof_obj, "Name", "") or f"prof_{idx}")
+                p_nid = _slug_id(p_name, "sk_prof", 800 + idx, used_ids)
+                att = export_gsd_attached_wire(
+                    app, part, spa, prof_obj, p_nid,
+                    lambda co: _export_gsd_curve_cached(app, part, spa, co, ctx),
+                )
+                if att is not None:
+                    att_node, _ = att
+                    nodes.append(att_node)
+                    ctx.setdefault("sketch_frames", {})[p_nid] = att_node["frame"]
+                    catia_name_to_node_id[p_name] = p_nid
+                    prof_id, prof_err = p_nid, None
+                    _bump_schema_version(ctx, "crosscad-ir/1.4")
+                else:
+                    prof_id, prof_err = None, f"Could not export GSD sweep profile {p_name!r}."
+            else:
+                prof_id, prof_err = None, "GSD attached profile export requires crosscad-ir/1.4."
             if not prof_id or not path_id or prof_id == path_id:
                 gaps.append({
                     "code": "SURFACE_SWEEP_SKETCH_FAILED",
@@ -1889,6 +2046,8 @@ def _export_part_doc_to_graph(
         "extrude_direction_basis": "sketch_frame",
         "nodes": nodes,
     }
+    if out_schema == "crosscad-ir/1.4":
+        graph["profile_version"] = "1.4.0"
     if ctx["used_ext"]:
         graph["extensions_used"] = ["catia"]
     rep = cx_validate(graph)
@@ -1965,7 +2124,7 @@ def export_part_to_ir(
             has_solid = True
         if has_solid:
             try:
-                baseline = _build_baseline_from_tools(tool_router)
+                baseline = _build_baseline_from_tools(tool_router, part=part_obj)
             except Exception:  # noqa: BLE001
                 baseline = None
         if baseline is None:
