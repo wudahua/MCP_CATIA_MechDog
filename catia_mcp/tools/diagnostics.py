@@ -1526,7 +1526,10 @@ class DiagnosticsTools:
                 except ValueError:
                     break
             ver_tuple = tuple(parts + [0] * (3 - len(parts))) if parts else (0, 0, 0)
-            if ver_tuple >= (1, 3, 2):
+            if ver_tuple >= (1, 4, 0):
+                profiles_supported = ["1.4", "1.3", "1.2", "1.1", "1.0"]
+                conformance_level = "L4"
+            elif ver_tuple >= (1, 3, 2):
                 profiles_supported = ["1.3", "1.2", "1.1", "1.0"]
                 conformance_level = "L4"
             elif ver_tuple >= (1, 3, 0):

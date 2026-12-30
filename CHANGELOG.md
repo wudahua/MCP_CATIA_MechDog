@@ -2,6 +2,61 @@
 
 All notable changes to this project are documented here.
 
+## [1.19.0] — 2026-12-30 · CrossCAD-IR v1.4.0 Frozen Lock, Profile 1.4.0 Bidirectional IR & Native Modeling Builders 13–15
+
+A MINOR release locking `crosscad-ir @ v1.4.0` (frozen Profile 1.4.0, 40
+nodes), completing bidirectional Profile 1.4.0 consumption and export,
+updating `catia_server_info` capability reporting to advertise `"1.4"`, and
+consolidating the GSD refactor, native modeling builders 13–15, and
+foundation upgrades landed since `v1.18.0`. Public tools: **177** (`core`:
+**84**). `bare_tools`: **0**. `scan_bare_raises`: **0**. Max single source
+file: `< 2,950` lines.
+
+### Added
+
+* **CrossCAD-IR `v1.4.0` Frozen Lock & `server_info` Capability Reporting**:
+  * Upgraded `pyproject.toml` dependency pin to
+    `crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.4.0`
+    (`a731bc6`, Profile `1.4.0` frozen).
+  * Updated `DiagnosticsTools._server_info_tool` (`catia_mcp/tools/diagnostics.py`)
+    to advertise `profiles_supported: ["1.4", "1.3", "1.2", "1.1", "1.0"]`
+    and `conformance_level: "L4"` for `crosscad-ir >= 1.4.0`.
+* **Profile 1.4.0 Consumption & Hardening (`e5b9291`, `204c388`)**:
+  * Implemented Profile `1.4.0` lowering/runtime across
+    `catia_mcp/crosscad/{profile_gate.py,compiler.py,executor.py,v14_runtime.py,lowering/dressup.py,lowering/hole.py,lowering/__init__.py}`
+    (`hole.thread`, `cosmetic_thread`, `hole.points[]`, `driving_radius`,
+    `sketch.ref.attach`, closed splines, and `associative_arc_sweep`).
+  * Unified solid-only `_measure_tight_bbox_mm(..., part=part)` hiding and
+    restoring `HybridBodies` visibility in `finally:` for both executor and
+    exporter.
+  * Added single auto-flip retry in `catia_hole` on `"removed no material"`
+    and `resolve_through_thread_bounds()` for `cosmetic_thread` with
+    `through: true`.
+* **Profile 1.4.0 Bidirectional Export (`204c388` + `mirror_body` fix)**:
+  * Added `catia_mcp/crosscad/v14_export.py` and wired `"crosscad-ir/1.4"`
+    into `catia_export_ir` (`hole.thread`, `cosmetic_thread`, `UserPattern` →
+    `hole.points[]`, `driving_radius`, `sketch.ref.attach`, and
+    `PadFromRef`/`PocketFromRef` direction matching via
+    `dot(ext_dir, wire_normal)`).
+  * Fixed `_build_mirror_export_node` (`catia_mcp/crosscad/exporter.py`) to
+    emit `mirror_body` for `crosscad-ir >= 1.3` (including `crosscad-ir/1.4`),
+    not only `== "crosscad-ir/1.3"`.
+* **Foundation & Native Examples (`41d514a`, `5562d6e`, `ce51f33`)**:
+  * Split `sweeps_and_engrave.py` into `sweeps.py` + `engrave.py` and expanded
+    `golden_suite` to 28 scenarios.
+  * Added modeling-only native builders 13/14/15 (Strandbeest v1.2,
+    Hydraulic Cylinder v2.5, Sport Glasses v1.4).
+  * Split `part_design` schemas, cherry-picked upstream `#17`/`#26`/`--read-only`,
+    and added RFC-003 B30 helpers.
+
+### Verified
+
+* Official `crosscad-ir conformance run` offline black-box checks pass
+  **L1 `58/58`** and **L2 `58/58`** (`native_called=false`).
+* Offline pytest suite and engineering guardrails (`bare_tools=0`,
+  `scan_bare_raises=0`, `177` public tools / `core: 84`, zero hardcoded local
+  drive paths) pass against `crosscad-ir 1.4.0`.
+
 ## [1.18.0] — 2026-12-29 · Surface/Thicken/`mirror_body` IR Export, Single-Arc Radius Parameterization & Zero-Error Roundtrip
 
 A MINOR release adding Profile 1.3 surface/thicken/`mirror_body` export with

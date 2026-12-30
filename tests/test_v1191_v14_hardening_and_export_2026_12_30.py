@@ -11,7 +11,10 @@ import crosscad_ir as cx
 import pytest
 
 from catia_mcp.crosscad.executor import _measure_tight_bbox_mm
-from catia_mcp.crosscad.exporter import SUPPORTED_EXPORT_SCHEMA_VERSIONS
+from catia_mcp.crosscad.exporter import (
+    SUPPORTED_EXPORT_SCHEMA_VERSIONS,
+    _build_mirror_export_node,
+)
 from catia_mcp.crosscad.v14_export import (
     build_attached_sketch_node,
     build_cosmetic_thread_node,
@@ -234,3 +237,14 @@ def test_v14_export_builders_pass_strict_schema_validation() -> None:
     }
     rep_att = cx.validate(g_att, profile="1.4")
     assert rep_att.ok and rep_att.warnings == [], rep_att.to_dict()
+
+
+def test_build_mirror_export_node_emits_mirror_body_for_v14() -> None:
+    node = _build_mirror_export_node("mirror_4", "top", ["comb_3"], "crosscad-ir/1.4")
+    assert node == {
+        "id": "mirror_4",
+        "type": "mirror_body",
+        "plane": {"datum": "top"},
+        "bodies": ["comb_3"],
+        "merge_solids": True,
+    }

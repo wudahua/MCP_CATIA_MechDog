@@ -132,6 +132,7 @@ def test_lower_mate_preserves_origin_anchor_verified_on_non_datum() -> None:
 @pytest.mark.parametrize(
     ("fake_ver", "exp_profiles", "exp_level"),
     [
+        ("1.4.0", ["1.4", "1.3", "1.2", "1.1", "1.0"], "L4"),
         ("1.3.2", ["1.3", "1.2", "1.1", "1.0"], "L4"),
         ("1.3.0", ["1.3", "1.2", "1.1", "1.0"], "L3"),
         ("1.2.1", ["1.2", "1.1", "1.0"], "L3"),

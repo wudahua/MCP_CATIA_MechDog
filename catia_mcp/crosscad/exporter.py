@@ -730,7 +730,10 @@ def _build_mirror_export_node(
     schema_version: str,
 ) -> dict[str, Any]:
     """Build Profile 1.3 ``mirror_body`` or legacy ``mirror`` node for whole-body CATIA Mirror."""
-    if str(schema_version) == "crosscad-ir/1.3" and earlier_ids:
+    if (
+        _SCHEMA_VERSION_RANK.get(str(schema_version), -1) >= _SCHEMA_VERSION_RANK["crosscad-ir/1.3"]
+        and earlier_ids
+    ):
         return {
             "id": mid,
             "type": "mirror_body",

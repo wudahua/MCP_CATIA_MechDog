@@ -312,5 +312,5 @@ def test_catia_inertia_to_baseline_and_server_info():
     cx = res["data"]["crosscad"]
     assert cx["conformance_level"] == "L4"
     assert cx["extensions_namespace"] == "catia"
-    assert "1.3" in cx["profiles_supported"]
-    assert cx["package_version"] == "1.3.2"
+    assert cx["profiles_supported"] == ["1.4", "1.3", "1.2", "1.1", "1.0"]
+    assert cx["package_version"] == "1.4.0"
