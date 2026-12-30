@@ -35,10 +35,11 @@ def test_golden_suite_has_28_scenarios() -> None:
     assert spec and spec.loader
     gs = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gs)
-    assert len(gs.SCENARIOS) == 28
-    names = [nm for nm, _fn in gs.SCENARIOS]
-    assert names[-3:] == [
+    assert len(gs.SCENARIOS) >= 28
+    names = {nm for nm, _fn in gs.SCENARIOS}
+    for req in (
         "26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip",
         "27_surface_sweep_trim_thicken_mirror_body_roundtrip",
         "28_gsd_3d_associative_sweep_pappus_update",
-    ]
+    ):
+        assert req in names, req

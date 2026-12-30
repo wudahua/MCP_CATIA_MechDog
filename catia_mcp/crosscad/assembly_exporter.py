@@ -500,6 +500,8 @@ def _export_product_to_graph(
             kind_str = _GEOM_NAME_TO_KIND.get(int(face.get("geometry_name", -1)))
             if kind_str:
                 anchor["kind"] = kind_str
+            if kind_str == "cylinder" and face.get("radius_mm") is not None and float(face["radius_mm"]) > 0.0:
+                anchor["radius"] = _round_m(mm_to_m(float(face["radius_mm"])))
             if all(abs(v) <= 1e-12 for v in near_m):
                 anchor["origin_anchor_verified"] = True
             sides.append({
@@ -551,6 +553,8 @@ def _export_product_to_graph(
         "extrude_direction_basis": "sketch_frame",
         "nodes": comp_nodes + mate_nodes,
     }
+    if schema_version == "crosscad-ir/1.4":
+        graph["profile_version"] = "1.4.0"
     return {
         "graph": graph,
         "comp_count": len(comp_nodes),
@@ -564,7 +568,10 @@ def export_assembly_to_ir(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     """Export active ``.CATProduct`` (including nested sub-assemblies) to Layer 1 IR."""
-    from catia_mcp.crosscad.exporter import SUPPORTED_EXPORT_SCHEMA_VERSIONS
+    from catia_mcp.crosscad.exporter import (
+        SUPPORTED_EXPORT_SCHEMA_VERSIONS,
+        _SCHEMA_VERSION_RANK,
+    )
 
     raw_sv = args.get("schema_version")
     schema_version = str(raw_sv or "crosscad-ir/1.2").strip()
@@ -654,6 +661,36 @@ def export_assembly_to_ir(
     subasm_map: dict[str, dict[str, Any]] = state["assemblies_map"]
     warnings: list[dict[str, Any]] = state["warnings"]
     gaps: list[dict[str, Any]] = state["gaps"]
+
+    # Promote assembly & manifest schema_version if any child part auto-bumped (e.g. 1.4 features)
+    effective_schema_version = schema_version
+    for p_graph in parts_map.values():
+        pv = str(p_graph.get("schema_version") or "")
+        if _SCHEMA_VERSION_RANK.get(pv, -1) > _SCHEMA_VERSION_RANK.get(effective_schema_version, -1):
+            effective_schema_version = pv
+    for a_graph in subasm_map.values():
+        av = str(a_graph.get("schema_version") or "")
+        if _SCHEMA_VERSION_RANK.get(av, -1) > _SCHEMA_VERSION_RANK.get(effective_schema_version, -1):
+            effective_schema_version = av
+    if effective_schema_version != schema_version:
+        graph["schema_version"] = effective_schema_version
+        if effective_schema_version == "crosscad-ir/1.4":
+            graph["profile_version"] = "1.4.0"
+        for a_graph in subasm_map.values():
+            a_graph["schema_version"] = effective_schema_version
+            if effective_schema_version == "crosscad-ir/1.4":
+                a_graph["profile_version"] = "1.4.0"
+        schema_version = effective_schema_version
+        rep = cx_validate(graph)
+        if rep.errors:
+            raise CodedError(
+                f"Exported assembly CrossCAD-IR failed validation ({len(rep.errors)} error(s)): "
+                f"{rep.errors[0].get('message')}",
+                code="EXPORT_INVALID_IR",
+                stage="validate",
+                modified=False,
+            )
+
     baseline = _build_assembly_baseline(tool_router) if include_baseline else None
     written_files: list[str] = []
 

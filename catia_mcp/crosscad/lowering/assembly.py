@@ -144,6 +144,8 @@ def _normalize_mate_element(
                 anc["tol_mm"] = m_to_mm(float(anc.pop("tol")))
             else:
                 anc["tol_mm"] = 5.0
+            if "radius" in anc and anc["radius"] is not None:
+                anc["radius_mm"] = m_to_mm(float(anc.pop("radius")))
             if anc.get("origin_anchor_verified") is True:
                 anc["origin_anchor_verified"] = True
             else:

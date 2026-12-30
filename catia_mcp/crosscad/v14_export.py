@@ -141,6 +141,69 @@ def build_hole_thread_dict(
     return out
 
 
+def choose_solid_limit_face_point_mm(
+    limit_pt_mm: list[float] | tuple[float, ...],
+    limit_normal: list[float] | tuple[float, ...],
+    cyl_cog_mm: list[float] | tuple[float, ...],
+    cyl_radius_mm: float,
+    cyl_axis: list[float] | tuple[float, ...],
+    *,
+    placement: str,
+    limit_area_mm2: float | None = None,
+) -> list[float]:
+    """Pick an anchor point guaranteed to sit on solid material of ``start_face``.
+
+    For annular end faces (e.g. a threaded shaft with a central tapped bore), the
+    CATIA face centroid lies in the air center of the bore — safe for centroid
+    matchers, but ray/point pickers in SW/Creo can miss. When ``limit_area_mm2``
+    indicates an inner hole or outer flange, shift radially into the solid annulus.
+    """
+    n = _norm(limit_normal)
+    c = [float(x) for x in cyl_cog_mm]
+    l_pt = [float(x) for x in limit_pt_mm]
+    r_cyl = max(0.0, float(cyl_radius_mm))
+    proj_dist = _dot([l_pt[i] - c[i] for i in range(3)], n)
+    p0 = [c[i] + proj_dist * n[i] for i in range(3)]
+    d_raw = [l_pt[i] - p0[i] for i in range(3)]
+    d_n = _dot(d_raw, n)
+    d_rad = [d_raw[i] - d_n * n[i] for i in range(3)]
+    r_l = math.sqrt(sum(v * v for v in d_rad))
+    if r_l > 1e-4:
+        u_hat = [v / r_l for v in d_rad]
+    else:
+        u_hat = _orthonormal_perp(n)
+
+    area = float(limit_area_mm2) if (limit_area_mm2 is not None and float(limit_area_mm2) > 0.0) else None
+    disk_area = math.pi * r_cyl * r_cyl
+
+    if placement == "external":
+        if area is not None and r_cyl > 1e-6 and area > 1.05 * disk_area:
+            # Outer flange / shoulder face: solid lies at r > R
+            if r_l >= r_cyl + 0.5:
+                return l_pt
+            r_out = math.sqrt(r_cyl * r_cyl + area / math.pi)
+            r_pick = r_cyl + min(0.35 * r_cyl, max(0.5, 0.25 * (r_out - r_cyl)))
+            return [p0[i] + r_pick * u_hat[i] for i in range(3)]
+        # Shaft end disk or annular ring with central bore: solid lies in (r_in, R)
+        r_in = 0.0
+        if area is not None and r_cyl > 1e-6 and area < 0.99 * disk_area:
+            r_in = math.sqrt(max(0.0, r_cyl * r_cyl - area / math.pi))
+        if r_cyl > 1e-6 and (r_in + 0.2) < r_l < (r_cyl - 0.2):
+            return l_pt
+        if r_cyl > 1e-6:
+            r_pick = 0.5 * r_cyl if r_in <= 0.01 else 0.5 * (r_in + r_cyl)
+            return [p0[i] + r_pick * u_hat[i] for i in range(3)]
+        return l_pt
+
+    # internal placement (bore end face): solid lies at r > R
+    if r_cyl > 1e-6 and r_l >= r_cyl + 0.5:
+        return l_pt
+    if r_cyl > 1e-6:
+        r_pick = r_cyl + min(0.5 * r_cyl, 2.0)
+        return [p0[i] + r_pick * u_hat[i] for i in range(3)]
+    return l_pt
+
+
 def build_cosmetic_thread_node(
     nid: str,
     *,
@@ -153,6 +216,8 @@ def build_cosmetic_thread_node(
     cyl_axis: list[float],
     limit_pt_mm: list[float],
     limit_normal: list[float],
+    limit_area_mm2: float | None = None,
+    cyl_span_mm: float | None = None,
     standard: str = "ISO_METRIC",
 ) -> dict[str, Any]:
     """Build a schema-valid Profile 1.4 Node #40 ``cosmetic_thread`` dict."""
@@ -160,9 +225,21 @@ def build_cosmetic_thread_node(
     wall_mm = [cyl_cog_mm[i] + float(cyl_radius_mm) * u_perp[i] for i in range(3)]
     face_near_m = _non_zero_anchor(_rvec_m(wall_mm), cyl_axis)
     lim_dir = _rdir(limit_normal)
-    lim_near_m = _non_zero_anchor(_rvec_m(limit_pt_mm), lim_dir)
     placement = "external" if (float(cyl_radius_mm) * 2.0 >= float(major_diameter_mm) - 0.1) else "internal"
-    return {
+    solid_lim_mm = choose_solid_limit_face_point_mm(
+        limit_pt_mm,
+        lim_dir,
+        cyl_cog_mm,
+        cyl_radius_mm,
+        cyl_axis,
+        placement=placement,
+        limit_area_mm2=limit_area_mm2,
+    )
+    lim_near_m = _non_zero_anchor(_rvec_m(solid_lim_mm), lim_dir)
+    is_through = bool(
+        cyl_span_mm is not None and float(cyl_span_mm) > 0.0 and float(depth_mm) >= float(cyl_span_mm) - 0.05
+    )
+    node: dict[str, Any] = {
         "id": nid,
         "type": "cosmetic_thread",
         "placement": placement,
@@ -180,9 +257,13 @@ def build_cosmetic_thread_node(
         "designation": f"M{float(major_diameter_mm):g}x{float(pitch_mm):g}",
         "major_diameter": _rm(mm_to_m(float(major_diameter_mm))),
         "pitch": _rm(mm_to_m(float(pitch_mm))),
-        "depth": _rm(mm_to_m(float(depth_mm))),
         "handedness": "left" if int(side_code) == 1 else "right",
     }
+    if is_through:
+        node["through"] = True
+    else:
+        node["depth"] = _rm(mm_to_m(float(depth_mm)))
+    return node
 
 
 def merge_user_pattern_into_hole_points(
@@ -406,12 +487,25 @@ def _find_body_face_by_brp(
                 cog = [float(x) for x in _vb(app, "v14_cog", [m])]
                 rad = float(m.Radius)
                 ax = [float(x) for x in _vb(app, "v14_axis", [m])]
-                return {"cog_mm": cog, "radius_mm": rad, "axis": ax}
+                try:
+                    area_mm2: float | None = float(m.Area) * 1e6
+                except Exception:  # noqa: BLE001
+                    area_mm2 = None
+                span_mm = (
+                    area_mm2 / (2.0 * math.pi * rad)
+                    if (area_mm2 is not None and area_mm2 > 0.0 and rad > 1e-6)
+                    else None
+                )
+                return {"cog_mm": cog, "radius_mm": rad, "axis": ax, "area_mm2": area_mm2, "span_mm": span_mm}
             if want_geom == 7:  # plane
                 pinfo = [float(x) for x in _vb(app, "v14_plane_info", [m])]
                 cog = [float(x) for x in _vb(app, "v14_cog", [m])]
                 n_vec = list(_norm(_cross(pinfo[3:6], pinfo[6:9])))
-                return {"point_mm": cog, "normal": n_vec}
+                try:
+                    area_mm2 = float(m.Area) * 1e6
+                except Exception:  # noqa: BLE001
+                    area_mm2 = None
+                return {"point_mm": cog, "normal": n_vec, "area_mm2": area_mm2}
         except Exception:  # noqa: BLE001
             continue
     return None
@@ -463,6 +557,8 @@ def export_thread_shape(
         cyl_axis=cyl_info["axis"],
         limit_pt_mm=pln_info["point_mm"],
         limit_normal=pln_info["normal"],
+        limit_area_mm2=pln_info.get("area_mm2"),
+        cyl_span_mm=cyl_info.get("span_mm"),
     )
 
 

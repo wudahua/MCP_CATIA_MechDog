@@ -1766,6 +1766,511 @@ def s28_gsd_3d_associative_sweep_pappus_update(srv: CATIAMCPServer) -> dict[str,
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def s29_v14_multiaxis_threaded_hole_and_external_thread_roundtrip(srv: CATIAMCPServer) -> dict[str, Any]:
+    """Verify v1.4 -Z/-X threaded holes, hole.points[], solid annular start_face & roundtrip."""
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s29_"))
+    try:
+        ir_doc = {
+            "schema_version": "crosscad-ir/1.4",
+            "profile_version": "1.4.0",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_base",
+                    "type": "sketch",
+                    "ref": {"datum": "front"},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "radius": 0.03}],
+                },
+                {"id": "pad_1", "type": "extrude", "sketch": "sk_base", "operation": "boss", "end": "blind", "reversed": False, "depth": 0.012},
+                {
+                    "id": "sk_shaft",
+                    "type": "sketch",
+                    "ref": {"datum": "front", "offset": 0.012},
+                    "frame": {"origin": [0.0, 0.0, 0.012], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "radius": 0.012}],
+                },
+                {"id": "pad_2", "type": "extrude", "sketch": "sk_shaft", "operation": "boss", "end": "blind", "reversed": False, "depth": 0.024},
+                {
+                    "id": "pkt_3",
+                    "type": "hole",
+                    "points": [
+                        [0.022, 0.0, 0.012],
+                        [0.0, 0.022, 0.012],
+                        [-0.022, 0.0, 0.012],
+                        [0.0, -0.022, 0.012],
+                    ],
+                    "axis": [0.0, 0.0, -1.0],
+                    "diameter": 0.006,
+                    "through": True,
+                },
+                {
+                    "id": "hole_z",
+                    "type": "hole",
+                    "diameter": 0.0085,
+                    "point": [0.0, 0.0, 0.036],
+                    "axis": [0.0, 0.0, -1.0],
+                    "depth": 0.018,
+                    "thread": {
+                        "standard": "ISO_METRIC",
+                        "designation": "M10x1.5",
+                        "major_diameter": 0.01,
+                        "pitch": 0.0015,
+                        "handedness": "right",
+                        "depth": 0.014,
+                    },
+                },
+                {
+                    "id": "hole_x",
+                    "type": "hole",
+                    "diameter": 0.005,
+                    "point": [0.03, 0.0, 0.006],
+                    "axis": [-1.0, 0.0, 0.0],
+                    "depth": 0.008,
+                    "thread": {
+                        "standard": "ISO_METRIC",
+                        "designation": "M6x1",
+                        "major_diameter": 0.006,
+                        "pitch": 0.001,
+                        "handedness": "right",
+                        "depth": 0.006,
+                    },
+                },
+                {
+                    "id": "th_ext",
+                    "type": "cosmetic_thread",
+                    "placement": "external",
+                    "face": {"kind": "cylinder", "near": [0.0, 0.012, 0.024], "radius": 0.012},
+                    "start_face": {"kind": "plane", "near": [0.008, 0.0, 0.036], "dir": [0.0, 0.0, 1.0]},
+                    "standard": "ISO_METRIC",
+                    "designation": "M24x2",
+                    "major_diameter": 0.024,
+                    "pitch": 0.002,
+                    "depth": 0.018,
+                    "handedness": "right",
+                },
+            ],
+        }
+        orig_cat = os.path.join(tmp_dir, "GoldenS29.CATPart")
+        exp_ir = os.path.join(tmp_dir, "s29_exported.ir.json")
+        r1 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": ir_doc, "verify_mode": "final_reload",
+            "model_name": "GoldenS29", "save_path": orig_cat, "keep_open": True,
+        }))
+        assert r1["ok"] is True, r1
+        orig_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        ov = float(orig_in["volume_mm3"])
+        oa = float(orig_in["area_mm2"])
+
+        er = _unwrap(srv._execute_tool("catia_export_ir", {
+            "output_path": exp_ir, "schema_version": "crosscad-ir/1.4", "include_baseline": True,
+        }))
+        assert er["ok"] is True, er
+        ed = er["data"]
+        assert ed["gaps"] == [], ed["gaps"]
+        assert ed["validation"]["ok"] is True, ed["validation"]
+        cts = [n for n in ed["ir"]["nodes"] if n["type"] == "cosmetic_thread"]
+        assert len(cts) == 1, cts
+        sf_near = cts[0]["start_face"]["near"]
+        r_pick = math.hypot(float(sf_near[0]), float(sf_near[1]))
+        assert 0.0045 < r_pick < 0.0118, f"start_face.near fell outside solid annulus: {sf_near} (r={r_pick})"
+        _close_parent_before_child(srv.connection.app)
+
+        rt_cat = os.path.join(tmp_dir, "GoldenS29_RT.CATPart")
+        r2 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir_file": exp_ir, "verify_mode": "final_reload",
+            "model_name": "GoldenS29_RT", "save_path": rt_cat, "keep_open": True,
+        }))
+        assert r2["ok"] is True, r2
+        rt_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        rv = float(rt_in["volume_mm3"])
+        ra = float(rt_in["area_mm2"])
+        vol_rel = abs(rv - ov) / ov
+        area_rel = abs(ra - oa) / oa
+        assert vol_rel < 1e-6, f"vol_rel={vol_rel} ov={ov} rv={rv}"
+        assert area_rel < 1e-6, f"area_rel={area_rel} oa={oa} ra={ra}"
+        return {"start_face_r_m": round(r_pick, 6), "vol_rel_err": vol_rel, "area_rel_err": area_rel}
+    finally:
+        _close_parent_before_child(srv.connection.app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s30_v14_through_cosmetic_thread_and_hole_user_pattern_export(srv: CATIAMCPServer) -> dict[str, Any]:
+    """Verify through=true external cosmetic_thread (omitted start_face/depth) & native Hole UserPattern."""
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s30_"))
+    try:
+        ir_doc = {
+            "schema_version": "crosscad-ir/1.4",
+            "profile_version": "1.4.0",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_flange",
+                    "type": "sketch",
+                    "ref": {"datum": "front"},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "diameter": 0.05}],
+                },
+                {"id": "pad_flange", "type": "extrude", "sketch": "sk_flange", "operation": "boss", "end": "blind", "depth": 0.01},
+                {
+                    "id": "sk_stud",
+                    "type": "sketch",
+                    "ref": {"datum": "front", "offset": 0.01},
+                    "frame": {"origin": [0.0, 0.0, 0.01], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "diameter": 0.016}],
+                },
+                {"id": "pad_stud", "type": "extrude", "sketch": "sk_stud", "operation": "boss", "end": "blind", "depth": 0.02},
+                {
+                    "id": "th_full",
+                    "type": "cosmetic_thread",
+                    "placement": "external",
+                    "face": {"kind": "cylinder", "near": [0.008, 0.0, 0.02], "radius": 0.008},
+                    "standard": "ISO_METRIC",
+                    "designation": "M16x2",
+                    "major_diameter": 0.016,
+                    "pitch": 0.002,
+                    "through": True,
+                    "handedness": "right",
+                },
+            ],
+        }
+        orig_cat = os.path.join(tmp_dir, "GoldenS30.CATPart")
+        exp_ir = os.path.join(tmp_dir, "s30_exported.ir.json")
+        r1 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": ir_doc, "verify_mode": "final_reload",
+            "model_name": "GoldenS30", "save_path": orig_cat, "keep_open": True,
+        }))
+        assert r1["ok"] is True, r1
+        # Add native CATIA Hole (孔.1) via point sketch + UserPattern referencing it directly
+        sk_seed = _unwrap(srv._execute_tool("catia_create_sketch", {"plane": "XY", "offset": 10.0, "name": "sk_hole_seed"}))
+        assert sk_seed["ok"] is True, sk_seed
+        assert _unwrap(srv._execute_tool("catia_sketch_point", {"x": 18.0, "y": 0.0}))["ok"] is True
+        _unwrap(srv._execute_tool("catia_close_sketch", {}))
+        h_r = _unwrap(srv._execute_tool("catia_hole", {
+            "diameter": 5.0,
+            "through_all": True,
+            "reverse": True,
+        }))
+        assert h_r["ok"] is True, h_r
+        hole_name = str((h_r.get("data") or {}).get("feature") or (h_r.get("data") or {}).get("name") or "孔.1")
+        sk_pat = _unwrap(srv._execute_tool("catia_create_sketch", {"plane": "XY", "offset": 10.0, "name": "sk_pat_locs"}))
+        assert sk_pat["ok"] is True, sk_pat
+        for px, py in ((0.0, 18.0), (-18.0, 0.0), (0.0, -18.0)):
+            pt_r = _unwrap(srv._execute_tool("catia_sketch_point", {"x": px, "y": py}))
+            assert pt_r["ok"] is True, pt_r
+        _unwrap(srv._execute_tool("catia_close_sketch", {}))
+        pat_r = _unwrap(srv._execute_tool("catia_user_pattern", {
+            "count": 3,
+            "feature_name": hole_name,
+            "sketch_name": sk_pat["data"]["sketch_name"],
+        }))
+        assert pat_r["ok"] is True, pat_r
+        orig_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        ov = float(orig_in["volume_mm3"])
+
+        er = _unwrap(srv._execute_tool("catia_export_ir", {
+            "output_path": exp_ir, "schema_version": "crosscad-ir/1.4", "include_baseline": True,
+        }))
+        assert er["ok"] is True, er
+        ed = er["data"]
+        assert ed["gaps"] == [], ed["gaps"]
+        assert ed["validation"]["ok"] is True, ed["validation"]
+        nodes = ed["ir"]["nodes"]
+        cts = [n for n in nodes if n["type"] == "cosmetic_thread"]
+        assert len(cts) == 1 and cts[0].get("through") is True, cts
+        mp_holes = [n for n in nodes if n["type"] == "hole" and isinstance(n.get("points"), list)]
+        assert len(mp_holes) == 1 and len(mp_holes[0]["points"]) == 4, mp_holes
+        _close_parent_before_child(srv.connection.app)
+
+        rt_cat = os.path.join(tmp_dir, "GoldenS30_RT.CATPart")
+        r2 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir_file": exp_ir, "verify_mode": "final_reload",
+            "model_name": "GoldenS30_RT", "save_path": rt_cat, "keep_open": True,
+        }))
+        assert r2["ok"] is True, r2
+        rt_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        rv = float(rt_in["volume_mm3"])
+        vol_rel = abs(rv - ov) / ov
+        assert vol_rel < 1e-6, f"vol_rel={vol_rel} ov={ov} rv={rv}"
+        return {"through": True, "hole_points": len(mp_holes[0]["points"]), "vol_rel_err": vol_rel}
+    finally:
+        _close_parent_before_child(srv.connection.app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s31_v14_associative_visor_export_mirror_body_and_l4_radius_edit(srv: CATIAMCPServer) -> dict[str, Any]:
+    """Verify v1.4 assoc visor solid-only bbox, mirror_body export, and cold L4 R=80->90 mm edit."""
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s31_"))
+    try:
+        ir_doc = {
+            "schema_version": "crosscad-ir/1.4",
+            "profile_version": "1.4.0",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_sweep_path",
+                    "type": "sketch",
+                    "ref": {"datum": "front"},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{
+                        "kind": "arc_3point",
+                        "x1": 0.08, "y1": 0.0,
+                        "xm": 0.069282032, "ym": 0.04,
+                        "x2": 0.04, "y2": 0.069282032,
+                        "driving_radius": True, "lock_center": True, "lock_angles": True,
+                    }],
+                },
+                {
+                    "id": "sk_sweep_prof",
+                    "type": "sketch",
+                    "ref": {"attach": {"kind": "curve_normal", "curve": "sk_sweep_path", "at": "start"}},
+                    "frame": {"origin": [0.08, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 0.0, -1.0]},
+                    "profile": [{"kind": "arc_3point", "x1": 0.0, "y1": 0.015, "xm": 0.002, "ym": 0.0, "x2": 0.0, "y2": -0.015}],
+                },
+                {"id": "surf_visor", "type": "surface_sweep", "sketch": "sk_sweep_prof", "path": "sk_sweep_path"},
+                {
+                    "id": "sk_surf_trim_plane",
+                    "type": "sketch",
+                    "ref": {"plane": {"origin": [0.0, 0.0, 0.0], "normal": [0.707106781, -0.707106781, 0.0]}},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [0.707106781, 0.707106781, 0.0], "ydir": [0.0, 0.0, 1.0]},
+                    "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.2, "height": 0.2}],
+                },
+                {"id": "surf_trim_plane", "type": "surface_planar", "sketch": "sk_surf_trim_plane"},
+                {
+                    "id": "surf_visor_trim",
+                    "type": "trim_surface",
+                    "surface_bodies": ["surf_visor"],
+                    "trim_tool": "surf_trim_plane",
+                    "keep": True, "keep_or_remove": "keep", "mutual": False,
+                    "pick_points": [[0.07322826, 0.030332138, 0.0]],
+                },
+                {"id": "thicken_1", "type": "thicken", "surface": "surf_visor_trim", "thickness": 0.002, "side": "both"},
+                {
+                    "id": "sk_window_cut",
+                    "type": "sketch",
+                    "ref": {"attach": {"kind": "point_on_curve", "curve": "sk_sweep_path", "at": 0.375, "normal_offset": 0.015}},
+                    "frame": {"origin": [0.087768556, 0.036354926, 0.0], "xdir": [-0.382683432, 0.923879533, 0.0], "ydir": [0.0, 0.0, 1.0]},
+                    "profile": [{"kind": "spline", "closed": True, "points": [0.008, 0.0, 0.005, 0.005, -0.005, 0.005, -0.008, 0.0, -0.005, -0.005, 0.005, -0.005]}],
+                },
+                {"id": "pkt_2", "type": "extrude", "sketch": "sk_window_cut", "operation": "cut", "end": "blind", "reversed": True, "depth": 0.03},
+                {
+                    "id": "sk_arm_boss",
+                    "type": "sketch",
+                    "ref": {"attach": {"kind": "point_on_curve", "curve": "sk_sweep_path", "at": 0.75, "normal_offset": 0.003535534}},
+                    "frame": {"origin": [0.060104076, 0.056568542, 0.0], "xdir": [0.0, 1.0, 0.0], "ydir": [0.0, 0.0, 1.0]},
+                    "profile": [{"kind": "rectangle", "cx": 0.0, "cy": 0.0, "width": 0.004, "height": 0.008}],
+                },
+                {"id": "pad_1", "type": "extrude", "sketch": "sk_arm_boss", "operation": "boss", "end": "blind", "reversed": True, "depth": 0.044, "merge_result": False},
+                {"id": "comb_3", "type": "combine", "main_body": "pkt_2", "tool_bodies": ["pad_1"], "combine_type": "add"},
+                {"id": "mirror_4", "type": "mirror_body", "plane": {"datum": "top"}, "bodies": ["comb_3"], "merge_solids": True},
+            ],
+        }
+        orig_cat = os.path.join(tmp_dir, "GoldenS31.CATPart")
+        exp_ir = os.path.join(tmp_dir, "s31_exported.ir.json")
+        r1 = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": ir_doc, "verify_mode": "final_reload",
+            "model_name": "GoldenS31", "save_path": orig_cat, "keep_open": True,
+        }))
+        assert r1["ok"] is True, r1
+        bb = r1["data"]["verify"]["metrics"]["tight_bbox_mm"]
+        dy_mm = float(bb["max"]["y"]) - float(bb["min"]["y"])
+        assert abs(dy_mm - 118.79394) < 0.05, f"GSD leaked into solid tight_bbox: dy={dy_mm} bb={bb}"
+
+        er = _unwrap(srv._execute_tool("catia_export_ir", {
+            "output_path": exp_ir, "schema_version": "crosscad-ir/1.4", "include_baseline": True,
+        }))
+        assert er["ok"] is True, er
+        ed = er["data"]
+        assert ed["gaps"] == [], ed["gaps"]
+        assert ed["validation"]["ok"] is True, ed["validation"]
+        assert any(n["type"] == "mirror_body" for n in ed["ir"]["nodes"]), ed["ir"]["nodes"]
+        _close_parent_before_child(srv.connection.app)
+
+        # Cold-start L4 edit: sk_sweep_path driving radius 80 -> 90 mm
+        doc_l4 = srv.connection.app.Documents.Open(orig_cat)
+        doc_l4.Activate()
+        insp = _unwrap(srv._execute_tool("catia_inspect_editable_parameters", {"editable_only": True}))
+        assert insp["ok"] is True, insp
+        cands = [
+            p for p in (insp["data"].get("parameters") or [])
+            if p.get("value") is not None and abs(float(p["value"]) - 80.0) < 1e-3
+            and ("半径" in str(p.get("name") or "") or "radius" in str(p.get("name") or "").lower())
+        ]
+        assert len(cands) == 1, f"expected 1 driving radius param=80, got {cands}"
+        ed_res = _unwrap(srv._execute_tool("catia_l4_edit_parameter", {
+            "name": cands[0]["name"],
+            "value": 90.0,
+            "expected_before": 80.0,
+            "before_tol": 1e-3,
+            "verify_reload": True,
+        }))
+        assert ed_res["ok"] is True, ed_res
+
+        doc_chk = srv.connection.app.Documents.Open(orig_cat)
+        try:
+            p2 = doc_chk.Part
+            spa = doc_chk.GetWorkbench("SPAWorkbench")
+            sp_obj = p2.FindObjectByName("surf_visor_trim")
+            a45 = float(spa.GetMeasurable(p2.CreateReferenceFromObject(sp_obj)).Area)
+            assert abs(a45 - 0.0021773687187123187) < 1e-9, f"Pappus mismatch after 80->90mm: {a45}"
+        finally:
+            doc_chk.Close()
+        return {"solid_dy_mm": round(dy_mm, 5), "candidate_count": len(cands), "a45_90_m2": a45}
+    finally:
+        _close_parent_before_child(srv.connection.app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def s32_v14_assembly_with_threaded_part_export_and_roundtrip(srv: CATIAMCPServer) -> dict[str, Any]:
+    """Verify .CATProduct containing Profile 1.4 threaded part auto-promotes & roundtrips."""
+    from pathlib import Path
+
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="catia_golden_s32_"))
+    try:
+        hub_path = os.path.join(tmp_dir, "S32Hub.CATPart")
+        col_path = os.path.join(tmp_dir, "S32Collar.CATPart")
+        asm_path = os.path.join(tmp_dir, "S32Asm.CATProduct")
+        pkg_dir = os.path.join(tmp_dir, "s32_pkg")
+
+        hub_ir = {
+            "schema_version": "crosscad-ir/1.4",
+            "profile_version": "1.4.0",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_f",
+                    "type": "sketch",
+                    "ref": {"datum": "front"},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "radius": 0.025}],
+                },
+                {"id": "pad_f", "type": "extrude", "sketch": "sk_f", "operation": "boss", "end": "blind", "depth": 0.01},
+                {
+                    "id": "sk_s",
+                    "type": "sketch",
+                    "ref": {"datum": "front", "offset": 0.01},
+                    "frame": {"origin": [0.0, 0.0, 0.01], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "radius": 0.01}],
+                },
+                {"id": "pad_s", "type": "extrude", "sketch": "sk_s", "operation": "boss", "end": "blind", "depth": 0.02},
+                {
+                    "id": "h_tap",
+                    "type": "hole",
+                    "diameter": 0.0085,
+                    "point": [0.0, 0.0, 0.03],
+                    "axis": [0.0, 0.0, -1.0],
+                    "depth": 0.014,
+                    "thread": {
+                        "standard": "ISO_METRIC", "designation": "M10x1.5",
+                        "major_diameter": 0.01, "pitch": 0.0015, "handedness": "right", "depth": 0.01,
+                    },
+                },
+                {
+                    "id": "th_ext",
+                    "type": "cosmetic_thread",
+                    "placement": "external",
+                    "face": {"kind": "cylinder", "near": [0.01, 0.0, 0.02], "radius": 0.01},
+                    "start_face": {"kind": "plane", "near": [0.007, 0.0, 0.03], "dir": [0.0, 0.0, 1.0]},
+                    "standard": "ISO_METRIC", "designation": "M20x2",
+                    "major_diameter": 0.02, "pitch": 0.002, "depth": 0.015, "handedness": "right",
+                },
+            ],
+        }
+        col_ir = {
+            "schema_version": "crosscad-ir/1.2",
+            "units": "meters",
+            "extrude_direction_basis": "sketch_frame",
+            "nodes": [
+                {
+                    "id": "sk_c",
+                    "type": "sketch",
+                    "ref": {"datum": "front"},
+                    "frame": {"origin": [0.0, 0.0, 0.0], "xdir": [1.0, 0.0, 0.0], "ydir": [0.0, 1.0, 0.0]},
+                    "profile": [{"kind": "circle", "cx": 0.0, "cy": 0.0, "radius": 0.018}],
+                },
+                {"id": "pad_c", "type": "extrude", "sketch": "sk_c", "operation": "boss", "end": "blind", "depth": 0.008},
+                {
+                    "id": "h_bore",
+                    "type": "hole",
+                    "diameter": 0.02,
+                    "point": [0.0, 0.0, 0.008],
+                    "axis": [0.0, 0.0, -1.0],
+                    "through": True,
+                },
+            ],
+        }
+        r_h = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": hub_ir, "verify_mode": "final_reload", "model_name": "S32Hub", "save_path": hub_path,
+        }))
+        assert r_h["ok"] is True, r_h
+        r_c = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir": col_ir, "verify_mode": "final_reload", "model_name": "S32Collar", "save_path": col_path,
+        }))
+        assert r_c["ok"] is True, r_c
+
+        _unwrap(srv._execute_tool("catia_new_product", {"name": "S32Asm"}))
+        add_h = _unwrap(srv._execute_tool("catia_add_component", {"file_path": hub_path}))
+        add_c = _unwrap(srv._execute_tool("catia_add_component", {"file_path": col_path}))
+        assert add_h["ok"] is True and add_c["ok"] is True, (add_h, add_c)
+        comps = _unwrap(srv._execute_tool("catia_list_components", {}))["data"]["components"]
+        hub_inst, col_inst = comps[0]["name"], comps[1]["name"]
+        mv = _unwrap(srv._execute_tool("catia_move_component", {"component_name": col_inst, "tz": 10.0}))
+        assert mv["ok"] is True, mv
+        c_fix = _unwrap(srv._execute_tool("catia_add_assembly_constraint", {
+            "type": "fix",
+            "element1": {"component": hub_inst, "kind": "component"},
+        }))
+        assert c_fix["ok"] is True, c_fix
+        c_conc = _unwrap(srv._execute_tool("catia_add_assembly_constraint", {
+            "type": "concentric",
+            "element1": {"component": hub_inst, "kind": "axis", "anchor": {"near": [0.0, 0.0, 20.0], "geometry_name": 4, "area_mm2": 1256.64}},
+            "element2": {"component": col_inst, "kind": "axis", "anchor": {"near": [0.0, 0.0, 4.0], "geometry_name": 4, "area_mm2": 502.65}},
+        }))
+        assert c_conc["ok"] is True, c_conc
+        c_cnt = _unwrap(srv._execute_tool("catia_add_assembly_constraint", {
+            "type": "contact",
+            "element1": {"component": hub_inst, "kind": "face", "anchor": {"near": [0.0, 0.0, 10.0], "dir": [0.0, 0.0, 1.0], "geometry_name": 7}},
+            "element2": {"component": col_inst, "kind": "face", "anchor": {"near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, -1.0], "geometry_name": 7}},
+        }))
+        assert c_cnt["ok"] is True, c_cnt
+        srv.connection.app.ActiveDocument.SaveAs(asm_path)
+        orig_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        ov = float(orig_in["volume_mm3"])
+
+        er = _unwrap(srv._execute_tool("catia_export_ir", {
+            "output_path": pkg_dir, "format": "package", "schema_version": "crosscad-ir/1.4", "include_baseline": True,
+        }))
+        assert er["ok"] is True, er
+        ed = er["data"]
+        assert ed["gaps"] == [], ed["gaps"]
+        manifest = json.loads((Path(pkg_dir) / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["schema_version"] == "crosscad-ir/1.4", manifest
+        part_ir_texts = [p.read_text(encoding="utf-8") for p in sorted((Path(pkg_dir) / "parts").glob("*.ir.json"))]
+        assert any('"cosmetic_thread"' in t and '"thread"' in t for t in part_ir_texts)
+        _close_parent_before_child(srv.connection.app)
+
+        rt_res = _unwrap(srv._execute_tool("catia_execute_ir", {
+            "ir_file": str(Path(pkg_dir) / manifest["entry"]),
+            "verify_mode": "final_reload",
+            "model_name": "S32Asm_RT",
+            "save_path": os.path.join(tmp_dir, "S32Asm_RT.CATProduct"),
+            "keep_open": True,
+        }))
+        assert rt_res["ok"] is True, rt_res
+        rt_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
+        rv = float(rt_in["volume_mm3"])
+        vol_rel = abs(rv - ov) / ov
+        assert vol_rel < 1e-6, f"vol_rel={vol_rel} ov={ov} rv={rv}"
+        return {"manifest_schema": manifest["schema_version"], "parts": len(part_ir_texts), "vol_rel_err": vol_rel}
+    finally:
+        _close_parent_before_child(srv.connection.app)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _close_parent_before_child(app: Any) -> None:
     """Close CATIA documents parent-first (active .CATProduct, then ascending .CATProduct, then .CATPart)."""
     for _ in range(64):
@@ -1834,6 +2339,10 @@ SCENARIOS: list[tuple[str, Callable[[CATIAMCPServer], dict[str, Any]]]] = [
     ("26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip", s26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip),
     ("27_surface_sweep_trim_thicken_mirror_body_roundtrip", s27_surface_sweep_trim_thicken_mirror_body_roundtrip),
     ("28_gsd_3d_associative_sweep_pappus_update", s28_gsd_3d_associative_sweep_pappus_update),
+    ("29_v14_multiaxis_threaded_hole_and_external_thread_roundtrip", s29_v14_multiaxis_threaded_hole_and_external_thread_roundtrip),
+    ("30_v14_through_cosmetic_thread_and_hole_user_pattern_export", s30_v14_through_cosmetic_thread_and_hole_user_pattern_export),
+    ("31_v14_associative_visor_export_mirror_body_and_l4_radius_edit", s31_v14_associative_visor_export_mirror_body_and_l4_radius_edit),
+    ("32_v14_assembly_with_threaded_part_export_and_roundtrip", s32_v14_assembly_with_threaded_part_export_and_roundtrip),
 ]
 
 

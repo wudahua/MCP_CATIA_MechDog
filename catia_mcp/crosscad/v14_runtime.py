@@ -330,6 +330,22 @@ def exec_cosmetic_thread(
             stage="validate",
         )
 
+    if depth_mm is None and bool(args.get("through", False)):
+        faces_raw = pd._list_faces()
+        faces_payload = (
+            faces_raw["data"]
+            if isinstance(faces_raw, dict) and "ok" in faces_raw and isinstance(faces_raw.get("data"), dict)
+            else faces_raw
+        )
+        faces = faces_payload.get("faces") if isinstance(faces_payload, dict) else faces_payload
+        bounds = resolve_through_thread_bounds(
+            faces if isinstance(faces, list) else [],
+            lat_meta,
+            face_anchor.get("near_mm") or [0.0, 0.0, 0.0],
+        )
+        if bounds is not None:
+            depth_mm = bounds[1]
+
     if depth_mm is None:
         if lat_meta.get("length_mm"):
             depth_mm = float(lat_meta["length_mm"])

@@ -75,7 +75,7 @@ CONSTRUCTION_MARKERS = ("Wire", "Border")
 
 FACE_INFO_SCRIPT = (
     "Public Function face_info(doc, ref)\n"
-    "    Dim spa, m, c(2), p(8), out(14), i\n"
+    "    Dim spa, m, c(2), p(8), out(15), i\n"
     '    Set spa = doc.GetWorkbench("SPAWorkbench")\n'
     "    Set m = spa.GetMeasurable(ref)\n"
     "    out(0) = m.Area\n"
@@ -85,8 +85,16 @@ FACE_INFO_SCRIPT = (
     "    out(3) = c(2)\n"
     "    out(4) = -1\n"
     "    out(14) = 0\n"
+    "    out(15) = -1\n"
     "    On Error Resume Next\n"
     "    out(4) = m.GeometryName\n"
+    "    If out(4) = 4 Then\n"
+    "        Err.Clear\n"
+    "        out(15) = m.Radius\n"
+    "        If Err.Number <> 0 Then\n"
+    "            out(15) = -1\n"
+    "        End If\n"
+    "    End If\n"
     "    If out(4) = 7 Then\n"
     "        Err.Clear\n"
     "        m.GetPlane p\n"
@@ -480,6 +488,8 @@ def _enumerate_part_faces(app: Any, part_doc: Any) -> list[dict[str, Any]]:
                 if pn is not None:
                     face_rec["plane_origin_mm"] = [ox, oy, oz]
                     face_rec["plane_normal"] = [pn[0], pn[1], pn[2]]
+            if len(info) >= 16 and float(info[15]) > 0.0:
+                face_rec["radius_mm"] = float(info[15])
             faces.append(face_rec)
     finally:
         try:
@@ -513,6 +523,9 @@ def match_face_anchor(
 
     want_area = anchor.get("area_mm2")
     want_area_val = float(want_area) if want_area is not None else None
+    want_radius = anchor.get("radius_mm")
+    want_radius_val = float(want_radius) if want_radius is not None else None
+    radius_tol_mm = float(anchor.get("radius_tol_mm", 0.5))
     want_geom = anchor.get("geometry_name")
     if want_geom is None and require_cylinder:
         want_geom = 4
@@ -567,8 +580,15 @@ def match_face_anchor(
                 continue
             area_score = rel * 10.0
 
+        radius_score = 0.0
+        if want_radius_val is not None and f.get("radius_mm") is not None:
+            r_diff = abs(float(f["radius_mm"]) - want_radius_val)
+            if r_diff > radius_tol_mm:
+                continue
+            radius_score = r_diff * 5.0
+
         base_dist = (plane_dist + 1e-3 * dist) if on_plane_fallback else dist
-        scored.append((base_dist + area_score, f))
+        scored.append((base_dist + area_score + radius_score, f))
 
     if not scored:
         raise CodedError(

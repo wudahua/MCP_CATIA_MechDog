@@ -72,6 +72,9 @@ def _capture_golden_irs() -> list[tuple[str, dict]]:
         ("s25", gs.s25_nested_subasm_6dof_probe_and_l4_edit),
         ("s26", gs.s26_rect_pattern_neg_dir_and_tangent_chamfer_roundtrip),
         ("s27", gs.s27_surface_sweep_trim_thicken_mirror_body_roundtrip),
+        ("s29", gs.s29_v14_multiaxis_threaded_hole_and_external_thread_roundtrip),
+        ("s30", gs.s30_v14_through_cosmetic_thread_and_hole_user_pattern_export),
+        ("s31", gs.s31_v14_associative_visor_export_mirror_body_and_l4_radius_edit),
     ):
         srv = types.SimpleNamespace(connection=_FakeConn(), _execute_tool=_intercept(label))
         with pytest.raises(_CaptureStop):
@@ -82,8 +85,8 @@ def _capture_golden_irs() -> list[tuple[str, dict]]:
 def test_all_embedded_golden_suite_irs_validate_and_compile() -> None:
     captured = _capture_golden_irs()
     labels = [lbl for lbl, _ in captured]
-    # s19 (block, sub, top) + s20 + s24 + s25 (block, sub, top) + s26 + s27 = 10 IR payloads
-    assert len(captured) == 10, f"Expected 10 captured IRs, got {labels}"
+    # s19 (3) + s20 + s24 + s25 (3) + s26 + s27 + s29 + s30 + s31 = 13 IR payloads
+    assert len(captured) == 13, f"Expected 13 captured IRs, got {labels}"
     for label, ir_doc in captured:
         rep = cx_validate(ir_doc)
         assert rep.ok is True and rep.errors == [], f"{label} validate failed: {rep.errors}"
