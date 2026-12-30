@@ -23,6 +23,7 @@ BATCH1_NODE_TYPES = frozenset({
     "loft",
     "rib",
     "draft",
+    "cosmetic_thread",
     "linear_pattern",
     "circular_pattern",
     "mirror",

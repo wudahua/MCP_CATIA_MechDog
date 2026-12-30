@@ -13,6 +13,7 @@ from catia_mcp.crosscad.lowering import (
     lower_circular_pattern,
     lower_combine,
     lower_component,
+    lower_cosmetic_thread,
     lower_draft,
     lower_extrude,
     lower_fillet,
@@ -56,6 +57,7 @@ _LOWERERS = {
     "loft": lower_loft,
     "rib": lower_rib,
     "draft": lower_draft,
+    "cosmetic_thread": lower_cosmetic_thread,
     "linear_pattern": lower_linear_pattern,
     "circular_pattern": lower_circular_pattern,
     "mirror": lower_mirror,
@@ -111,7 +113,7 @@ def _sketch_seed_center_world_mm(sk_node: dict[str, Any] | None) -> tuple[float,
 
 
 def _arc_3point_gsd_spec(sk_node: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Extract canonical GSD 3D arc parameters if ``sk_node`` has one ``arc_3point``."""
+    """Extract canonical GSD 3D arc parameters if ``sk_node`` has one ``arc_3point`` or ``arc``."""
     import math as _math
 
     if not isinstance(sk_node, dict):
@@ -120,15 +122,13 @@ def _arc_3point_gsd_spec(sk_node: dict[str, Any] | None) -> dict[str, Any] | Non
     if len(prof) != 1 or not isinstance(prof[0], dict):
         return None
     ent = prof[0]
-    if str(ent.get("kind") or "").lower() != "arc_3point":
+    ekind = str(ent.get("kind") or "").lower()
+    if ekind not in ("arc_3point", "arc"):
         return None
     frame = sk_node.get("frame")
     if not isinstance(frame, dict):
         return None
     try:
-        x1, y1 = m_to_mm(float(ent["x1"])), m_to_mm(float(ent["y1"]))
-        xm, ym = m_to_mm(float(ent["xm"])), m_to_mm(float(ent["ym"]))
-        x2, y2 = m_to_mm(float(ent["x2"])), m_to_mm(float(ent["y2"]))
         org = [m_to_mm(float(c)) for c in frame["origin"]]
         u = [float(c) for c in frame["xdir"]]
         v = [float(c) for c in frame["ydir"]]
@@ -145,6 +145,44 @@ def _arc_3point_gsd_spec(sk_node: dict[str, Any] | None) -> dict[str, Any] | Non
     elif abs(ny) > 0.9999:
         plane = "zx"
     if plane is None:
+        return None
+
+    driving = bool(ent.get("driving_radius", False))
+    if ekind == "arc":
+        try:
+            cx, cy = m_to_mm(float(ent["cx"])), m_to_mm(float(ent["cy"]))
+            x1, y1 = m_to_mm(float(ent["x1"])), m_to_mm(float(ent["y1"]))
+            x2, y2 = m_to_mm(float(ent["x2"])), m_to_mm(float(ent["y2"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+        dir_val = int(ent.get("dir", 1))
+        r_mm = _math.hypot(x1 - cx, y1 - cy)
+        a1 = _math.degrees(_math.atan2(y1 - cy, x1 - cx))
+        a2 = _math.degrees(_math.atan2(y2 - cy, x2 - cx))
+        if dir_val >= 0:
+            span = (a2 - a1) % 360.0
+            start_deg, end_deg = a1, a1 + span
+            reversed_flag = False
+        else:
+            span = (a1 - a2) % 360.0
+            start_deg, end_deg = a2, a2 + span
+            reversed_flag = True
+        center_world = [round(org[i] + cx * u[i] + cy * v[i], 6) for i in range(3)]
+        return {
+            "center": center_world,
+            "support_plane": plane,
+            "radius": round(r_mm, 6),
+            "start_angle": round(start_deg, 6),
+            "end_angle": round(end_deg, 6),
+            "reversed": reversed_flag,
+            "driving_radius": driving,
+        }
+
+    try:
+        x1, y1 = m_to_mm(float(ent["x1"])), m_to_mm(float(ent["y1"]))
+        xm, ym = m_to_mm(float(ent["xm"])), m_to_mm(float(ent["ym"]))
+        x2, y2 = m_to_mm(float(ent["x2"])), m_to_mm(float(ent["y2"]))
+    except (KeyError, TypeError, ValueError):
         return None
     d = 2.0 * (x1 * (ym - y2) + xm * (y2 - y1) + x2 * (y1 - ym))
     if abs(d) <= 1e-9:
@@ -164,14 +202,18 @@ def _arc_3point_gsd_spec(sk_node: dict[str, Any] | None) -> dict[str, Any] | Non
     mid_ccw = (am - a1) % 360.0
     if 0.0 < mid_ccw < span_ccw:
         start_deg, end_deg = a1, a1 + span_ccw
+        reversed_flag = False
     else:
         start_deg, end_deg = a2, a2 + ((a1 - a2) % 360.0)
+        reversed_flag = True
     return {
         "center": center_world,
         "support_plane": plane,
         "radius": round(r_mm, 6),
         "start_angle": round(start_deg, 6),
         "end_angle": round(end_deg, 6),
+        "reversed": reversed_flag,
+        "driving_radius": driving,
     }
 
 
@@ -239,8 +281,11 @@ def compile_ir_to_plan(
     sketch_z_binds: dict[str, str] = {}
     hole_z_binds: dict[str, str] = {}
     blind_boss_pads: list[tuple[str, float]] = []
-    # Associative circular surface_sweep detection (AddNewCircleCtrRadWithAngles + AddNewSweepCircle Mode=6)
+    # Associative circular surface_sweep & Profile 1.4 driving_radius / ref.attach detection
     gsd_arc_paths: dict[str, dict[str, Any]] = {}
+    driving_arc_sketches: dict[str, dict[str, Any]] = {}
+    assoc_curve_meta: dict[str, dict[str, Any]] = {}
+    assoc_wire_sketches: set[str] = set()
     fused_sec_sketches: set[str] = set()
     circ_sweep_radius_mm: dict[str, float] = {}
     sketch_ref_counts: dict[str, int] = {}
@@ -255,6 +300,10 @@ def compile_ir_to_plan(
             node_by_id[nid] = n
         if ntype == "sketch" and nid:
             ctx["sketch_nodes"][nid] = n
+            arc_cand = _arc_3point_gsd_spec(n)
+            if arc_cand is not None and arc_cand.get("driving_radius"):
+                driving_arc_sketches[nid] = arc_cand
+                assoc_curve_meta[nid] = {"reversed": bool(arc_cand.get("reversed", False))}
         elif ntype == "surface_offset" and n.get("surface"):
             ctx["bounded_planar_surfaces"].add(str(n["surface"]))
         elif ntype == "combine":
@@ -290,6 +339,7 @@ def compile_ir_to_plan(
             and sketch_ref_counts.get(s_id, 0) == 1
         ):
             gsd_arc_paths[p_id] = arc_spec
+            assoc_curve_meta[p_id] = {"reversed": bool(arc_spec.get("reversed", False))}
             fused_sec_sketches.add(s_id)
             circ_sweep_radius_mm[nid] = r_sec
 
@@ -508,20 +558,35 @@ def compile_ir_to_plan(
                         prev_type = ntype
                         continue
 
-        if ntype == "sketch" and nid in gsd_arc_paths:
-            arc_spec = gsd_arc_paths[nid]
+        if ntype == "sketch" and (nid in gsd_arc_paths or nid in driving_arc_sketches):
+            arc_spec = gsd_arc_paths.get(nid) or driving_arc_sketches[nid]
+            gsd_args = {
+                "center": arc_spec["center"],
+                "support_plane": arc_spec["support_plane"],
+                "radius": arc_spec["radius"],
+                "start_angle": arc_spec["start_angle"],
+                "end_angle": arc_spec["end_angle"],
+                "name": nid,
+            }
             steps.append({
                 "id": nid,
                 "node_id": nid,
                 "tool": "catia_gsd_circle",
-                "args": {**arc_spec, "name": nid},
+                "args": gsd_args,
                 "expect": {},
             })
+            ctx["sketch_frames"][nid] = node.get("frame")
+            ctx["sketch_datum_hints"][nid] = (node.get("ref") or {}).get("datum")
+            ctx.setdefault("sketch_offsets", {})[nid] = (node.get("ref") or {}).get("offset")
             ctx["warnings"].append({
-                "code": "FEATURE_SUBSTITUTION_ARC_SKETCH_TO_GSD_CIRCLE",
+                "code": (
+                    "FEATURE_SUBSTITUTION_DRIVING_ARC_TO_GSD_CIRCLE"
+                    if nid in driving_arc_sketches
+                    else "FEATURE_SUBSTITUTION_ARC_SKETCH_TO_GSD_CIRCLE"
+                ),
                 "node_id": nid,
                 "message": (
-                    f"Lowered circular sweep path sketch '{nid}' to associative "
+                    f"Lowered driving arc sketch '{nid}' to associative "
                     f"catia_gsd_circle (R={arc_spec['radius']} mm, "
                     f"{arc_spec['start_angle']}..{arc_spec['end_angle']} deg)."
                 ),
@@ -531,6 +596,39 @@ def compile_ir_to_plan(
             continue
         if ntype == "sketch" and nid in fused_sec_sketches:
             compat.append({"node_id": nid, "type": ntype, "status": "fused_circular_sweep", "step_count": 0})
+            prev_type = ntype
+            continue
+        if ntype == "sketch" and isinstance((node.get("ref") or {}).get("attach"), dict):
+            attach = dict(node["ref"]["attach"])
+            curve_id = str(attach.get("curve") or "")
+            frame = node.get("frame") or {}
+            profile = node.get("profile") or []
+            steps.append({
+                "id": nid,
+                "node_id": nid,
+                "tool": "_catia_assoc_attached_profile",
+                "args": {
+                    "name": nid,
+                    "attach": attach,
+                    "frame": frame,
+                    "profile": profile,
+                    "curve_reversed": bool((assoc_curve_meta.get(curve_id) or {}).get("reversed", False)),
+                },
+                "expect": {},
+            })
+            assoc_wire_sketches.add(nid)
+            ctx["sketch_frames"][nid] = frame
+            ctx["sketch_datum_hints"][nid] = None
+            ctx.setdefault("sketch_offsets", {})[nid] = None
+            ctx["warnings"].append({
+                "code": "FEATURE_SUBSTITUTION_ATTACHED_SKETCH_TO_GSD_WIRE",
+                "node_id": nid,
+                "message": (
+                    f"Lowered attached sketch '{nid}' (kind={attach.get('kind')}, "
+                    f"curve={curve_id}, at={attach.get('at')}) to associative GSD wireframe."
+                ),
+            })
+            compat.append({"node_id": nid, "type": ntype, "status": "compiled_associative", "step_count": 1})
             prev_type = ntype
             continue
         if ntype == "surface_sweep" and nid in circ_sweep_radius_mm:
@@ -556,6 +654,34 @@ def compile_ir_to_plan(
             continue
 
         lowered = fn(target_node, ctx)
+        if ntype == "extrude" and str(node.get("sketch") or "") in assoc_wire_sketches:
+            sk_id = str(node["sketch"])
+            rewritten_ext: list[dict[str, Any]] = []
+            for st in lowered:
+                st_tool = st.get("tool")
+                if st_tool in ("catia_pad", "catia_pocket"):
+                    st_args = dict(st.get("args") or {})
+                    st_expect = dict(st.get("expect") or {})
+                    new_args: dict[str, Any] = {
+                        "profile_name": sk_id,
+                        "world_dir": st_expect.get("world_extrude_dir") or [0.0, 0.0, 1.0],
+                    }
+                    if st_tool == "catia_pad":
+                        if st_args.get("height") is not None:
+                            new_args["height"] = float(st_args["height"])
+                        if st_args.get("symmetric"):
+                            new_args["symmetric"] = True
+                        new_tool = "_catia_pad_from_ref"
+                    else:
+                        if st_args.get("depth") is not None:
+                            new_args["depth"] = float(st_args["depth"])
+                        if st_args.get("through_all"):
+                            new_args["through_all"] = True
+                        new_tool = "_catia_pocket_from_ref"
+                    rewritten_ext.append({**st, "tool": new_tool, "args": new_args})
+                else:
+                    rewritten_ext.append(st)
+            lowered = rewritten_ext
         if ntype == "sketch" and lowered:
             if nid in sketch_z_binds:
                 lowered[0].setdefault("expect", {})["bind_z_to_pad"] = sketch_z_binds[nid]

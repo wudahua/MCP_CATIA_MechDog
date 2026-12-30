@@ -937,7 +937,12 @@ def execute_ir(
 
         for step in plan.steps:
             resolved_args = _resolve_node_refs(dict(step["args"]), node_features)
-            res = _invoke_tool(tool_router, step["tool"], resolved_args)
+            if str(step["tool"]).startswith("_catia_"):
+                from catia_mcp.crosscad.v14_runtime import dispatch_internal_step
+
+                res = dispatch_internal_step(conn, part, tool_router, step["tool"], resolved_args)
+            else:
+                res = _invoke_tool(tool_router, step["tool"], resolved_args)
             if not res.get("ok", True):
                 err_code = str(res.get("code") or "EXECUTION_ERROR")
                 err_msg = str(res.get("message") or f"Step '{step['id']}' failed")

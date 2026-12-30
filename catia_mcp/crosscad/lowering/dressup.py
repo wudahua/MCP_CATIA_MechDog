@@ -162,3 +162,42 @@ def lower_draft(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any
             args["neutral_face"] = sel_n
 
     return [{"id": nid, "node_id": nid, "tool": "catia_draft", "args": args, "expect": {}}]
+
+
+def lower_cosmetic_thread(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Profile 1.4 ``cosmetic_thread`` (Node #40, RFC-003 P0-A2) to ``_catia_cosmetic_thread``."""
+    nid = str(node["id"])
+    face_raw = node.get("face") or {}
+    face_args: dict[str, Any] = {"kind": str(face_raw.get("kind") or "cylinder")}
+    if isinstance(face_raw.get("near"), (list, tuple)) and len(face_raw["near"]) == 3:
+        face_args["near_mm"] = vec_m_to_mm(face_raw["near"])
+    if face_raw.get("radius") is not None:
+        face_args["radius_mm"] = m_to_mm(float(face_raw["radius"]))
+    if isinstance(face_raw.get("dir"), (list, tuple)) and len(face_raw["dir"]) == 3:
+        face_args["dir"] = [float(c) for c in face_raw["dir"]]
+
+    args: dict[str, Any] = {
+        "placement": str(node.get("placement") or "external").strip().lower(),
+        "face": face_args,
+        "designation": str(node.get("designation") or ""),
+        "major_diameter_mm": m_to_mm(float(node["major_diameter"])),
+        "pitch_mm": m_to_mm(float(node["pitch"])),
+        "through": bool(node.get("through", False)),
+        "standard": str(node.get("standard") or "NoStandard"),
+        "handedness": str(node.get("handedness") or "right").strip().lower(),
+    }
+    if node.get("minor_diameter") is not None:
+        args["minor_diameter_mm"] = m_to_mm(float(node["minor_diameter"]))
+    if node.get("depth") is not None:
+        args["depth_mm"] = m_to_mm(float(node["depth"]))
+
+    sf_raw = node.get("start_face")
+    if isinstance(sf_raw, dict):
+        sf_args: dict[str, Any] = {"kind": str(sf_raw.get("kind") or "plane")}
+        if isinstance(sf_raw.get("near"), (list, tuple)) and len(sf_raw["near"]) == 3:
+            sf_args["near_mm"] = vec_m_to_mm(sf_raw["near"])
+        if isinstance(sf_raw.get("dir"), (list, tuple)) and len(sf_raw["dir"]) == 3:
+            sf_args["dir"] = [float(c) for c in sf_raw["dir"]]
+        args["start_face"] = sf_args
+
+    return [{"id": nid, "node_id": nid, "tool": "_catia_cosmetic_thread", "args": args, "expect": {}}]

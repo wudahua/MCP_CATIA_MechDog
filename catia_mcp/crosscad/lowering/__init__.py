@@ -7,6 +7,7 @@ from catia_mcp.crosscad.lowering.assembly import lower_component, lower_mate
 from catia_mcp.crosscad.lowering.combine import lower_combine
 from catia_mcp.crosscad.lowering.dressup import (
     lower_chamfer,
+    lower_cosmetic_thread,
     lower_draft,
     lower_fillet,
     lower_shell,
@@ -41,6 +42,7 @@ __all__ = [
     "lower_circular_pattern",
     "lower_combine",
     "lower_component",
+    "lower_cosmetic_thread",
     "lower_draft",
     "lower_extrude",
     "lower_fillet",
