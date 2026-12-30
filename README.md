@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.19.0
+# MCP_CATIA_MechDog 1.20.0
 
-![version](https://img.shields.io/badge/version-1.19.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.20.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.19.0**（2026-12-30 MINOR，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥3,000 行单文件**）：正式升锁 **`CrossCAD-IR v1.4.0`**（Profile 1.4.0 frozen，40 节点），补齐 `server_info` 动态能力声明 `profiles_supported: ["1.4","1.3","1.2","1.1","1.0"]` 与 **`crosscad-ir/1.4` 双向导出/消费闭环**（`hole.thread`、`cosmetic_thread`、`hole.points[]`、`driving_radius`、`sketch.ref.attach`、`mirror_body`、`tight_bbox` 隐藏 GSD、`catia_hole` 自动反向重试），并包含 GSD 拆分重构、黄金回归 28 场景与原生建模示例 13–15（风力仿生兽机构、液压缸、运动镜框）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.19.0)
+当前正式版 **1.20.0**（2026-12-30 MINOR，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥2,900 行单文件**）：保持锁定 **`CrossCAD-IR v1.4.0`**（Profile 1.4.0 frozen，40 节点），强化复杂工程零件逆向导出闭环（`sketch.CenterLine` 排除与真实 `revolve.axis` 读取、非 45° `chamfer.angle` 与双距 `chamfer.distance2` 导出、`Pad`/`Pocket` 双侧 `SecondLimit` 等距/反向/非对称 GAP 处理、`catia_pocket` 对 `symmetric=true` 双半侧求值），4 套真实复杂工程零件零手改往返全部实机 `PASS_CORE_STRICT`；同时合入 `v1.4` 装饰螺纹 `start_face`/`through: true` 导出与运行强化、装配 `schema_version` 自动升档、同轴 `faceAnchor.radius` 消歧、`visibility.py` 拆分重构与黄金回归 **32 场景**。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.20.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

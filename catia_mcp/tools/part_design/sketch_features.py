@@ -1564,11 +1564,10 @@ class PartDesignSketchFeaturesMixin:
         auto_flip = bool(args.get("auto_flip", True))
         flipped = False
         single_sided = False
-        if auto_flip and took is False and symmetric:
-            # A mid-plane cut where one half is air: the primary side removed
-            # nothing, but the other side has material. Honor the half that
-            # exists and say so - failing the whole feature (which is what
-            # happened to the reporter) leaves a 2-feature hole to patch by hand.
+        if took is False and symmetric:
+            # A mid-plane cut explicitly requests BOTH sides of the sketch
+            # plane. Checking the opposite half when the primary half cuts air
+            # honors the requested symmetric extent even with auto_flip=False.
             pocket.DirectionOrientation = 0 if reverse else 1
             retry_error = self._update_placed(part, pocket, insert)
             after, retook = self._settle(part, body, before, expect="subtract")
@@ -1577,6 +1576,13 @@ class PartDesignSketchFeaturesMixin:
                 took = True
                 single_sided = True
                 update_error = retry_error
+            else:
+                # Air on both sides: restore the requested orientation before
+                # rolling back so failure diagnostics stay deterministic.
+                pocket.DirectionOrientation = 1 if reverse else 0
+                self._update_placed(part, pocket, insert)
+                after = self._body_volume_mm3(part, body)
+                took = False
         if auto_flip:
             if took is False and not symmetric and not reverse:
                 # Nothing was removed on the side that was asked for. `direction:

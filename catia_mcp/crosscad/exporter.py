@@ -122,6 +122,40 @@ _VB_EXPORT_HELPERS = (
     "    dom.GetPullingDirection d\n"
     "    cx_draft_pull = d\n"
     "End Function\n"
+    "Public Function cx_is_centerline(sk, g)\n"
+    "    On Error Resume Next\n"
+    "    Dim cl\n"
+    "    Set cl = Nothing\n"
+    "    Set cl = sk.CenterLine\n"
+    "    If Err.Number <> 0 Or cl Is Nothing Then\n"
+    "        Err.Clear\n"
+    "        cx_is_centerline = False\n"
+    "    ElseIf cl Is g Then\n"
+    "        cx_is_centerline = True\n"
+    "    Else\n"
+    "        cx_is_centerline = (Len(cl.Name) > 0 And cl.Name = g.Name)\n"
+    "    End If\n"
+    "End Function\n"
+    "Public Function cx_centerline_pts(sk)\n"
+    "    On Error Resume Next\n"
+    "    Dim cl, p1(1), p2(1), out(3)\n"
+    "    Set cl = Nothing\n"
+    "    Set cl = sk.CenterLine\n"
+    "    If Err.Number <> 0 Or cl Is Nothing Then\n"
+    "        Err.Clear\n"
+    "        cx_centerline_pts = Array()\n"
+    "        Exit Function\n"
+    "    End If\n"
+    "    cl.StartPoint.GetCoordinates p1\n"
+    "    cl.EndPoint.GetCoordinates p2\n"
+    "    If Err.Number <> 0 Then\n"
+    "        Err.Clear\n"
+    "        cx_centerline_pts = Array()\n"
+    "        Exit Function\n"
+    "    End If\n"
+    "    out(0) = p1(0): out(1) = p1(1): out(2) = p2(0): out(3) = p2(1)\n"
+    "    cx_centerline_pts = out\n"
+    "End Function\n"
 )
 
 
@@ -472,6 +506,52 @@ def _vb_eval(app: Any, fn: str, args: list[Any]) -> Any:
     return app.SystemService.Evaluate(_VB_EXPORT_HELPERS, 0, fn, args)
 
 
+def _is_sketch_centerline(app: Any, sketch: Any, geom: Any) -> bool:
+    """Return True when ``geom`` is ``sketch.CenterLine`` (revolution axis, not profile)."""
+    try:
+        return bool(_vb_eval(app, "cx_is_centerline", [sketch, geom]))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        cl = getattr(sketch, "CenterLine", None)
+        if cl is None:
+            return False
+        if geom is cl:
+            return True
+        cl_name = str(getattr(cl, "Name", "") or "")
+        g_name = str(getattr(geom, "Name", "") or "")
+        return bool(cl_name and g_name and cl_name == g_name)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _read_sketch_centerline_axis_m(app: Any, sketch: Any) -> dict[str, float] | None:
+    """Read ``sketch.CenterLine`` endpoints as a 2D axis dict in meters, or None."""
+    pts: list[float] | None = None
+    try:
+        raw = _vb_eval(app, "cx_centerline_pts", [sketch])
+        if raw is not None and len(raw) >= 4:
+            pts = [float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3])]
+    except Exception:  # noqa: BLE001
+        pts = None
+    if pts is None:
+        try:
+            cl = getattr(sketch, "CenterLine", None)
+            if cl is not None:
+                sp = [float(x) for x in _vb_eval(app, "cx_pt2d", [cl.StartPoint])]
+                ep = [float(x) for x in _vb_eval(app, "cx_pt2d", [cl.EndPoint])]
+                if len(sp) >= 2 and len(ep) >= 2:
+                    pts = [sp[0], sp[1], ep[0], ep[1]]
+        except Exception:  # noqa: BLE001
+            pts = None
+    if not pts:
+        return None
+    x1, y1, x2, y2 = (_round_m(mm_to_m(v)) for v in pts)
+    if math.hypot(x2 - x1, y2 - y1) <= 1e-9:
+        return None
+    return {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+
+
 def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Extract 2D profile entities from ``sketch.GeometricElements`` via CATScript."""
     warnings: list[dict[str, Any]] = []
@@ -492,6 +572,8 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
         except Exception:  # noqa: BLE001
             pass
         if gtn == "Line2D":
+            if _is_sketch_centerline(app, sketch, g):
+                continue
             try:
                 sp = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.StartPoint])]
                 ep = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.EndPoint])]
@@ -841,7 +923,38 @@ def _export_body_shapes(
             is_sym = bool(getattr(sh, "IsSymmetric", False))
             dir_ori = int(getattr(sh, "DirectionOrientation", 0))
             reversed_flag = (from_ref_reversed if from_ref_reversed is not None else (dir_ori != 0))
-            if is_sym:
+            sl_mode = 0
+            dim2_mm = 0.0
+            try:
+                sl = getattr(sh, "SecondLimit", None)
+                if sl is not None:
+                    sl_mode = int(sl.LimitMode)
+                    if sl_mode == 0:
+                        dim2_mm = float(sl.Dimension.Value)
+            except Exception:  # noqa: BLE001
+                sl_mode = 0
+                dim2_mm = 0.0
+            override_depth_mm: float | None = None
+            if not is_sym and limit_mode == 0 and sl_mode == 0 and dim2_mm > 1e-6:
+                dim1_mm = float(fl.Dimension.Value)
+                if dim1_mm > 1e-6 and abs(dim1_mm - dim2_mm) <= 1e-4:
+                    end = "mid_plane"
+                    override_depth_mm = dim1_mm + dim2_mm
+                elif dim1_mm <= 1e-6:
+                    end = "blind"
+                    reversed_flag = not reversed_flag
+                    override_depth_mm = dim2_mm
+                else:
+                    gaps.append({
+                        "code": "EXTRUDE_ASYMMETRIC_SECOND_LIMIT",
+                        "feature": sh_name,
+                        "message": (
+                            f"Asymmetric two-sided extrude (FirstLimit={dim1_mm:.4f} mm, "
+                            f"SecondLimit={dim2_mm:.4f} mm) is not exported as single-depth blind."
+                        ),
+                    })
+                    continue
+            elif is_sym:
                 end = "mid_plane"
             elif limit_mode == 2:
                 end = "through_all"
@@ -857,8 +970,11 @@ def _export_body_shapes(
                 "reversed": reversed_flag,
             }
             if end in ("blind", "mid_plane"):
-                dim_mm = float(fl.Dimension.Value)
-                ext_node["depth"] = _round_m(mm_to_m(dim_mm * (2.0 if is_sym else 1.0)))
+                if override_depth_mm is not None:
+                    ext_node["depth"] = _round_m(mm_to_m(override_depth_mm))
+                else:
+                    dim_mm = float(fl.Dimension.Value)
+                    ext_node["depth"] = _round_m(mm_to_m(dim_mm * (2.0 if is_sym else 1.0)))
             if is_tool_body:
                 ext_node["merge_result"] = False
             nodes.append(ext_node)
@@ -906,6 +1022,24 @@ def _export_body_shapes(
                 "distance": _round_m(mm_to_m(len1_mm)),
                 "edges": anchors,
             }
+            try:
+                ch_mode = int(getattr(sh, "Mode", 1))
+            except Exception:  # noqa: BLE001
+                ch_mode = 1
+            if ch_mode == 0:  # catTwoLengthChamfer (catLengthLength)
+                try:
+                    len2_mm = float(sh.Length2.Value)
+                    if len2_mm > 0.0 and abs(len2_mm - len1_mm) > 1e-6:
+                        ch_node["distance2"] = _round_m(mm_to_m(len2_mm))
+                except Exception:  # noqa: BLE001
+                    pass
+            else:  # catLengthAngleChamfer (mode == 1)
+                try:
+                    ang_deg = float(sh.Angle.Value)
+                    if 0.0 < ang_deg < 90.0 and abs(ang_deg - 45.0) > 1e-6:
+                        ch_node["angle"] = round(deg_to_rad(ang_deg), 9)
+                except Exception:  # noqa: BLE001
+                    pass
             try:
                 if int(sh.Propagation) == 0:  # catTangencyChamfer (PartTypeLib.tlb: 0=tangency, 1=minimal)
                     ch_node["propagate_tangent"] = True
@@ -960,13 +1094,15 @@ def _export_body_shapes(
                     })
                     continue
                 angle_deg = float(sh.FirstAngle.Value)
-                axis_dict = {"x1": 0.0, "y1": 0.0, "x2": 0.05, "y2": 0.0}
-                try:
-                    ra_name = str(getattr(sh.RevoluteAxis, "DisplayName", "") or "").lower()
-                    if any(tok in ra_name for tok in ("纵向", "vert", "v dir", "vdirection")):
-                        axis_dict = {"x1": 0.0, "y1": 0.0, "x2": 0.0, "y2": 0.05}
-                except Exception:  # noqa: BLE001
-                    pass
+                axis_dict = _read_sketch_centerline_axis_m(app, sh.Sketch)
+                if axis_dict is None:
+                    axis_dict = {"x1": 0.0, "y1": 0.0, "x2": 0.05, "y2": 0.0}
+                    try:
+                        ra_name = str(getattr(sh.RevoluteAxis, "DisplayName", "") or "").lower()
+                        if any(tok in ra_name for tok in ("纵向", "vert", "v dir", "vdirection")):
+                            axis_dict = {"x1": 0.0, "y1": 0.0, "x2": 0.0, "y2": 0.05}
+                    except Exception:  # noqa: BLE001
+                        pass
                 rid = _slug_id(sh_name, "shaft" if vb_type == "Shaft" else "groove", i, used_ids)
                 rev_node: dict[str, Any] = {
                     "id": rid,

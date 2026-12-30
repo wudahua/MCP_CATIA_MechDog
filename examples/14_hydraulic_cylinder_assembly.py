@@ -591,9 +591,11 @@ def _build_p06_front_cap(app: Any, path: Path) -> dict[str, Any]:
     part.Update()
     _sym_pocket(part, sf, sk_rec, 1.6)
 
-    # Stepped port (2024 col, all centered (0, z=+20.303), non-overlapping)
+    # Stepped port (2024 col, all centered (0, z=+20.303)).
+    # Note: sk_fcap_cavity (y in [68.4, 92.0], box 51x74.338) + sk_fcap_recess
+    # (y in [66.8, 68.4], Ø38) already cover the entire Ø38 port over y in
+    # [66.8, 89.8], so the former sk_fcap_p38 cut removed 0 mm3 and was dropped.
     for nm, y_mid, depth, rad in [
-        ("sk_fcap_p38", 78.3, 23.0, 19.0),
         ("sk_fcap_p248", 55.3, 23.0, 12.4),
         ("sk_fcap_p15", 32.3, 23.0, 7.5),
     ]:

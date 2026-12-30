@@ -2,6 +2,68 @@
 
 All notable changes to this project are documented here.
 
+## [1.20.0] — 2026-12-30 · Reverse-Export Stress-Test Hardening, v1.4 Polish, `visibility.py` Split & Golden 32
+
+A MINOR release hardening zero-hand-edited CATIA V5 → `crosscad-ir/1.4` →
+`final_reload` reverse-export roundtrips across complex multi-feature
+engineering parts, consolidating the `v1.4` export/runtime polish, coaxial
+`faceAnchor.radius` disambiguation, `visibility.py` module split, and
+`golden_suite` expansion (`28 → 32`) landed in `da8aca0`. Dependency lock
+remains `crosscad-ir @ v1.4.0` (frozen Profile 1.4.0, 40 nodes). Public tools:
+**177** (`core`: **84**). `bare_tools`: **0**. `scan_bare_raises`: **0**. Max
+single source file: `< 2,900` lines.
+
+### Fixed
+
+* **Reverse-Export Stress-Test Fixes (`catia_mcp/crosscad/exporter.py`, `catia_mcp/tools/part_design/sketch_features.py`)**:
+  * Excluded `sketch.CenterLine` from `_read_sketch_profile_m` even when CATIA
+    reports `TypeName == "Line2D"` and `Construction == False` (new safe
+    VBScript helper `cx_is_centerline` with Python object/name fallback).
+  * Derived `revolve.axis` for `Shaft` / `Groove` exports from actual
+    `sketch.CenterLine` endpoints (new safe VBScript helper
+    `cx_centerline_pts` with fallback to `RevoluteAxis.DisplayName`).
+  * Exported `chamfer.angle` (radians) for non-45° `Mode == 1` chamfers and
+    `chamfer.distance2` (meters) for unequal `Mode == 0` two-distance chamfers,
+    omitting `angle` on standard 45° bevels.
+  * Handled `Pad` / `Pocket` `SecondLimit` when `IsSymmetric == False`: equal
+    `FirstLimit == SecondLimit > 0` exports as `end: "mid_plane"` with summed
+    depth; `FirstLimit == 0` with `SecondLimit > 0` flips `reversed` as a
+    one-sided `blind` feature; unequal two-sided limits emit an explicit GAP
+    (`EXTRUDE_ASYMMETRIC_SECOND_LIMIT`) rather than silently truncating depth.
+  * Evaluated the opposite half of a `symmetric=True` (`mid_plane`) pocket in
+    `_pocket` even when `auto_flip=False`, restoring `DirectionOrientation`
+    before rollback if both halves cut air.
+* **Example Cleanup (`examples/14_hydraulic_cylinder_assembly.py`)**:
+  * Removed redundant 0 mm³ `sk_fcap_p38` pocket from `_build_p06_front_cap`
+    (already completely covered by `sk_fcap_cavity` + `sk_fcap_recess`;
+    native `V = 801,112.2839 mm³`, `A = 107,318.9943 mm²` unchanged).
+
+### Added & Changed (consolidated from `da8aca0`)
+
+* **Profile `1.4.0` Export & Runtime Polish (`v14_export.py`, `v14_runtime.py`)**:
+  * Added `choose_solid_limit_face_point_mm(...)` for solid annular midpoints
+    on `cosmetic_thread.start_face.near`, plus `through: true` full-span
+    `cosmetic_thread` export and runtime `resolve_through_thread_bounds(...)`.
+* **Assembly Export & Coaxial Anchor Disambiguation (`assembly_refs.py`, `assembly_exporter.py`, `lowering/assembly.py`)**:
+  * Promoted assembly and `manifest.json` `schema_version` / `profile_version`
+    automatically from child parts.
+  * Added `m.Radius` extraction and `radius_mm` filtering/scoring so coaxial
+    cylindrical `faceAnchor.radius` references disambiguate cleanly.
+* **Refactor & Golden Regression (`visibility.py`, `scripts/golden_suite.py`)**:
+  * Split `catia_mcp/tools/part_design/visibility.py` (875 lines) out of
+    `bodies_and_booleans.py` (`2,933 → 2,079` lines).
+  * Expanded `scripts/golden_suite.py` from `28` to `32` scenarios (`s29–s32`).
+
+### Verified
+
+* **Live CATIA V5-6R2020 (B30 SP0) Zero-Hand-Edited Reverse-Export Roundtrip (`crosscad-ir/1.4`, `verify_mode="final_reload"`, `gaps=[]`, `open_docs_after=0`)**:
+  * `GearPump_P01_Body` (55 nodes / 180 steps): `192,408.1993 → 192,408.1994 mm³` (`ΔV = +0.0001 mm³`, `PASS_CORE_STRICT`).
+  * `Hydraulic_P06_FrontCap` (18 nodes / 58 steps): `801,112.2839 → 801,112.2839 mm³` (`vol_rel=0.0`, `area_rel=0.0`, `bbox=0.0`, `cg=0.0`, `inertia=0.0`, `axis=0.0°`, `PASS_CORE_STRICT`).
+  * `GearPump_P07_Gear` (9 nodes / 20 steps): `14,226.2129 → 14,226.2117 mm³` (`PASS_CORE_STRICT`).
+  * `Engine_P01_Piston` (14 nodes / 53 steps): `155,835.9887 → 155,835.9939 mm³` (`PASS_CORE_STRICT`).
+* Added offline unit tests in `tests/test_v1200_reverse_export_stress_fixes_2026_12_30.py` (`12 passed`).
+* Official `crosscad-ir conformance run --cad catia` offline checks pass **L1 `58/58`** and **L2 `58/58`** (`native_called=false`).
+
 ## [1.19.0] — 2026-12-30 · CrossCAD-IR v1.4.0 Frozen Lock, Profile 1.4.0 Bidirectional IR & Native Modeling Builders 13–15
 
 A MINOR release locking `crosscad-ir @ v1.4.0` (frozen Profile 1.4.0, 40
