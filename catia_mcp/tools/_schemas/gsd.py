@@ -2124,6 +2124,15 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "minItems": 2,
                         "description": "Synonym for 'elements'",
                     },
+                    "merging_distance": {
+                        "type": "number",
+                        "description": "Exact merging distance tolerance in mm (passed verbatim to SetDeviation; never auto-widened).",
+                    },
+                    "check_connexity": {
+                        "type": "boolean",
+                        "description": "Whether CATIA enforces connexity during join (SetConnex). Defaults to CATIA's built-in True.",
+                        "default": True,
+                    },
                     "name": {"type": "string", "description": "Optional name for the result"},
                 },
             },

@@ -6,7 +6,16 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from catia_mcp.crosscad.units import _cross, _dot, _norm, m_to_mm, rad_to_deg, vec_m_to_mm
+from catia_mcp.crosscad.profile_gate import CONTINUITY_KEYS, requests_uncalibrated_continuity
+from catia_mcp.crosscad.units import (
+    _cross,
+    _dot,
+    _norm,
+    m_to_mm,
+    rad_to_deg,
+    resolve_extrude_direction,
+    vec_m_to_mm,
+)
 from catia_mcp.results import ArgumentRejected
 
 _CANONICAL_PLANES = (
@@ -777,6 +786,151 @@ def lower_surface_planar(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
     ]
 
 
+def lower_surface_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Core ``surface_extrude`` (open profile -> open sheet) to ``catia_gsd_extrude``."""
+    nid = str(node["id"])
+    sketch = str(node.get("sketch") or "").strip()
+    if not sketch:
+        raise ArgumentRejected(
+            f"surface_extrude node {nid!r} requires a 'sketch' reference.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    raw_depth = node.get("depth") if node.get("depth") is not None else node.get("distance")
+    try:
+        depth_m = float(raw_depth)
+    except (TypeError, ValueError) as exc:
+        raise ArgumentRejected(
+            f"surface_extrude node {nid!r} requires positive numeric 'depth' (meters).",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        ) from exc
+    if not math.isfinite(depth_m) or depth_m <= 0.0:
+        raise ArgumentRejected(
+            f"surface_extrude node {nid!r} depth must be finite and > 0, got {raw_depth!r}.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    depth_mm = m_to_mm(depth_m)
+
+    raw_dir = node.get("direction")
+    if isinstance(raw_dir, (list, tuple)) and len(raw_dir) == 3:
+        d_vec = [float(c) for c in raw_dir]
+        if math.sqrt(sum(c * c for c in d_vec)) <= 1e-12:
+            raise ArgumentRejected(
+                f"surface_extrude node {nid!r} direction cannot be zero vector.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        world_dir = _norm(d_vec)
+    else:
+        frame = (ctx.get("sketch_frames") or {}).get(sketch)
+        basis = ctx.get("extrude_direction_basis")
+        reversed_flag = bool(node.get("reversed", False))
+        datum_hint = (ctx.get("sketch_datum_hints") or {}).get(sketch)
+        offset_m = (ctx.get("sketch_offsets") or {}).get(sketch)
+        if isinstance(frame, dict):
+            w_dir, _catia_dir, _warns = resolve_extrude_direction(
+                frame, basis, reversed_flag, datum_hint=datum_hint, offset_m=offset_m
+            )
+            world_dir = list(w_dir)
+        else:
+            world_dir = [0.0, 0.0, -1.0 if reversed_flag else 1.0]
+
+    end_mode = str(node.get("end") or "blind").strip().lower()
+    if end_mode in ("mid_plane", "symmetric"):
+        l1 = depth_mm * 0.5
+        l2 = depth_mm * 0.5
+    elif end_mode == "blind":
+        l1 = depth_mm
+        l2 = 0.0
+    else:
+        raise ArgumentRejected(
+            f"surface_extrude node {nid!r} unsupported end={end_mode!r}; expected 'blind' or 'mid_plane'.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    return [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_extrude",
+            "args": {
+                "profile": sketch,
+                "direction": list(world_dir),
+                "limit1": l1,
+                "limit2": l2,
+                "name": nid,
+            },
+            "expect": {},
+        }
+    ]
+
+
+def lower_knit_surface(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Core ``knit_surface`` to ``catia_gsd_join`` with exact tolerance pass-through."""
+    nid = str(node["id"])
+    raw_surfs = node.get("surfaces")
+    if not isinstance(raw_surfs, list) or len(raw_surfs) < 2:
+        raise ArgumentRejected(
+            f"knit_surface node {nid!r} requires 'surfaces' with at least 2 surface node ids.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+    surfaces = [str(s).strip() for s in raw_surfs if str(s).strip()]
+    if len(surfaces) < 2:
+        raise ArgumentRejected(
+            f"knit_surface node {nid!r} requires at least 2 non-empty surface node ids.",
+            code="BAD_ARGUMENT",
+            stage="validate",
+        )
+
+    join_args: dict[str, Any] = {
+        "elements": surfaces,
+        "name": nid,
+        "check_connexity": False,
+    }
+    raw_tol = node.get("knit_tolerance") if "knit_tolerance" in node else node.get("tolerance")
+    if raw_tol is not None:
+        try:
+            tol_m = float(raw_tol)
+        except (TypeError, ValueError) as exc:
+            raise ArgumentRejected(
+                f"knit_surface node {nid!r} knit_tolerance must be a positive number (meters), got {raw_tol!r}.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            ) from exc
+        if not math.isfinite(tol_m) or tol_m <= 0.0:
+            raise ArgumentRejected(
+                f"knit_surface node {nid!r} knit_tolerance must be finite and > 0 (meters), got {raw_tol!r}.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        # Pass exact tolerance verbatim (m -> mm); NEVER auto-widen.
+        join_args["merging_distance"] = m_to_mm(tol_m)
+
+    steps: list[dict[str, Any]] = [
+        {
+            "id": nid,
+            "node_id": nid,
+            "tool": "catia_gsd_join",
+            "args": join_args,
+            "expect": {},
+        }
+    ]
+    if node.get("try_form_solid") is True or node.get("create_solid") is True:
+        steps.append(
+            {
+                "id": f"{nid}_solid",
+                "node_id": nid,
+                "tool": "catia_gsd_close_surface",
+                "args": {"surface": nid, "name": f"{nid}_solid"},
+                "expect": {},
+            }
+        )
+    return steps
+
+
 def lower_surface_offset(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """Lower Profile 1.3 open ``surface_offset`` (``closed=false``) to ``catia_gsd_offset_surface``."""
     nid = str(node["id"])
@@ -794,7 +948,52 @@ def lower_surface_offset(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict
             stage="validate",
         )
     dist_mm = m_to_mm(float(node["distance"]))
-    reverse = bool(node.get("reverse", False))
+    has_canon = "reversed" in node and node.get("reversed") is not None
+    if has_canon and not isinstance(node["reversed"], bool):
+        raise ArgumentRejected(
+            f"surface_offset node {nid!r} 'reversed' must be a boolean, got {node['reversed']!r}.",
+            code="CROSSCAD_PROFILE_INVALID",
+            stage="validate",
+        )
+    has_legacy = "reverse" in node
+    if has_legacy:
+        raw_legacy = node.get("reverse")
+        if not isinstance(raw_legacy, bool):
+            raise ArgumentRejected(
+                f"surface_offset node {nid!r} legacy 'reverse' must be a boolean, got {raw_legacy!r}.",
+                code="CROSSCAD_PROFILE_INVALID",
+                stage="validate",
+            )
+        if has_canon and bool(node["reversed"]) != raw_legacy:
+            raise ArgumentRejected(
+                f"surface_offset node {nid!r} has conflicting direction keys: "
+                f"reversed={node['reversed']!r} vs legacy reverse={raw_legacy!r}.",
+                code="CROSSCAD_PROFILE_INVALID",
+                stage="validate",
+            )
+        sv = str(ctx.get("schema_version") or "")
+        pv = str(ctx.get("profile_version") or "")
+        if sv.endswith(("/1.3", "/1.4")) or pv.startswith(("1.3", "1.4")):
+            raise ArgumentRejected(
+                f"surface_offset node {nid!r} forbids legacy 'reverse' under profile {pv or sv}; "
+                "use canonical 'reversed'.",
+                code="CROSSCAD_PROFILE_INVALID",
+                stage="validate",
+            )
+        warns = ctx.setdefault("warnings", [])
+        if not any(
+            isinstance(w, dict) and w.get("code") == "CROSSCAD_PROFILE_INVALID" and w.get("node_id") == nid
+            for w in warns
+        ):
+            warns.append({
+                "code": "CROSSCAD_PROFILE_INVALID",
+                "node_id": nid,
+                "message": (
+                    f"surface_offset node {nid!r} uses legacy 'reverse' alias; "
+                    "prefer canonical 'reversed'."
+                ),
+            })
+    reverse = bool(node["reversed"]) if has_canon else bool(node.get("reverse", False))
     if surface in (ctx.get("bounded_surface_normals") or {}):
         # B30 SP0 measured: HybridShapeExtrude sheet from edge+v has -sketch_normal
         # orientation, so AddNewOffset(reverse=True) moves along +sketch_normal.
@@ -861,6 +1060,14 @@ def lower_surface_cut(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[st
 def lower_loft(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """Lower CrossCAD-IR ``loft`` (``profiles[]``) to ``catia_solid_loft``."""
     nid = str(node["id"])
+    for ckey in CONTINUITY_KEYS:
+        if ckey in node and requests_uncalibrated_continuity(node[ckey]):
+            raise ArgumentRejected(
+                f"loft node {nid!r} requests uncalibrated continuity via '{ckey}'={node[ckey]!r}; "
+                "CrossCAD-IR adapters must fail closed rather than silently downgrading G1/G2.",
+                code="GAP_EXT_PRECONDITION_FAILED",
+                stage="validate",
+            )
     profiles = node.get("profiles") or node.get("sections") or []
     if not isinstance(profiles, list) or len(profiles) < 2:
         raise ArgumentRejected(
@@ -932,12 +1139,28 @@ def lower_trim_surface(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[s
                 code="BAD_ARGUMENT",
                 stage="validate",
             )
+        if len(bodies) > 2:
+            raise ArgumentRejected(
+                f"trim_surface node {nid!r} with mutual=true supports at most 2 surface_bodies on CATIA "
+                f"(got {len(bodies)}: {bodies!r}).",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+        trim_args: dict[str, Any] = {
+            "element1": bodies[0],
+            "element2": bodies[1],
+            "name": nid,
+        }
+        if "reverse1" in node:
+            trim_args["reverse1"] = bool(node["reverse1"])
+        if "reverse2" in node:
+            trim_args["reverse2"] = bool(node["reverse2"])
         return [
             {
                 "id": nid,
                 "node_id": nid,
                 "tool": "catia_gsd_trim",
-                "args": {"element1": bodies[0], "element2": bodies[1], "name": nid},
+                "args": trim_args,
                 "expect": {},
             }
         ]
@@ -994,7 +1217,24 @@ def lower_thicken(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
             code="BAD_ARGUMENT",
             stage="validate",
         )
-    side = str(node.get("side") or "side1").strip().lower()
+    raw_side = node.get("side")
+    if raw_side is None or str(raw_side).strip() == "":
+        warns = ctx.setdefault("warnings", [])
+        if not any(
+            isinstance(w, dict) and w.get("code") == "THICKEN_SIDE_OMITTED" and w.get("node_id") == nid
+            for w in warns
+        ):
+            warns.append({
+                "code": "THICKEN_SIDE_OMITTED",
+                "node_id": nid,
+                "message": (
+                    f"thicken node {nid!r} omits explicit 'side'; defaulting to 'side1' (T). "
+                    "Cross-CAD defaults diverge (Creo defaults to 'both'=2T)."
+                ),
+            })
+        side = "side1"
+    else:
+        side = str(raw_side).strip().lower()
     if side not in ("side1", "side2", "both"):
         raise ArgumentRejected(
             f"thicken node {nid!r} side must be 'side1', 'side2', or 'both', got {side!r}.",

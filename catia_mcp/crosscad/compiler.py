@@ -18,6 +18,7 @@ from catia_mcp.crosscad.lowering import (
     lower_extrude,
     lower_fillet,
     lower_hole,
+    lower_knit_surface,
     lower_linear_pattern,
     lower_loft,
     lower_mate,
@@ -28,6 +29,7 @@ from catia_mcp.crosscad.lowering import (
     lower_shell,
     lower_sketch,
     lower_surface_cut,
+    lower_surface_extrude,
     lower_surface_offset,
     lower_surface_planar,
     lower_surface_revolve,
@@ -64,9 +66,11 @@ _LOWERERS = {
     "mirror_body": lower_mirror_body,
     "combine": lower_combine,
     "surface_planar": lower_surface_planar,
+    "surface_extrude": lower_surface_extrude,
     "surface_revolve": lower_surface_revolve,
     "surface_sweep": lower_surface_sweep,
     "surface_offset": lower_surface_offset,
+    "knit_surface": lower_knit_surface,
     "trim_surface": lower_trim_surface,
     "thicken": lower_thicken,
     "surface_cut": lower_surface_cut,
@@ -275,6 +279,8 @@ def compile_ir_to_plan(
         "bounded_surface_normals": {},
         "warnings": list(gate["warnings"]),
         "extrude_direction_basis": graph.get("extrude_direction_basis"),
+        "schema_version": gate["schema_version"],
+        "profile_version": gate["profile_version"],
     }
     tool_body_ids: set[str] = set()
     node_by_id: dict[str, dict[str, Any]] = {}
@@ -291,6 +297,8 @@ def compile_ir_to_plan(
     sketch_ref_counts: dict[str, int] = {}
 
     nodes_list = list(graph.get("nodes") or [])
+    infinite_planar_ids: set[str] = set()
+    explicit_bounded_ids: set[str] = set()
     for n in nodes_list:
         if not isinstance(n, dict):
             continue
@@ -305,7 +313,17 @@ def compile_ir_to_plan(
                 driving_arc_sketches[nid] = arc_cand
                 assoc_curve_meta[nid] = {"reversed": bool(arc_cand.get("reversed", False))}
         elif ntype == "surface_offset" and n.get("surface"):
-            ctx["bounded_planar_surfaces"].add(str(n["surface"]))
+            explicit_bounded_ids.add(str(n["surface"]))
+        elif ntype == "knit_surface":
+            for sid in n.get("surfaces") or []:
+                if isinstance(sid, str) and sid:
+                    explicit_bounded_ids.add(sid)
+        elif ntype == "thicken" and n.get("surface"):
+            explicit_bounded_ids.add(str(n["surface"]))
+        elif ntype == "surface_cut" and n.get("surface"):
+            infinite_planar_ids.add(str(n["surface"]))
+        elif ntype == "trim_surface" and not bool(n.get("mutual", False)) and n.get("trim_tool"):
+            infinite_planar_ids.add(str(n["trim_tool"]))
         elif ntype == "combine":
             for tb in n.get("tool_bodies") or []:
                 if isinstance(tb, str):
@@ -321,6 +339,20 @@ def compile_ir_to_plan(
             rv = n.get(rk)
             if isinstance(rv, str) and rv:
                 sketch_ref_counts[rv] = sketch_ref_counts.get(rv, 0) + 1
+
+    # Bounded planar sheets: anything explicitly consumed by offset/knit/thicken,
+    # OR standalone/unconsumed surface_planar sheets (e.g. S01) that are NOT used
+    # as infinite datum cutters by surface_cut / non-mutual trim_surface.
+    for n in nodes_list:
+        if (
+            isinstance(n, dict)
+            and str(n.get("type") or "") == "surface_planar"
+            and n.get("id")
+            and n.get("sketch")
+        ):
+            sf_id = str(n["id"])
+            if sf_id in explicit_bounded_ids or sf_id not in infinite_planar_ids:
+                ctx["bounded_planar_surfaces"].add(sf_id)
 
     for n in nodes_list:
         if not isinstance(n, dict) or str(n.get("type") or "") != "surface_sweep":

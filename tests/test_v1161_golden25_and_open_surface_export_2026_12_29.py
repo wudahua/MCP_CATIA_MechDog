@@ -44,13 +44,16 @@ def test_build_open_surface_offset_node_sign() -> None:
         "type": "surface_offset",
         "surface": "sf_1",
         "distance": 0.005,
+        "reversed": False,
         "closed": False,
     }
+    assert "reverse" not in n_pos
 
     n_neg = exporter._build_open_surface_offset_node(
         "sf_off", "sf_1", 12.0, [0.0, 0.0, 0.0], [0.0, 0.0, -12.0], [0.0, 0.0, 1.0]
     )
-    assert n_neg["reverse"] is True
+    assert n_neg["reversed"] is True
+    assert "reverse" not in n_neg
     assert n_neg["distance"] == pytest.approx(0.012)
     assert n_neg["closed"] is False
 

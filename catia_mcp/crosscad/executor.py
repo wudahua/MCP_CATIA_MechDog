@@ -19,6 +19,14 @@ from typing import Any
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline, compare_baselines
 from catia_mcp.crosscad.compiler import compile_ir_to_plan
 from catia_mcp.crosscad.guards import diff_model_snapshots
+from catia_mcp.crosscad.open_sheet import (
+    build_open_sheet_baseline,
+    build_open_sheet_metrics,
+    count_solid_features,
+    measure_hybrid_shape_tight_bbox_mm,
+    measure_hybrid_shape_topology_stl,
+)
+from catia_mcp.crosscad.units import _cross, _dot, _norm
 from catia_mcp.results import CodedError, success_result
 
 MAX_IR_FILE_BYTES = 16 * 1024 * 1024  # 16 MiB
@@ -164,10 +172,61 @@ def _invoke_tool(tool_router: dict[str, Any], name: str, arguments: dict[str, An
     return {"ok": True, "message": str(res), "data": {}}
 
 
+def _compute_surface_offset_signed_shift_m(
+    app: Any,
+    part: Any,
+    spa: Any,
+    off_cog_mm: list[float] | tuple[float, ...],
+    graph: dict[str, Any] | None,
+) -> float | None:
+    """Measure signed offset displacement (m) along source surface/sketch normal."""
+    from catia_mcp.tools.measurement import read_measurable_array
+
+    if not isinstance(graph, dict):
+        return None
+    nodes = [n for n in (graph.get("nodes") or []) if isinstance(n, dict)]
+    off_nodes = [n for n in nodes if n.get("type") == "surface_offset"]
+    if not off_nodes:
+        return None
+    off_node = off_nodes[-1]
+    src_id = str(off_node.get("surface") or "").strip()
+    if not src_id:
+        return None
+
+    node_by_id = {str(n.get("id") or ""): n for n in nodes if n.get("id")}
+    src_node = node_by_id.get(src_id)
+    src_normal: list[float] | None = None
+    if isinstance(src_node, dict) and src_node.get("sketch"):
+        sk_node = node_by_id.get(str(src_node["sketch"]))
+        frame = (sk_node or {}).get("frame")
+        if isinstance(frame, dict) and frame.get("xdir") and frame.get("ydir"):
+            src_normal = _norm(_cross(frame["xdir"], frame["ydir"]))
+
+    try:
+        src_hs = part.FindObjectByName(src_id)
+        if src_hs is None:
+            return None
+        sm = spa.GetMeasurable(part.CreateReferenceFromObject(src_hs))
+        src_cog_mm = read_measurable_array(app, sm, "GetCOG", 3)
+        if src_normal is None:
+            pinfo = read_measurable_array(app, sm, "GetPlane", 9)
+            if len(pinfo) >= 9:
+                src_normal = _norm(_cross(pinfo[3:6], pinfo[6:9]))
+    except Exception:  # noqa: BLE001
+        return None
+
+    if src_normal is None:
+        return None
+    disp_m = [(float(off_cog_mm[i]) - float(src_cog_mm[i])) * 1e-3 for i in range(3)]
+    return float(_dot(disp_m, src_normal))
+
+
 def _measure_last_hybrid_surface(
     conn: Any,
     part: Any,
     node_features: dict[str, str],
+    *,
+    graph: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Measure surface area & COG of the latest valid surface HybridShape (Area > 0)."""
     from catia_mcp.tools.measurement import read_measurable_array
@@ -208,15 +267,42 @@ def _measure_last_hybrid_surface(
             if area_m2 <= 1e-12:
                 continue
             cog_mm = read_measurable_array(conn.app, m, "GetCOG", 3)
+            try:
+                tight_bbox_mm = measure_hybrid_shape_tight_bbox_mm(
+                    part, spa, hs, cog_mm=cog_mm
+                )
+            except Exception:  # noqa: BLE001
+                tight_bbox_mm = None
+            normal_dir: list[float] | None = None
+            try:
+                pinfo = read_measurable_array(conn.app, m, "GetPlane", 9)
+                if len(pinfo) >= 9:
+                    normal_dir = _norm(_cross(pinfo[3:6], pinfo[6:9]))
+            except Exception:  # noqa: BLE001
+                normal_dir = None
+            solid_count = count_solid_features(part)
+            try:
+                topo = measure_hybrid_shape_topology_stl(doc, part, hs)
+            except Exception:  # noqa: BLE001
+                topo = None
+            signed_shift_m = _compute_surface_offset_signed_shift_m(
+                conn.app, part, spa, cog_mm, graph
+            )
             return {
                 "name": str(getattr(hs, "Name", "")),
-                "baseline": {
-                    "source_cad": "catia",
-                    "units": "meters",
-                    "volume_m3": 0.0,
-                    "surface_area_m2": area_m2,
-                    "center_of_mass_m": [float(cog_mm[i]) * 1e-3 for i in range(3)],
-                },
+                "tight_bbox_mm": tight_bbox_mm,
+                "solid_count": solid_count,
+                "topology": topo,
+                "baseline": build_open_sheet_baseline(
+                    area_m2,
+                    cog_mm,
+                    tight_bbox_mm=tight_bbox_mm,
+                    solid_count=solid_count,
+                    normal_dir=normal_dir,
+                    boundary_loops=(topo or {}).get("boundary_loops"),
+                    connected_components=(topo or {}).get("connected_components"),
+                    signed_shift_m=signed_shift_m,
+                ),
             }
         except Exception:  # noqa: BLE001
             continue
@@ -1092,10 +1178,15 @@ def execute_ir(
             saved_path = str(target)
             _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
 
+        allow_surface_fallback = (
+            baseline is None
+            or str(baseline.get("output_kind") or "").strip().lower() == "open_sheet"
+            or (baseline.get("volume_m3") == 0.0 and float(baseline.get("surface_area_m2") or 0.0) > 0.0)
+        )
         try:
             inertia_res = _invoke_tool(tool_router, "catia_get_inertia", {})
         except CodedError as inertia_exc:
-            if baseline is None and str(inertia_exc.code) in ("PRECONDITION_FAILED", "NO_MATERIAL"):
+            if allow_surface_fallback and str(inertia_exc.code) in ("PRECONDITION_FAILED", "NO_MATERIAL"):
                 inertia_res = {"ok": False, "code": str(inertia_exc.code), "message": str(inertia_exc), "data": {}}
             else:
                 raise
@@ -1109,6 +1200,7 @@ def execute_ir(
         tight_bbox: dict[str, Any] | None = None
         actual_baseline: dict[str, Any] | None = None
         baseline_cmp: dict[str, Any] | None = None
+        open_sheet_metrics: dict[str, Any] | None = None
         baseline_verdict = "NOT_PROVIDED"
 
         if has_solid_mass:
@@ -1120,12 +1212,18 @@ def execute_ir(
         else:
             # Pure open-surface part (e.g., Profile 1.3 surface_offset_open_v13):
             # measure the last created HybridShape directly via SPAWorkbench.
-            surf_metrics = _measure_last_hybrid_surface(conn, part, node_features)
+            surf_metrics = _measure_last_hybrid_surface(conn, part, node_features, graph=graph)
             if surf_metrics is not None:
                 actual_baseline = surf_metrics["baseline"]
+                tight_bbox = surf_metrics.get("tight_bbox_mm")
+                open_sheet_metrics = build_open_sheet_metrics(
+                    actual_baseline, expected_baseline=baseline
+                )
                 surface_only = True
                 if baseline is not None:
-                    baseline_cmp = compare_baselines(baseline, actual_baseline, tier=baseline_tier)
+                    baseline_cmp = compare_baselines(
+                        baseline, actual_baseline, tier=baseline_tier, output_kind="open_sheet"
+                    )
                     baseline_verdict = str(baseline_cmp.get("verdict", "UNKNOWN"))
             elif not surface_only:
                 raise CodedError(
@@ -1134,10 +1232,11 @@ def execute_ir(
                     stage="execute",
                 )
 
-        verify = {
+        verify: dict[str, Any] = {
             "mode": verify_mode,
             "saved_file_reloaded_and_verified": reloaded,
             "surface_only": surface_only,
+            "output_kind": "solid" if has_solid_mass else "open_sheet",
             "baseline_verdict": baseline_verdict,
             "metrics": {
                 "volume_mm3": inertia.get("volume_mm3") if has_solid_mass else None,
@@ -1164,6 +1263,8 @@ def execute_ir(
             "actual_baseline": actual_baseline,
             "baseline_comparison": baseline_cmp,
         }
+        if surface_only and open_sheet_metrics is not None:
+            verify["open_sheet_metrics"] = open_sheet_metrics
         payload = {
             "status": "succeeded",
             "native_called": True,

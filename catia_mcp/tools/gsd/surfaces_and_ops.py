@@ -267,12 +267,41 @@ class GSDSurfacesMixin:
                 "catia_gsd_join needs at least two elements; got "
                 f"{elements!r}. Joining one element is a no-op in CATIA."
             )
+        merging_distance_raw = args.get("merging_distance")
+        merging_distance: float | None = None
+        if merging_distance_raw is not None:
+            try:
+                merging_distance = float(merging_distance_raw)
+            except (TypeError, ValueError) as exc:
+                raise ArgumentRejected(
+                    f"catia_gsd_join 'merging_distance' must be a positive number (mm), got {merging_distance_raw!r}.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                ) from exc
+            if not math.isfinite(merging_distance) or merging_distance <= 0.0:
+                raise ArgumentRejected(
+                    f"catia_gsd_join 'merging_distance' must be finite and > 0 (mm), got {merging_distance_raw!r}.",
+                    code="BAD_ARGUMENT",
+                    stage="validate",
+                )
+        check_connexity = args.get("check_connexity")
+        if check_connexity is not None and not isinstance(check_connexity, bool):
+            raise ArgumentRejected(
+                f"catia_gsd_join 'check_connexity' must be a boolean, got {check_connexity!r}.",
+                code="BAD_ARGUMENT",
+                stage="validate",
+            )
+
         self.conn.ensure_connected()
         refs = [self._ref(name) for name in elements]
 
         join = self._factory().AddNewJoin(refs[0], refs[1])
         for ref in refs[2:]:
             join.AddElement(ref)
+        if merging_distance is not None:
+            join.SetDeviation(merging_distance)
+        if check_connexity is not None:
+            join.SetConnex(check_connexity)
 
         try:
             return self._finish(join, args.get("name"),

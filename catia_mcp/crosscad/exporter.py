@@ -21,6 +21,11 @@ from typing import Any
 from crosscad_ir import validate as cx_validate
 
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
+from catia_mcp.crosscad.open_sheet import (
+    build_open_sheet_baseline,
+    count_solid_features,
+    measure_hybrid_shape_tight_bbox_mm,
+)
 from catia_mcp.crosscad.units import _cross, _dot, _norm, deg_to_rad, mm_to_m, vec_mm_to_m
 from catia_mcp.results import CodedError, success_result
 from catia_mcp.sketch_frames import read_absolute_axes
@@ -1738,19 +1743,17 @@ def _build_open_surface_offset_node(
     off_cog_mm: list[float] | tuple[float, ...],
     src_normal: list[float] | tuple[float, ...],
 ) -> dict[str, Any]:
-    """Build a Profile 1.3 open ``surface_offset`` node with geometric offset direction."""
+    """Build a Profile 1.3 open ``surface_offset`` node with canonical ``reversed`` flag."""
     n = _norm(list(src_normal))
     disp = [float(off_cog_mm[i]) - float(src_cog_mm[i]) for i in range(3)]
-    node: dict[str, Any] = {
+    return {
         "id": off_id,
         "type": "surface_offset",
         "surface": surf_id,
         "distance": _round_m(mm_to_m(abs(float(dist_mm)))),
+        "reversed": bool(_dot(disp, n) < 0.0),
         "closed": False,
     }
-    if _dot(disp, n) < 0.0:
-        node["reverse"] = True
-    return node
 
 
 def _find_hybrid_shape_by_name(part: Any, target_name: str) -> Any | None:
@@ -2036,6 +2039,25 @@ def _export_gsd_surface_node(
         try:
             src_meas = spa.GetMeasurable(part.CreateReferenceFromObject(hs_obj))
             src_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [src_meas])]
+            # Check if the underlying profile is an open sketch -> export as surface_extrude.
+            prof_ref = getattr(hs_obj, "Profil", None)
+            prof_obj = _resolve_ref_by_name(part, prof_ref) if prof_ref is not None else None
+            if prof_obj is not None and hasattr(prof_obj, "GeometricElements"):
+                sk_id, sk_err = _export_sketch_node(app, prof_obj, 500 + idx, ctx)
+                if sk_id:
+                    depth_mm = abs(float(hs_obj.BeginOffset.Value)) + abs(float(hs_obj.EndOffset.Value))
+                    if depth_mm > 1e-6:
+                        ext_id = _slug_id(hs_name, "sf_ext", 620 + idx, used_ids)
+                        nodes.append({
+                            "id": ext_id,
+                            "type": "surface_extrude",
+                            "sketch": sk_id,
+                            "depth": _round_m(mm_to_m(depth_mm)),
+                        })
+                        catia_name_to_node_id[hs_name] = ext_id
+                        surf_cache[hs_name] = ext_id
+                        surf_meta[hs_name] = (ext_id, src_cog_mm, [0.0, 0.0, 1.0])
+                        return ext_id
             surf_id, src_normal, err_msg = _export_planar_extrude_surface(
                 app, spa, hs_obj, src_meas, hs_name, src_cog_mm, idx, ctx
             )
@@ -2051,6 +2073,62 @@ def _export_gsd_surface_node(
             return surf_id
         except Exception as exc:  # noqa: BLE001
             gaps.append({"code": "SURFACE_PLANAR_EXTRUDE_UNREADABLE", "feature": hs_name, "message": str(exc)})
+            return None
+
+    if vb_type == "HybridShapeAssemble":
+        try:
+            elem_count = int(hs_obj.GetElementsSize())
+            child_ids: list[str] = []
+            for k in range(1, elem_count + 1):
+                el_ref = hs_obj.GetElement(k)
+                el_obj = _resolve_ref_by_name(part, el_ref)
+                if el_obj is None:
+                    continue
+                cid = _export_gsd_surface_node(app, part, spa, el_obj, ctx)
+                if cid:
+                    child_ids.append(cid)
+            if len(child_ids) < 2:
+                gaps.append({
+                    "code": "KNIT_SURFACE_INCOMPLETE",
+                    "feature": hs_name,
+                    "message": f"HybridShapeAssemble {hs_name!r} resolved fewer than 2 input surfaces.",
+                })
+                return None
+            knit_id = _slug_id(hs_name, "sf_knit", 720 + idx, used_ids)
+            knit_node: dict[str, Any] = {
+                "id": knit_id,
+                "type": "knit_surface",
+                "surfaces": child_ids,
+            }
+            try:
+                tol_mm = float(hs_obj.GetDeviation())
+                if math.isfinite(tol_mm) and tol_mm > 0.0:
+                    knit_node["knit_tolerance"] = _round_m(mm_to_m(tol_mm))
+            except Exception:  # noqa: BLE001
+                pass
+            nodes.append(knit_node)
+            catia_name_to_node_id[hs_name] = knit_id
+            surf_cache[hs_name] = knit_id
+            try:
+                k_meas = spa.GetMeasurable(part.CreateReferenceFromObject(hs_obj))
+                k_area = float(k_meas.Area)
+                k_cog_mm = [float(x) for x in _vb_eval(app, "cx_cog", [k_meas])]
+                if k_area > 1e-12:
+                    try:
+                        k_bbox = measure_hybrid_shape_tight_bbox_mm(part, spa, hs_obj, cog_mm=k_cog_mm)
+                    except Exception:  # noqa: BLE001
+                        k_bbox = None
+                    ctx["open_surface_baseline"] = build_open_sheet_baseline(
+                        k_area,
+                        k_cog_mm,
+                        tight_bbox_mm=k_bbox,
+                        solid_count=count_solid_features(part),
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+            return knit_id
+        except Exception as exc:  # noqa: BLE001
+            gaps.append({"code": "KNIT_SURFACE_READ_FAILED", "feature": hs_name, "message": str(exc)})
             return None
 
     if vb_type == "HybridShapeOffset":
@@ -2088,13 +2166,26 @@ def _export_gsd_surface_node(
             surf_cache[hs_name] = off_id
             _bump_schema_version(ctx, "crosscad-ir/1.3")
             if off_area_m2 > 1e-12:
-                ctx["open_surface_baseline"] = {
-                    "source_cad": "catia",
-                    "units": "meters",
-                    "volume_m3": 0.0,
-                    "surface_area_m2": off_area_m2,
-                    "center_of_mass_m": _round_vec_m(off_cog_mm),
-                }
+                try:
+                    off_bbox_mm = measure_hybrid_shape_tight_bbox_mm(
+                        part, spa, hs_obj, cog_mm=off_cog_mm
+                    )
+                except Exception:  # noqa: BLE001
+                    off_bbox_mm = None
+                off_normal: list[float] | None = None
+                try:
+                    pinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [off_meas])]
+                    if len(pinfo) >= 9:
+                        off_normal = _norm(_cross(pinfo[3:6], pinfo[6:9]))
+                except Exception:  # noqa: BLE001
+                    off_normal = list(src_normal) if src_normal else None
+                ctx["open_surface_baseline"] = build_open_sheet_baseline(
+                    off_area_m2,
+                    off_cog_mm,
+                    tight_bbox_mm=off_bbox_mm,
+                    solid_count=count_solid_features(part),
+                    normal_dir=off_normal,
+                )
             return off_id
         except Exception as exc:  # noqa: BLE001
             gaps.append({"code": "SURFACE_OFFSET_READ_FAILED", "feature": hs_name, "message": str(exc)})
@@ -2114,7 +2205,7 @@ def _export_gsd_open_surfaces(
     spa: Any,
     ctx: dict[str, Any],
 ) -> None:
-    """Export Profile 1.3 open ``surface_planar`` + ``surface_offset`` chains from GSD sets."""
+    """Export Profile 1.3/1.4 open surface chains (offset / knit / extrude) from GSD sets."""
     surf_cache: dict[str, str] = ctx.setdefault("gsd_surface_name_to_id", {})
     try:
         hbs = part.HybridBodies
@@ -2122,6 +2213,7 @@ def _export_gsd_open_surfaces(
     except Exception:  # noqa: BLE001
         return
 
+    pure_open_part = count_solid_features(part) == 0
     for hbi in range(1, hb_count + 1):
         hb = hbs.Item(hbi)
         hb_name = str(getattr(hb, "Name", "") or "")
@@ -2132,18 +2224,34 @@ def _export_gsd_open_surfaces(
             hs_count = int(hshapes.Count)
         except Exception:  # noqa: BLE001
             continue
+        # Pass 1: HybridShapeOffset and HybridShapeAssemble (pull in their source sheets).
         for j in range(1, hs_count + 1):
             hs = hshapes.Item(j)
             try:
                 vb_type = str(_vb_eval(app, "cx_typename", [hs]) or "")
             except Exception:  # noqa: BLE001
                 continue
-            if vb_type != "HybridShapeOffset":
+            if vb_type not in ("HybridShapeOffset", "HybridShapeAssemble"):
                 continue
             off_name = str(getattr(hs, "Name", "") or "").strip()
             if off_name and off_name in surf_cache:
                 continue
             _export_gsd_surface_node(app, part, spa, hs, ctx)
+        # Pass 2: on pure open-sheet parts, export standalone Extrude/Split sheets not yet cached.
+        if pure_open_part and not ctx.get("nodes"):
+            for j in range(hs_count, 0, -1):
+                hs = hshapes.Item(j)
+                try:
+                    vb_type = str(_vb_eval(app, "cx_typename", [hs]) or "")
+                except Exception:  # noqa: BLE001
+                    continue
+                if vb_type not in ("HybridShapeExtrude", "HybridShapeSplit"):
+                    continue
+                s_name = str(getattr(hs, "Name", "") or "").strip()
+                if s_name and s_name in surf_cache:
+                    continue
+                _export_gsd_surface_node(app, part, spa, hs, ctx)
+                break
 
 
 def _export_part_doc_to_graph(

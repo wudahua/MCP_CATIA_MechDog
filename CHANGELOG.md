@@ -2,6 +2,92 @@
 
 All notable changes to this project are documented here.
 
+## [1.21.0] — 2026-12-31 · CrossCAD-IR v1.4.2 Lock, Tier-1 Surface Hygiene & Open-Sheet Core Support (6/6 Phase 6.5 Pilot)
+
+A MINOR release upgrading the `crosscad-ir` dependency lock to **`@v1.4.2`**,
+aligning CATIA lowering/export/gate with CrossCAD-IR PR #110 Tier-1 surface
+hygiene rules, adding Core open-sheet nodes **`surface_extrude`** and
+**`knit_surface`** (Batch-1 allowlist **28 → 30** nodes), and enabling exact
+open-sheet `tight_bbox_m`, STL topology metrics (`boundary_loops`,
+`connected_components`), and `signed_shift_m` measurement. Public tools:
+**177** (`core`: **84**). `bare_tools`: **0**. `scan_bare_raises`: **0**.
+Max single source file: **2,865** lines (`< 2,900`).
+
+### Added
+
+* **Open-Sheet Shared Helpers (`catia_mcp/crosscad/open_sheet.py`)**:
+  * `measure_hybrid_shape_tight_bbox_mm`: exact 6-axis plane-gap subtraction via
+    floating `AddNewPlaneOffset` (zero feature-tree footprint; returns `None` if
+    any axis is non-linear; clamps tiny float jitter on zero-thickness planar sheets).
+  * `analyze_stl_open_sheet_topology` & `measure_hybrid_shape_topology_stl`:
+    isolates target `HybridShape` into a temporary STL and computes exact
+    `boundary_loops` and `connected_components` at `0.1 µm` weld tolerance
+    (200× tighter than `S06b`'s `0.02 mm` gap).
+  * `count_solid_features`, `build_open_sheet_baseline`, and
+    `build_open_sheet_metrics` (never fabricates unmeasured counts).
+* **Core Open-Sheet Nodes (`surface_extrude` & `knit_surface`)**:
+  * Added `lower_surface_extrude` (supports `blind` / `mid_plane` and reversal)
+    and `lower_knit_surface` (exact m→mm `merging_distance`,
+    `check_connexity=False`, optional `try_form_solid`).
+  * Registered both nodes in `lowering/__init__.py`, `compiler.py`, and
+    `profile_gate.py` (28 → 30 nodes), and added export support for
+    `HybridShapeAssemble` (`GetDeviation()` → `knit_tolerance`) and open
+    `HybridShapeExtrude` (`surface_extrude`) in `exporter.py`.
+* **`catia_gsd_join` Exact Tolerance & Connexity Controls**:
+  * Added optional `merging_distance` (mm) and `check_connexity` (bool) to
+    `catia_gsd_join`, mapped verbatim to B30-verified
+    `HybridShapeAssemble.SetDeviation` / `SetConnex` (never auto-widens).
+* **Tests**:
+  * Added `tests/test_tier1_surface_hygiene_and_open_sheet_2026_12_31.py` (20 tests).
+  * Added `tests/test_phase65_surface_extrude_knit_and_topology_2026_12_31.py` (5 tests).
+
+### Changed & Fixed
+
+* **CrossCAD-IR `@v1.4.2` Lock**:
+  * Bumped `pyproject.toml` dependency to
+    `crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.4.2`.
+  * Updated `tests/test_crosscad_phase1_and_constraints_2026_12_27.py:316` from
+    pinned `== "1.4.0"` to semver lower bound `>= (1, 4, 2)`.
+* **Tier-1 Surface Hygiene (`profile_gate.py`, `compiler.py`, `lowering/surface.py`, `exporter.py`)**:
+  * Migrated `surface_offset` export from legacy `"reverse"` to canonical
+    boolean `"reversed"`. Consumer accepts `"reversed"`, rejects conflicting /
+    non-bool values and legacy `"reverse"` under profiles `1.3`/`1.4`, warns
+    under `1.1`/`1.2`, and preserves B30-calibrated `bounded_surface_normals`
+    normal compensation (verified zero sign inversion on `S02a` `+5 mm` vs
+    `S02b` `-5 mm`).
+  * Emits `THICKEN_SIDE_OMITTED` warning when `thicken.side` is omitted.
+  * Fails closed with `GAP_EXT_PRECONDITION_FAILED` on uncalibrated G1/G2
+    continuity keys for `loft`, `surface_loft`, and `surface_fill`.
+* **Bounded `surface_planar`, `trim_surface` Mutual Guard & `executor.py` Open-Sheet Fallback**:
+  * Expanded `bounded_planar_surfaces` in `compiler.py` so standalone
+    `surface_planar` sheets (e.g. `S01`) and sheets consumed by `knit_surface` /
+    `thicken` stay bounded while `surface_cut` / non-mutual `trim_surface`
+    cutters stay infinite datum planes.
+  * `lower_trim_surface` (`mutual=True`) rejects `> 2` `surface_bodies` and
+    forwards `reverse1` / `reverse2`.
+  * `executor.py` catches `catia_get_inertia` `PRECONDITION_FAILED` for
+    open-sheet baselines, emitting `verify.output_kind`,
+    `verify.metrics.tight_bbox_mm`, `verify.open_sheet_metrics`, and measured
+    `signed_shift_m`.
+  * `baseline.py` forwards `output_kind` to `crosscad_ir.baseline.compare`
+    (with backward-compatible fallback for packages `< 1.4.2`).
+
+### Verified
+
+* **Offline Test Suite**:
+  * Dev machine (with sibling `CrossCAD-IR` checkout): **3,465 passed, 1 skipped, 0 failed**
+    (skip: optional unbundled `小小机器狗_跨软件三维建模自然语言说明_v1.5.txt`).
+  * Static gates (`test_argument_envelopes.py`, `test_readme_tool_counts.py`): **0 failed**.
+* **Live CATIA V5-6R2020 (B30 SP0) — Phase 6.5 Open-Sheet Pilot (`final_reload`, `CATIA_OPEN_DOCS = 0`)**:
+  * **6/6 `PASS_CORE_STRICT`** (`surface_area_rel = 1.36e-16`, `bbox_abs_m = 0.0`,
+    `cg_dist_m <= 5.79e-19 m`, `solid_count = 0`):
+    * `S01` (`s01_planar_sheet`): `loops=1`, `comp=1`, `max_normal_deg=0.0`, `normal_reversed=false`.
+    * `S02a` (`s02a_offset_pos5`): `loops=1`, `comp=1`, `signed_shift_m=+0.005` (err `0.0`).
+    * `S02b` (`s02b_offset_neg5`): `loops=1`, `comp=1`, `signed_shift_m=-0.005` (err `0.0`).
+    * `S03` (`s03_open_extrude_sheet`): `loops=1`, `comp=1`.
+    * `S06a` (`s06a_knit_two_sheets_zero_gap`, `SetDeviation(0.01)`): `loops=1`, `comp=1`.
+    * `S06b` (`s06b_knit_gap_0p02_fail_closed`, `SetDeviation(0.01)`): `loops=2`, `comp=2` (fail-closed, never auto-widened).
+
 ## [1.20.1] — 2026-12-30 · Single-Source-of-Truth Profile 1.4 Descriptions, Path-Guard Hardening & Dual-Env Test Reporting
 
 A PATCH release addressing all findings (P2, P3-1, P3-2) from the third-party

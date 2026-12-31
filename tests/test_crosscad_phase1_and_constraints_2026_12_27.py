@@ -313,4 +313,4 @@ def test_catia_inertia_to_baseline_and_server_info():
     assert cx["conformance_level"] == "L4"
     assert cx["extensions_namespace"] == "catia"
     assert cx["profiles_supported"] == ["1.4", "1.3", "1.2", "1.1", "1.0"]
-    assert cx["package_version"] == "1.4.0"
+    assert tuple(int(p) for p in cx["package_version"].split(".")[:3]) >= (1, 4, 2)

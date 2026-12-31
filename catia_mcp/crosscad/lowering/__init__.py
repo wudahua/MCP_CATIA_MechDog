@@ -25,8 +25,10 @@ from catia_mcp.crosscad.lowering.revolve import lower_revolve
 from catia_mcp.crosscad.lowering.sketch import lower_sketch
 from catia_mcp.crosscad.lowering.surface import (
     lower_box,
+    lower_knit_surface,
     lower_loft,
     lower_surface_cut,
+    lower_surface_extrude,
     lower_surface_offset,
     lower_surface_planar,
     lower_surface_revolve,
@@ -47,6 +49,7 @@ __all__ = [
     "lower_extrude",
     "lower_fillet",
     "lower_hole",
+    "lower_knit_surface",
     "lower_linear_pattern",
     "lower_loft",
     "lower_mate",
@@ -57,6 +60,7 @@ __all__ = [
     "lower_shell",
     "lower_sketch",
     "lower_surface_cut",
+    "lower_surface_extrude",
     "lower_surface_offset",
     "lower_surface_planar",
     "lower_surface_revolve",
