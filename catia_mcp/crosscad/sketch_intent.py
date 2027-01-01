@@ -1023,3 +1023,367 @@ def extract_sketch_intent_from_catia(
             dropped_drift_dimensions=dropped_dd,
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 8 Step 8.4 — Chirality, Micro-Gap, Endpoint-Role & DOF Invariants
+# ---------------------------------------------------------------------------
+
+_PRIMITIVE_DOF: dict[str, int] = {
+    "point": 2,
+    "line": 4,
+    "circle": 3,
+    "arc": 5,
+    "arc_3point": 5,
+    "rectangle": 4,
+    "slot": 5,
+}
+
+_CONSTRAINT_DOF_COST: dict[str, int] = {
+    "coincident": 2,
+    "concentric": 2,
+    "horizontal": 1,
+    "vertical": 1,
+    "parallel": 1,
+    "perpendicular": 1,
+    "tangent": 1,
+    "equal": 1,
+    "symmetric": 2,
+    "collinear": 2,
+    "midpoint": 2,
+    "fix": 2,
+    "coradial": 3,
+    "pierce": 2,
+}
+
+_DIMENSION_DOF_COST: dict[str, int] = {
+    "length": 1,
+    "distance": 1,
+    "horizontal_distance": 1,
+    "vertical_distance": 1,
+    "radius": 1,
+    "diameter": 1,
+    "angle": 1,
+    "arc_length": 1,
+}
+
+
+def _extract_profile_segments(
+    profile: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], float]:
+    """Extract open wire segments (line/arc/arc_3point) and standalone closed area (m^2)."""
+    segments: list[dict[str, Any]] = []
+    standalone_area = 0.0
+    for prim in profile:
+        if not isinstance(prim, dict):
+            continue
+        pk = str(prim.get("kind") or prim.get("type") or "").strip().lower()
+        if pk == "rectangle":
+            standalone_area += abs(float(prim.get("width", 0.0)) * float(prim.get("height", 0.0)))
+        elif pk == "circle":
+            rad = (
+                0.5 * float(prim["diameter"])
+                if "diameter" in prim
+                else float(prim.get("radius", 0.0))
+            )
+            standalone_area += math.pi * rad * rad
+        elif pk == "slot":
+            length = abs(float(prim.get("length", 0.0)))
+            width = abs(float(prim.get("width", 0.0)))
+            r = 0.5 * width
+            standalone_area += max(0.0, length - width) * width + math.pi * r * r
+        elif pk == "polygon":
+            pts = prim.get("points") or []
+            if isinstance(pts, list) and len(pts) >= 3:
+                acc = 0.0
+                for idx in range(len(pts)):
+                    x1, y1 = float(pts[idx][0]), float(pts[idx][1])
+                    x2, y2 = float(pts[(idx + 1) % len(pts)][0]), float(pts[(idx + 1) % len(pts)][1])
+                    acc += x1 * y2 - x2 * y1
+                standalone_area += 0.5 * acc
+        elif pk == "line":
+            lg = _line_geom_m(prim)
+            if lg is not None:
+                segments.append({"p1": (lg[0], lg[1]), "p2": (lg[2], lg[3]), "seg_area": 0.0})
+        elif pk == "arc":
+            cx, cy = float(prim.get("cx", 0.0)), float(prim.get("cy", 0.0))
+            if "x1" in prim and "y1" in prim and "x2" in prim and "y2" in prim:
+                p1 = (float(prim["x1"]), float(prim["y1"]))
+                p2 = (float(prim["x2"]), float(prim["y2"]))
+                r = math.hypot(p1[0] - cx, p1[1] - cy)
+                a1 = math.atan2(p1[1] - cy, p1[0] - cx)
+                a2 = math.atan2(p2[1] - cy, p2[0] - cx)
+                ccw = bool(prim.get("ccw", True))
+                dtheta = a2 - a1
+                if ccw:
+                    while dtheta <= 0.0:
+                        dtheta += 2.0 * math.pi
+                else:
+                    while dtheta >= 0.0:
+                        dtheta -= 2.0 * math.pi
+                seg_area = 0.5 * r * r * (dtheta - math.sin(dtheta))
+                segments.append({"p1": p1, "p2": p2, "seg_area": seg_area})
+            elif "center" in prim and "radius" in prim and "start_angle" in prim and "end_angle" in prim:
+                c = prim["center"]
+                cx, cy = float(c[0]), float(c[1])
+                r = float(prim["radius"])
+                a1 = float(prim["start_angle"])
+                a2 = float(prim["end_angle"])
+                p1 = (cx + r * math.cos(a1), cy + r * math.sin(a1))
+                p2 = (cx + r * math.cos(a2), cy + r * math.sin(a2))
+                dtheta = a2 - a1
+                seg_area = 0.5 * r * r * (dtheta - math.sin(dtheta))
+                segments.append({"p1": p1, "p2": p2, "seg_area": seg_area})
+        elif pk == "arc_3point":
+            cg = _circle_geom_m(prim)
+            if cg is not None:
+                cx, cy, r = cg
+                p1 = (float(prim["x1"]), float(prim["y1"]))
+                pm = (float(prim["xm"]), float(prim["ym"]))
+                p2 = (float(prim["x2"]), float(prim["y2"]))
+                a1 = math.atan2(p1[1] - cy, p1[0] - cx)
+                am = math.atan2(pm[1] - cy, pm[0] - cx)
+                a2 = math.atan2(p2[1] - cy, p2[0] - cx)
+                d_ccw_end = (a2 - a1) % (2.0 * math.pi)
+                d_ccw_mid = (am - a1) % (2.0 * math.pi)
+                if 0.0 < d_ccw_mid < d_ccw_end:
+                    dtheta = d_ccw_end
+                else:
+                    dtheta = d_ccw_end - 2.0 * math.pi
+                seg_area = 0.5 * r * r * (dtheta - math.sin(dtheta))
+                segments.append({"p1": p1, "p2": p2, "seg_area": seg_area})
+    return segments, standalone_area
+
+
+def _chain_segments(
+    segments: list[dict[str, Any]],
+    *,
+    chain_tol_m: float = 1e-5,
+) -> tuple[list[list[dict[str, Any]]], float]:
+    """Greedily chain directed line/arc segments into loops and report max endpoint gap (m)."""
+    remaining = list(segments)
+    loops: list[list[dict[str, Any]]] = []
+    max_gap = 0.0
+    while remaining:
+        cur = remaining.pop(0)
+        chain = [cur]
+        while True:
+            tail = chain[-1]["p2"]
+            best_idx = -1
+            best_rev = False
+            best_dist = float("inf")
+            for i, cand in enumerate(remaining):
+                d_fwd = math.hypot(cand["p1"][0] - tail[0], cand["p1"][1] - tail[1])
+                if d_fwd < best_dist:
+                    best_dist, best_idx, best_rev = d_fwd, i, False
+                d_rev = math.hypot(cand["p2"][0] - tail[0], cand["p2"][1] - tail[1])
+                if d_rev < best_dist:
+                    best_dist, best_idx, best_rev = d_rev, i, True
+            d_close = math.hypot(chain[0]["p1"][0] - tail[0], chain[0]["p1"][1] - tail[1])
+            if len(chain) >= 2 and d_close <= chain_tol_m and d_close <= best_dist + 1e-12:
+                max_gap = max(max_gap, d_close)
+                break
+            if best_idx < 0 or best_dist > chain_tol_m:
+                if len(chain) >= 2:
+                    max_gap = max(max_gap, d_close)
+                break
+            max_gap = max(max_gap, best_dist)
+            nxt = remaining.pop(best_idx)
+            if best_rev:
+                nxt = {"p1": nxt["p2"], "p2": nxt["p1"], "seg_area": -nxt["seg_area"]}
+            chain.append(nxt)
+        loops.append(chain)
+    return loops, max_gap
+
+
+def sketch_profile_signed_area_m2(
+    profile: list[dict[str, Any]],
+    *,
+    chain_tol_m: float = 1e-5,
+) -> float:
+    """Compute signed 2D area (m^2) of a sketch profile (>0 CCW, <0 CW, 0 if open)."""
+    segments, standalone_area = _extract_profile_segments(profile)
+    total = standalone_area
+    if segments:
+        loops, _ = _chain_segments(segments, chain_tol_m=chain_tol_m)
+        for chain in loops:
+            if len(chain) < 2:
+                continue
+            close_gap = math.hypot(chain[-1]["p2"][0] - chain[0]["p1"][0], chain[-1]["p2"][1] - chain[0]["p1"][1])
+            if close_gap > chain_tol_m:
+                continue
+            area = 0.0
+            for seg in chain:
+                x1, y1 = seg["p1"]
+                x2, y2 = seg["p2"]
+                area += 0.5 * (x1 * y2 - x2 * y1) + seg["seg_area"]
+            total += area
+    return total
+
+
+def sketch_max_endpoint_gap_m(
+    profile: list[dict[str, Any]],
+    *,
+    chain_tol_m: float = 1e-4,
+) -> float:
+    """Return max endpoint micro-gap (m) across chained ``line``/``arc`` sketch loops."""
+    segments, _ = _extract_profile_segments(profile)
+    if len(segments) < 2:
+        return 0.0
+    _, max_gap = _chain_segments(segments, chain_tol_m=chain_tol_m)
+    return max_gap
+
+
+def sketch_endpoint_roles_snapshot(profile: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Snapshot keyed ``eid`` geometry kinds, sizes (m), and canonical 2D point roles."""
+    out: dict[str, dict[str, Any]] = {}
+    for prim in profile:
+        if not isinstance(prim, dict):
+            continue
+        eid = str(prim.get("eid") or "").strip()
+        if not eid:
+            continue
+        pk = str(prim.get("kind") or prim.get("type") or "").strip().lower()
+        size_m = 0.0
+        pts: dict[str, list[float]] = {}
+        if pk == "line":
+            lg = _line_geom_m(prim)
+            if lg is not None:
+                size_m = lg[6]
+            for role in ("start", "end", "mid"):
+                p = _ref_point_2d_m(prim, role)
+                if p is not None:
+                    pts[role] = [round(p[0], 9), round(p[1], 9)]
+        elif pk in ("circle", "arc", "arc_3point"):
+            cg = _circle_geom_m(prim)
+            if cg is not None:
+                size_m = cg[2]
+            roles = ("center", "left_tangent", "right_tangent", "top_tangent", "bottom_tangent")
+            if pk in ("arc", "arc_3point"):
+                roles = ("start", "end", "mid") + roles
+            for role in roles:
+                p = _ref_point_2d_m(prim, role)
+                if p is not None:
+                    pts[role] = [round(p[0], 9), round(p[1], 9)]
+        elif pk == "point":
+            p = _ref_point_2d_m(prim, "whole")
+            if p is not None:
+                pts["whole"] = [round(p[0], 9), round(p[1], 9)]
+            size_m = 1.0  # non-degenerate sentinel for point entities
+        out[eid] = {"kind": pk, "length_or_radius_m": round(size_m, 9), "points": pts}
+    return out
+
+
+def estimate_sketch_remaining_dof(sketch_node: dict[str, Any]) -> int:
+    """Estimate conservative remaining sketch DOF from profile primitives, constraints, and driving dims."""
+    profile = sketch_node.get("profile") or []
+    dof = 0
+    for prim in profile:
+        if not isinstance(prim, dict):
+            continue
+        pk = str(prim.get("kind") or prim.get("type") or "").strip().lower()
+        dof += _PRIMITIVE_DOF.get(pk, 0)
+    for cst in sketch_node.get("constraints") or []:
+        if not isinstance(cst, dict):
+            continue
+        ctype = str(cst.get("type") or "").strip().lower()
+        dof -= _CONSTRAINT_DOF_COST.get(ctype, 1)
+    for dim in sketch_node.get("dimensions") or []:
+        if not isinstance(dim, dict):
+            continue
+        if dim.get("driving") is False:
+            continue
+        dtype = str(dim.get("type") or "").strip().lower()
+        dof -= _DIMENSION_DOF_COST.get(dtype, 1)
+    return max(0, dof)
+
+
+def compare_sketch_edit_invariants(
+    before_sketch: dict[str, Any],
+    after_sketch: dict[str, Any],
+    *,
+    before_dof_override: int | None = None,
+    after_dof_override: int | None = None,
+    max_gap_tol_m: float = 1e-6,
+) -> dict[str, Any]:
+    """Verify Phase 8 Step 8.4 L4 chirality, endpoint-role continuity, and remaining DOF invariants."""
+    prof_before = before_sketch.get("profile") or []
+    prof_after = after_sketch.get("profile") or []
+    area_before = sketch_profile_signed_area_m2(prof_before)
+    area_after = sketch_profile_signed_area_m2(prof_after)
+    chirality_ok = (
+        abs(area_before) > 1e-12
+        and abs(area_after) > 1e-12
+        and (area_before * area_after) > 0.0
+    )
+
+    max_gap_after = sketch_max_endpoint_gap_m(prof_after)
+    closure_ok = max_gap_after <= max_gap_tol_m
+
+    snap_before = sketch_endpoint_roles_snapshot(prof_before)
+    snap_after = sketch_endpoint_roles_snapshot(prof_after)
+    shared_eids = sorted(set(snap_before) & set(snap_after))
+    roles_ok = closure_ok and (
+        len(snap_before) == len(snap_after) == len(shared_eids)
+        if (snap_before or snap_after)
+        else True
+    )
+    if roles_ok:
+        for eid in shared_eids:
+            b, a = snap_before[eid], snap_after[eid]
+            if b["kind"] != a["kind"] or a["length_or_radius_m"] <= 1e-7:
+                roles_ok = False
+                break
+
+    dof_before = (
+        int(before_dof_override)
+        if before_dof_override is not None
+        else estimate_sketch_remaining_dof(before_sketch)
+    )
+    dof_after = (
+        int(after_dof_override)
+        if after_dof_override is not None
+        else estimate_sketch_remaining_dof(after_sketch)
+    )
+    dof_ok = dof_after == dof_before
+
+    invariants = [
+        {
+            "name": "sketch_signed_area_chirality",
+            "expected": "positive" if area_before >= 0.0 else "negative",
+            "actual": ("positive" if area_after > 0.0 else ("negative" if area_after < 0.0 else "zero")),
+            "measured_on_state": "post_reload",
+            "passed": chirality_ok,
+            "scope": "local_feature",
+        },
+        {
+            "name": "sketch_endpoint_roles_continuity",
+            "expected": True,
+            "actual": roles_ok,
+            "measured_on_state": "post_reload",
+            "passed": roles_ok,
+            "scope": "topology_count",
+        },
+        {
+            "name": "sketch_remaining_dof_invariant",
+            "expected": dof_before,
+            "actual": dof_after,
+            "measured_on_state": "post_reload",
+            "passed": dof_ok,
+            "scope": "local_feature",
+        },
+    ]
+
+    return {
+        "signed_area_before_m2": area_before,
+        "signed_area_after_m2": area_after,
+        "chirality_preserved": chirality_ok,
+        "max_gap_after_m": max_gap_after,
+        "closure_preserved": closure_ok,
+        "endpoint_roles_consistent": roles_ok,
+        "dof_before": dof_before,
+        "dof_after": dof_after,
+        "remaining_dof_consistent": dof_ok,
+        "passed": chirality_ok and closure_ok and roles_ok and dof_ok,
+        "invariants": invariants,
+    }

@@ -2,6 +2,51 @@
 
 All notable changes to this project are documented here.
 
+## [1.22.1] — 2027-01-01 · CI Ruff Fix & Phase 8 Step 8.4 Readiness (`8Bar_Elevator` Chirality/DOF Helpers + Runner)
+
+A PATCH release delivering a CI-green formal tag after fixing the `v1.22.0`
+ruff `F841` failure (`c550963`), and pre-staging **Phase 8 Step 8.4**
+chirality, endpoint-gap, endpoint-role, and remaining-DOF invariant helpers
+plus the `8Bar_Elevator` acceptance runner so CATIA Wave 2 can execute
+immediately once `sw_8bar_elevator_assembly_v14` merges. Public tools: **177**
+(`core`: **84**). `bare_tools`: **0**. `scan_bare_raises`: **0**. Max single
+source file (`splitlines()`): **2,869** lines (`catia_mcp/tools/planner.py`,
+`< 2,900`).
+
+### Fixed
+
+* **CI Ruff `F841` (`c550963`)**: Removed the unused local variable `el_names`
+  in `catia_mcp/crosscad/sketch_intent.py` so `test (3.10)`, `test (3.12)`, and
+  `release` all pass cleanly on the formal release tag.
+
+### Added
+
+* **Phase 8 Step 8.4 Invariant Helpers (`catia_mcp/crosscad/sketch_intent.py`)**:
+  * `sketch_profile_signed_area_m2` (exact signed 2D area for `rectangle`,
+    `circle`, `slot`, `polygon`, and chained `line`/`arc`/`arc_3point` loops).
+  * `sketch_max_endpoint_gap_m` (max micro-gap across chained wire loops).
+  * `sketch_endpoint_roles_snapshot` (keyed `eid` kinds, sizes, and 9 point roles).
+  * `estimate_sketch_remaining_dof` (conservative topological DOF estimate).
+  * `compare_sketch_edit_invariants` (emits 3 schema-valid
+    `crosscad-edit-trial/1` `dependency_audit.invariants[]` entries with
+    `measured_on_state="post_reload"`).
+* **Step 8.4 Runner (`scripts/phase8_step84_8bar_runner.py`)**:
+  * Zero-CATIA `--dry-run` preflight (`verify_export(profile="1.4", strict_intent=True)`,
+    `compile_ir_to_plan`, signed area & micro-gap sweep) and live CATIA V5
+    part + assembly `final_reload` replay emitting verified
+    `crosscad-evidence/1` JSON (UTF-8 without BOM, LF).
+* **Tests**: Added `tests/test_phase8_step84_chirality_and_runner_2027_01_01.py`
+  (CCW/CW chirality flip, `2 µm` micro-gap, DOF jump, degenerate segment, and
+  synthetic mini-assembly preflight).
+
+### Verification (Dual-Environment Offline Counts)
+
+* Dev env (with sibling `CrossCAD-IR @ 6d95128`): **`3,485 passed, 1 skipped, 0 failed`**.
+* Clean checkout (`CROSSCAD_IR_REPO=""`): **`3,472 passed, 14 skipped, 0 failed`**.
+* Static guards: `ruff check` (both CI commands) clean, `bare_tools == 0`,
+  `scan_bare_raises == []`, max `.py` (`splitlines()`): **`2,869`** lines
+  (`catia_mcp/tools/planner.py`).
+
 ## [1.22.0] — 2027-01-01 · CrossCAD-IR v1.4.3 Lock, Phase 8 Step 8.3 Sketch Design-Intent Layer & v1.21.0 Feedback Fixes
 
 A MINOR release upgrading the `crosscad-ir` dependency lock to **`@v1.4.3`**,
