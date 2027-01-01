@@ -894,7 +894,6 @@ def extract_sketch_intent_from_catia(
             for k in (1, 2, 3)
         ]
         el_pairs = [(n, d) for n, d in el_pairs if n or d]
-        el_names = [n or d for n, d in el_pairs]
 
         # Dimensional constraints
         if tcode in (CST_DISTANCE, CST_LENGTH, CST_ANGLE, CST_RADIUS):
