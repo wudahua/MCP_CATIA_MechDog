@@ -862,6 +862,9 @@ class MeasurementInertiaMixin:
             "center_of_gravity_mm": {k: round(acc[i] / total, 4)
                                      for i, k in enumerate("xyz")},
             "complete": not skipped,
+            "inertia_matrix_note": (
+                "Not aggregated on assemblies; query each component part individually."
+            ),
             "instances": instances,
             "assembly_depth_max": depth_max,
             "elapsed_ms": elapsed,

@@ -2,6 +2,98 @@
 
 All notable changes to this project are documented here.
 
+## [1.22.0] — 2027-01-01 · CrossCAD-IR v1.4.3 Lock, Phase 8 Step 8.3 Sketch Design-Intent Layer & v1.21.0 Feedback Fixes
+
+A MINOR release upgrading the `crosscad-ir` dependency lock to **`@v1.4.3`**,
+delivering **Phase 8 Step 8.3** (sketch design-intent consumption, drift
+guards, reverse export, and `verify_export(strict_intent=True)` gating), and
+resolving both the `8Bar_Elevator` R32 SP6 rebuild feedback and all 3 P3
+hygiene findings from the `v1.21.0` acceptance report. Public tools: **177**
+(`core`: **84**). `bare_tools`: **0**. `scan_bare_raises`: **0**. Max single
+source file (`len(p.read_text(encoding="utf-8").splitlines())`): **2,869**
+lines (`catia_mcp/tools/planner.py`, `< 2,900`).
+
+### Added
+
+* **Phase 8 Step 8.3 — Sketch Design-Intent Layer (`catia_mcp/crosscad/sketch_intent.py`)**:
+  * Upgraded `crosscad-ir` dependency lock to **`@v1.4.3`** (`VERIFY_EXPORT=True`).
+  * Consumer (`lowering/sketch.py`, `v14_runtime.py`, `executor.py`): applies
+    geometric constraints and driving dimensions with B30-verified
+    `CatConstraintType` mappings, VBScript `DisplayName` dual matching,
+    existing `Radius` reuse, dual-center `CST_COINCIDENT(2)` concentricity,
+    geometric drift guards (`SKETCH_INTENT_DRIFT`, `stage="validate"`), and
+    `verify.design_intent_metrics`.
+  * Exporter (`exporter.py`): extracts sketch constraints and dimensions back
+    into CrossCAD-IR (`宁丢不假`), populates `catia_name_to_node_id[sh_name]`
+    on `ConstRadEdgeFillet` / `Chamfer`, and gates exports through
+    `crosscad_ir.verify_export(..., strict_intent=True)`.
+  * Live CATIA V5 B30 SP0 verified: 2-hole plate `9/9` constraints + `5/5`
+    dimensions (`ΔV = 1.06e-5 mm³`), `verify_export` clean
+    (`silent_drop_sketch_ids=[]`, `unaccounted_roots=[]`), canonical
+    `8Bar_Elevator_joint_arm_big` `8/10` constraints + `3/3` dimensions with
+    in-place L4 edit **`D_hole_pitch: 120 → 150 mm` (`ΔV = +9,000.0 mm³`)**.
+
+### Fixed
+
+* **`fillet` Tangent Propagation Round-Trip (P1-1)**:
+  * `lower_fillet` (`lowering/dressup.py`) now forwards `propagation` and
+    `propagate_tangent: true` → `"tangency"` (matching `lower_chamfer`).
+  * `exporter.py` reads `ConstRadEdgeFillet.EdgePropagation == 1` back as
+    `propagate_tangent: true`. Live B30 SP0 round-trip verified on an obround
+    boss (`EdgePropagation=1`, `V=16,592.1906 mm³`, exported
+    `propagate_tangent: true`).
+* **Assembly `component.fixed=true` & `circle` Mate Anchors (P1-2 / P1-3)**:
+  * `lower_component` emits a stage-0 `catia_add_assembly_constraint`
+    (`type: "fix"`) when `fixed: true`; `compiler.py` routes all
+    `catia_add_assembly_constraint` steps into the sorted mate stages so stage-0
+    `fix` runs **after** all component adds/poses and **before** stages 1–4.
+  * `executor.py` preserves component instance names in `node_features` instead
+    of letting stage-0 `fix` overwrite them.
+  * `lowering/assembly.py` maps `"circle"` anchors to cylinder faces
+    (`geometry_name=4`, `kind="axis"`, `from_circle_edge=true`), upgrades
+    `coincident(circle, circle)` to stage-1 `concentric` with explicit
+    `CIRCLE_COINCIDENT_LOWERED_TO_CONCENTRIC` warning, and preserves/warns on
+    unknown anchor kinds (`UNKNOWN_MATE_ANCHOR_KIND`) instead of silently
+    degrading to component-level references.
+  * `assembly_refs.py` (`match_face_anchor`) adds cylinder-axis radial distance
+    fallback (`on_axis_fallback`) so circular end-face centers displaced axially
+    past `tol_mm` still uniquely match their cylinder face.
+  * Live B30 SP0 verified: 2-part assembly (`fixed: true` +
+    `coincident(circle, circle)` displaced 15 mm axially) solved stage 0 + stage 1
+    with `Status=0`, `final_reload` ok, `CATIA_OPEN_DOCS == 0`.
+* **Honest Conservative Mesh Bounding Box Fallback (P2-5)**:
+  * When `catia_get_extreme_point` omits `box` and `_measure_tight_bbox_mm`
+    falls back to tessellated `catia_get_bounding_box`, it marks
+    `conservative=True`; `executor.py` reports `tight_bbox_mm=None` +
+    `mesh_bbox_mm` + `BBOX_MESH_CONSERVATIVE_FALLBACK`, and `baseline.py` sets
+    `bbox_is_conservative=True` without `tight_bbox_m` so
+    `crosscad_ir.baseline.compare()` returns honest **`UNKNOWN`** instead of a
+    false `FAIL`.
+* **`HybridShapeExtrude` Signed Offset Span (Doc 2 P3-2)**:
+  * Empirically probed on live CATIA V5 B30 SP0:
+    `(20, -5) → 15.0 mm (cog_z=12.5)`, `(-5, 20) → 15.0 mm (cog_z=-12.5)`,
+    `(10, 10) → 20.0 mm`, `(20, 0) → 20.0 mm`. Replaced
+    `abs(BeginOffset) + abs(EndOffset)` with `_hybrid_extrude_span_mm` at both
+    export sites in `exporter.py`.
+* **Ergonomics & Hygiene (P2-6 / P2-8 / P3-9 / Doc 2 P3-1 & P3-3)**:
+  * Added `inertia_matrix_note` to assembly `catia_get_inertia` payloads.
+  * Clarified `catia_execute_ir`'s `keep_open` default (`false` closes after
+    `final_reload` so `CATIA_OPEN_DOCS == 0`).
+  * `catia_set_view` accepts `"iso"` as an alias for `"isometric"` and lists
+    valid views in `UNKNOWN_VIEW`.
+  * Aligned `AGENTS.md` single-file guardrail from `< 3,000` to `< 2,900` lines.
+  * Unified `tests/test_phase65_surface_extrude_knit_and_topology_2026_12_31.py`
+    to use `tests._crosscad_paths.require_crosscad_ir_repo`.
+
+### Verification (Dual-Environment Offline Counts)
+
+* Dev env (with sibling `CrossCAD-IR @ 6d95128`): **`3,482 passed, 1 skipped, 0 failed`**
+  (the single skip is the optional unbundled MechDog spec text file).
+* Clean checkout (`CROSSCAD_IR_REPO=""`): **`3,469 passed, 14 skipped, 0 failed`**
+  (13 explicit `_crosscad_paths.py` skips + 1 unbundled MechDog spec text file).
+* Static guards: `bare_tools == 0`, `scan_bare_raises == []`, max `.py`
+  (`splitlines()`): **`2,869`** lines (`catia_mcp/tools/planner.py`).
+
 ## [1.21.0] — 2026-12-31 · CrossCAD-IR v1.4.2 Lock, Tier-1 Surface Hygiene & Open-Sheet Core Support (6/6 Phase 6.5 Pilot)
 
 A MINOR release upgrading the `crosscad-ir` dependency lock to **`@v1.4.2`**,

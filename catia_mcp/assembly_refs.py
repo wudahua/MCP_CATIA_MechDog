@@ -546,12 +546,15 @@ def match_face_anchor(
         dist = 0.0
         on_plane_fallback = False
         plane_dist = 0.0
+        on_axis_fallback = False
+        axis_score = 0.0
         if near_pt is not None:
             cog = f["cog_mm"]
             dist = math.dist(cog, near_pt)
             if dist > tol_mm:
                 p_orig = f.get("plane_origin_mm")
                 p_norm = f.get("plane_normal")
+                raw_dir = anchor.get("dir")
                 if (
                     not require_cylinder
                     and (geom_id == 7 or want_geom == 7)
@@ -569,7 +572,22 @@ def match_face_anchor(
                         )
                         if plane_dist <= min(tol_mm, 1.0):
                             on_plane_fallback = True
-                if not on_plane_fallback:
+                elif (
+                    (require_cylinder or geom_id == 4 or want_geom == 4)
+                    and isinstance(raw_dir, (list, tuple))
+                    and len(raw_dir) == 3
+                ):
+                    u = _unit_vec3(raw_dir)
+                    if u is not None:
+                        vx = near_pt[0] - float(cog[0])
+                        vy = near_pt[1] - float(cog[1])
+                        vz = near_pt[2] - float(cog[2])
+                        axial = abs(vx * u[0] + vy * u[1] + vz * u[2])
+                        radial = math.sqrt(max(0.0, vx * vx + vy * vy + vz * vz - axial * axial))
+                        if radial <= min(tol_mm, 1.0):
+                            on_axis_fallback = True
+                            axis_score = radial + 0.01 * axial
+                if not on_plane_fallback and not on_axis_fallback:
                     continue
 
         area_score = 0.0
@@ -587,7 +605,12 @@ def match_face_anchor(
                 continue
             radius_score = r_diff * 5.0
 
-        base_dist = (plane_dist + 1e-3 * dist) if on_plane_fallback else dist
+        if on_plane_fallback:
+            base_dist = plane_dist + 1e-3 * dist
+        elif on_axis_fallback:
+            base_dist = axis_score
+        else:
+            base_dist = dist
         scored.append((base_dist + area_score + radius_score, f))
 
     if not scored:

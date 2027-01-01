@@ -756,6 +756,29 @@ def dispatch_internal_step(
         return exec_pad_or_pocket_from_ref(conn, part, tool_router, args, is_cut=False)
     if tool_name == "_catia_pocket_from_ref":
         return exec_pad_or_pocket_from_ref(conn, part, tool_router, args, is_cut=True)
+    if tool_name == "_catia_apply_sketch_intent":
+        from catia_mcp.crosscad.sketch_intent import apply_sketch_design_intent
+
+        sk_mod = tool_router.get("catia_close_sketch")
+        sketch = getattr(sk_mod, "_active_sketch", None) if sk_mod is not None else None
+        if sketch is None and args.get("sketch_id"):
+            try:
+                sketch = part.FindObjectByName(str(args["sketch_id"]))
+            except Exception:  # noqa: BLE001
+                sketch = None
+        if sketch is None:
+            raise CodedError(
+                f"No active open sketch found for design-intent step '{args.get('sketch_id')}'.",
+                code="PRECONDITION_FAILED",
+                stage="validate",
+            )
+        res = apply_sketch_design_intent(conn, part, sketch, args)
+        return success_result(
+            "catia_execute_ir",
+            f"Applied sketch design intent on '{args.get('sketch_id')}'.",
+            data=res,
+            modified=True,
+        )
     raise CodedError(
         f"Unknown internal CrossCAD runtime step: {tool_name!r}",
         code="TOOL_NOT_FOUND",

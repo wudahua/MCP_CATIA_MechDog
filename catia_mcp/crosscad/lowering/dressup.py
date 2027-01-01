@@ -21,6 +21,11 @@ def _anchor_points_mm(raw_anchors: list[dict[str, Any]]) -> list[list[float]]:
 def lower_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
     args: dict[str, Any] = {"radius": m_to_mm(float(node.get("radius", 0.001)))}
+    raw_prop = node.get("propagation")
+    if isinstance(raw_prop, str) and raw_prop.strip():
+        args["propagation"] = raw_prop.strip().lower()
+    elif bool(node.get("propagate_tangent", False)):
+        args["propagation"] = "tangency"
     if isinstance(node.get("edges"), list):
         pts = _anchor_points_mm(node["edges"])
         if pts:

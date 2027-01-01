@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from crosscad_ir import validate as cx_validate
+from crosscad_ir import validate as cx_validate, verify_export as cx_verify_export
 
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
 from catia_mcp.crosscad.open_sheet import (
@@ -26,6 +26,7 @@ from catia_mcp.crosscad.open_sheet import (
     count_solid_features,
     measure_hybrid_shape_tight_bbox_mm,
 )
+from catia_mcp.crosscad.sketch_intent import extract_sketch_intent_from_catia
 from catia_mcp.crosscad.units import _cross, _dot, _norm, deg_to_rad, mm_to_m, vec_mm_to_m
 from catia_mcp.results import CodedError, success_result
 from catia_mcp.sketch_frames import read_absolute_axes
@@ -557,11 +558,19 @@ def _read_sketch_centerline_axis_m(app: Any, sketch: Any) -> dict[str, float] | 
     return {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
 
 
-def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _read_sketch_profile_m(
+    app: Any,
+    sketch: Any,
+    *,
+    preserve_lines: bool = False,
+    record_out: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Extract 2D profile entities from ``sketch.GeometricElements`` via CATScript."""
     warnings: list[dict[str, Any]] = []
     lines_mm: list[tuple[list[float], list[float]]] = []
+    line_objs: list[Any] = []
     others: list[dict[str, Any]] = []
+    other_objs: list[tuple[str, Any]] = []
     ge = sketch.GeometricElements
     for j in range(1, int(ge.Count) + 1):
         g = ge.Item(j)
@@ -583,6 +592,7 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                 sp = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.StartPoint])]
                 ep = [float(x) for x in _vb_eval(app, "cx_pt2d", [g.EndPoint])]
                 lines_mm.append((sp, ep))
+                line_objs.append(g)
             except Exception as exc:  # noqa: BLE001
                 warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Line2D read failed: {exc}"})
         elif gtn == "Circle2D":
@@ -602,6 +612,7 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                         "x2": _round_m(mm_to_m(p1[0])),
                         "y2": _round_m(mm_to_m(p1[1])),
                     })
+                    other_objs.append(("arc_3point", g))
                     continue
             except Exception:  # noqa: BLE001
                 pass
@@ -613,6 +624,7 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                     "cy": _round_m(mm_to_m(cy)),
                     "radius": _round_m(mm_to_m(rad)),
                 })
+                other_objs.append(("circle", g))
             except Exception as exc:  # noqa: BLE001
                 warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Circle2D read failed: {exc}"})
         elif gtn == "Ellipse2D":
@@ -636,6 +648,7 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                     "x2": _round_m(mm_to_m(cx - my * min_r)),
                     "y2": _round_m(mm_to_m(cy + mx * min_r)),
                 })
+                other_objs.append(("ellipse", g))
             except Exception as exc:  # noqa: BLE001
                 warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Ellipse2D read failed: {exc}"})
         elif gtn == "Spline2D":
@@ -659,17 +672,18 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                 if is_closed:
                     sp_ent["closed"] = True
                 others.append(sp_ent)
+                other_objs.append(("spline", g))
             except Exception as exc:  # noqa: BLE001
                 warnings.append({"code": "SKETCH_ENTITY_UNREADABLE", "message": f"Spline2D read failed: {exc}"})
         else:
             warnings.append({"code": "SKETCH_ENTITY_SKIPPED", "message": f"Unsupported sketch entity {gtn!r}."})
 
     entities: list[dict[str, Any]] = []
-    rect = _detect_axis_aligned_rectangle(lines_mm) if not others else None
+    rect = _detect_axis_aligned_rectangle(lines_mm) if (not others and not preserve_lines) else None
     if rect is not None:
         entities.append(rect)
     else:
-        for sp, ep in lines_mm:
+        for li, (sp, ep) in enumerate(lines_mm):
             entities.append({
                 "kind": "line",
                 "x1": _round_m(mm_to_m(sp[0])),
@@ -677,7 +691,32 @@ def _read_sketch_profile_m(app: Any, sketch: Any) -> tuple[list[dict[str, Any]],
                 "x2": _round_m(mm_to_m(ep[0])),
                 "y2": _round_m(mm_to_m(ep[1])),
             })
+            if record_out is not None:
+                lobj = line_objs[li]
+                rec: dict[str, Any] = {"profile_idx": len(entities) - 1, "curve_name": str(getattr(lobj, "Name", "") or "")}
+                try:
+                    rec["start_name"] = str(getattr(lobj.StartPoint, "Name", "") or "")
+                    rec["end_name"] = str(getattr(lobj.EndPoint, "Name", "") or "")
+                except Exception:  # noqa: BLE001
+                    pass
+                record_out.append(rec)
+    base_idx = len(entities)
     entities.extend(others)
+    if record_out is not None:
+        for oi, (okind, oobj) in enumerate(other_objs):
+            rec = {"profile_idx": base_idx + oi, "curve_name": str(getattr(oobj, "Name", "") or "")}
+            if okind in ("circle", "arc_3point"):
+                try:
+                    rec["center_name"] = str(getattr(oobj.CenterPoint, "Name", "") or "")
+                except Exception:  # noqa: BLE001
+                    pass
+            if okind == "arc_3point":
+                try:
+                    rec["start_name"] = str(getattr(oobj.StartPoint, "Name", "") or "")
+                    rec["end_name"] = str(getattr(oobj.EndPoint, "Name", "") or "")
+                except Exception:  # noqa: BLE001
+                    pass
+            record_out.append(rec)
     return entities, warnings
 
 
@@ -768,18 +807,39 @@ def _export_sketch_node(
     origin_m = _round_vec_m(origin_mm)
     xdir = _round_dir(u_raw)
     ydir = _round_dir(v_raw)
-    entities, sk_warns = _read_sketch_profile_m(app, sk)
+    csts_col = getattr(sk, "Constraints", None)
+    has_csts = False
+    try:
+        has_csts = csts_col is not None and int(csts_col.Count) > 0
+    except Exception:  # noqa: BLE001
+        has_csts = False
+    entity_records: list[dict[str, Any]] = []
+    entities, sk_warns = _read_sketch_profile_m(
+        app, sk, preserve_lines=has_csts, record_out=entity_records if has_csts else None
+    )
     ctx["warnings"].extend(sk_warns)
     if not entities:
         return None, f"Sketch {sk_name!r} yielded no exportable 2D profile entities."
     sk_id = _slug_id(sk_name, "sk", fallback_idx, ctx["used_ids"])
-    ctx["nodes"].append({
+    sk_node: dict[str, Any] = {
         "id": sk_id,
         "type": "sketch",
         "ref": _classify_sketch_ref(origin_m, xdir, ydir),
         "frame": {"origin": origin_m, "xdir": xdir, "ydir": ydir},
         "profile": entities,
-    })
+    }
+    if has_csts and entity_records:
+        try:
+            intent_fields = extract_sketch_intent_from_catia(app, sk, entities, entity_records)
+            if intent_fields:
+                sk_node.update(intent_fields)
+        except Exception as exc:  # noqa: BLE001
+            ctx["warnings"].append({
+                "code": "SKETCH_INTENT_EXPORT_FAILED",
+                "node_id": sk_id,
+                "message": f"Sketch constraint export failed on {sk_name!r}: {exc}",
+            })
+    ctx["nodes"].append(sk_node)
     ctx["sketch_name_to_id"][sk_name] = sk_id
     ctx.setdefault("sketch_frames", {})[sk_id] = {
         "origin": origin_m,
@@ -998,12 +1058,19 @@ def _export_body_shapes(
                 })
                 continue
             fid = _slug_id(sh_name, "fillet", i, used_ids)
-            nodes.append({
+            fillet_node: dict[str, Any] = {
                 "id": fid,
                 "type": "fillet",
                 "radius": _round_m(mm_to_m(radius_mm)),
                 "edges": anchors,
-            })
+            }
+            try:
+                if int(getattr(sh, "EdgePropagation", 0)) == 1:  # catTangencyFilletEdgePropagation
+                    fillet_node["propagate_tangent"] = True
+            except Exception:  # noqa: BLE001
+                pass
+            nodes.append(fillet_node)
+            catia_name_to_node_id[sh_name] = fid
 
         elif vb_type == "Chamfer":
             try:
@@ -1051,6 +1118,7 @@ def _export_body_shapes(
             except Exception:  # noqa: BLE001
                 pass
             nodes.append(ch_node)
+            catia_name_to_node_id[sh_name] = cid
 
         elif vb_type == "Shell":
             try:
@@ -1788,6 +1856,17 @@ def _resolve_ref_by_name(part: Any, ref: Any) -> Any | None:
         return None
 
 
+def _hybrid_extrude_span_mm(begin_mm: float, end_mm: float) -> float:
+    """Compute physical span (mm) of a CATIA ``HybridShapeExtrude``.
+
+    Empirically verified on CATIA V5-6R2020 B30 SP0:
+    ``BeginOffset`` extends along ``+dir`` and ``EndOffset`` extends along ``-dir``,
+    so ``(20, -5)`` yields span ``15 mm`` (``z ∈ [5, 20]``), not ``|20| + |-5| = 25 mm``.
+    """
+    span = float(begin_mm) + float(end_mm)
+    return span if span > 1e-6 else 0.0
+
+
 def _export_planar_extrude_surface(
     app: Any,
     spa: Any,
@@ -1801,7 +1880,7 @@ def _export_planar_extrude_surface(
     """Reconstruct a planar ``HybridShapeExtrude`` sheet as ``sketch`` + ``surface_planar``."""
     pinfo = [float(x) for x in _vb_eval(app, "cx_plane_info", [src_meas])]
     area_mm2 = float(src_meas.Area) * 1e6
-    h_mm = abs(float(src_hs.BeginOffset.Value)) + abs(float(src_hs.EndOffset.Value))
+    h_mm = _hybrid_extrude_span_mm(float(src_hs.BeginOffset.Value), float(src_hs.EndOffset.Value))
     if len(pinfo) < 9 or h_mm <= 1e-6 or area_mm2 <= 1e-6:
         return None, [0.0, 0.0, 1.0], f"Planar sheet extrude {src_name!r} lacks readable plane/area/height."
     u_vec = _norm(pinfo[3:6])
@@ -2045,7 +2124,10 @@ def _export_gsd_surface_node(
             if prof_obj is not None and hasattr(prof_obj, "GeometricElements"):
                 sk_id, sk_err = _export_sketch_node(app, prof_obj, 500 + idx, ctx)
                 if sk_id:
-                    depth_mm = abs(float(hs_obj.BeginOffset.Value)) + abs(float(hs_obj.EndOffset.Value))
+                    depth_mm = _hybrid_extrude_span_mm(
+                        float(hs_obj.BeginOffset.Value),
+                        float(hs_obj.EndOffset.Value),
+                    )
                     if depth_mm > 1e-6:
                         ext_id = _slug_id(hs_name, "sf_ext", 620 + idx, used_ids)
                         nodes.append({
@@ -2305,9 +2387,49 @@ def _export_part_doc_to_graph(
             stage="validate",
             modified=False,
         )
+    # Mandatory full Phase 8 outbound export_verify gate (strict_intent=True + source_summary).
+    src_roots: list[str] = []
+    exp_roots: list[str] = []
+    gap_roots = {str(g.get("feature") or "") for g in ctx["gaps"] if g.get("feature")}
+    try:
+        shs = part.MainBody.Shapes
+        for k in range(1, int(shs.Count) + 1):
+            nm = str(getattr(shs.Item(k), "Name", "") or "").strip()
+            if not nm:
+                continue
+            src_roots.append(nm)
+            if nm in ctx["name_to_node_id"]:
+                exp_roots.append(nm)
+    except Exception:  # noqa: BLE001
+        pass
+    if not src_roots:
+        for nm in ctx["name_to_node_id"]:
+            src_roots.append(nm)
+            exp_roots.append(nm)
+    source_summary = {
+        "source_roots": src_roots,
+        "exported_roots": exp_roots,
+        "accounted_gap_roots": sorted(gap_roots),
+    }
+    prof_arg = out_schema.split("/", 1)[-1] if out_schema.startswith("crosscad-ir/") else None
+    export_verify = cx_verify_export(
+        graph,
+        profile=prof_arg,
+        source_summary=source_summary,
+        strict_intent=True,
+    )
+    if not export_verify["ok"]:
+        raise CodedError(
+            f"Exported CrossCAD-IR failed verify_export ({export_verify['code']}): "
+            f"{'; '.join(export_verify['errors'])}",
+            code=str(export_verify["code"]),
+            stage="validate",
+            modified=False,
+        )
     return {
         "graph": graph,
         "validation": rep,
+        "export_verify": export_verify,
         "warnings": ctx["warnings"],
         "gaps": ctx["gaps"],
         "schema_version": out_schema,
@@ -2430,6 +2552,7 @@ def export_part_to_ir(
             },
             "gaps": gaps,
             "warnings": warnings,
+            "export_verify": exported.get("export_verify"),
             "written_files": written_files,
             "format": out_format,
         },

@@ -21,8 +21,7 @@ from catia_mcp.crosscad.open_sheet import (
 )
 from catia_mcp.results import ArgumentRejected
 
-CX_REPO = Path(__file__).resolve().parents[2] / "CrossCAD-IR"
-PILOT_CASES_DIR = CX_REPO / "trials" / "surface_open_sheet_pilot" / "cases"
+from tests._crosscad_paths import require_crosscad_ir_repo
 
 
 def test_lower_surface_extrude_modes_and_validation() -> None:
@@ -160,8 +159,11 @@ def test_analyze_stl_open_sheet_topology_cases() -> None:
     assert osm == {"solid_count": 0, "boundary_loops": 2, "connected_components": 2}
 
 
-@pytest.mark.skipif(not PILOT_CASES_DIR.is_dir(), reason="Sibling CrossCAD-IR checkout not present")
 def test_compile_all_six_phase65_pilot_cases_and_keep_surface_cut_infinite() -> None:
+    cx_repo = require_crosscad_ir_repo("Phase 6.5 open-sheet pilot cases")
+    pilot_cases_dir = cx_repo / "trials" / "surface_open_sheet_pilot" / "cases"
+    if not pilot_cases_dir.is_dir():
+        pytest.skip(f"Pilot cases directory missing in {cx_repo}")
     slugs = [
         "s01_planar_sheet",
         "s02a_offset_pos5",
@@ -171,7 +173,7 @@ def test_compile_all_six_phase65_pilot_cases_and_keep_surface_cut_infinite() -> 
         "s06b_knit_gap_0p02_fail_closed",
     ]
     for slug in slugs:
-        ir = json.loads((PILOT_CASES_DIR / f"{slug}.ir.json").read_text(encoding="utf-8"))
+        ir = json.loads((pilot_cases_dir / f"{slug}.ir.json").read_text(encoding="utf-8"))
         plan = compile_ir_to_plan(ir)
         assert plan.ok is True, (slug, plan.errors, plan.gaps)
         assert plan.errors == [], slug
@@ -188,7 +190,7 @@ def test_compile_all_six_phase65_pilot_cases_and_keep_surface_cut_infinite() -> 
             assert join_steps[0]["args"]["check_connexity"] is False
 
     # surface_cut_var_fillet.json MUST still use infinite datum plane for surface_cut
-    sc_path = CX_REPO / "conformance" / "valid" / "core" / "surface_cut_var_fillet.json"
+    sc_path = cx_repo / "conformance" / "valid" / "core" / "surface_cut_var_fillet.json"
     sc_ir = json.loads(sc_path.read_text(encoding="utf-8"))
     sc_plan = compile_ir_to_plan(sc_ir)
     assert sc_plan.ok is True

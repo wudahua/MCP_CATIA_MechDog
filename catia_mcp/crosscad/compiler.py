@@ -722,9 +722,14 @@ def compile_ir_to_plan(
                 lowered[0].setdefault("expect", {})["bind_z_to_pad"] = hole_z_binds[nid]
         if ntype in _BODY_PRODUCERS and nid not in ctx["node_to_body"]:
             ctx["node_to_body"][nid] = active_body
+        node_mate_steps = [s for s in lowered if s.get("tool") == "catia_add_assembly_constraint"]
+        node_other_steps = [s for s in lowered if s.get("tool") != "catia_add_assembly_constraint"]
+        if node_mate_steps:
+            mate_steps.extend(node_mate_steps)
+        if node_other_steps:
+            steps.extend(node_other_steps)
         if ntype == "mate":
-            mate_steps.extend(lowered)
-            stage_nums = sorted({int(s.get("mate_stage", 4)) for s in lowered})
+            stage_nums = sorted({int(s.get("mate_stage", 4)) for s in node_mate_steps})
             compat.append({
                 "node_id": nid,
                 "type": ntype,
@@ -733,7 +738,6 @@ def compile_ir_to_plan(
                 "mate_stage": stage_nums[0] if stage_nums else 4,
             })
         else:
-            steps.extend(lowered)
             compat.append({"node_id": nid, "type": ntype, "status": "compiled", "step_count": len(lowered)})
         prev_type = ntype
 

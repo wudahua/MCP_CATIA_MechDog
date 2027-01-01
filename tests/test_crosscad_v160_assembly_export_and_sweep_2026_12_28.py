@@ -108,11 +108,16 @@ def test_bbox_fallback_in_executor_and_exporter() -> None:
         }),
     }
     tb = _measure_tight_bbox_mm(router)
-    assert tb == {"min": {"x": -10.0, "y": -15.0, "z": 0.0}, "max": {"x": 50.0, "y": 15.0, "z": 20.0}}
+    assert tb == {
+        "min": {"x": -10.0, "y": -15.0, "z": 0.0},
+        "max": {"x": 50.0, "y": 15.0, "z": 20.0},
+        "conservative": True,
+    }
 
     base = _build_baseline_from_tools(router)
     assert base is not None
-    assert base["tight_bbox_m"] == {"min": [-0.01, -0.015, 0.0], "max": [0.05, 0.015, 0.02]}
+    assert base.get("bbox_is_conservative") is True
+    assert "tight_bbox_m" not in base
 
 
 # ---------------------------------------------------------------------------

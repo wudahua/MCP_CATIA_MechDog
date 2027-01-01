@@ -424,6 +424,25 @@ def lower_sketch(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
                 "message": f"Sketch entity type {etype!r} not lowered in Batch 1.",
             })
 
+    has_intent = any(
+        k in node and node.get(k) is not None
+        for k in ("constraints", "dimensions", "intent_summary")
+    )
+    if has_intent:
+        steps.append({
+            "id": f"{nid}_intent",
+            "node_id": nid,
+            "tool": "_catia_apply_sketch_intent",
+            "args": {
+                "sketch_id": nid,
+                "profile": entities,
+                "constraints": list(node.get("constraints") or []),
+                "dimensions": list(node.get("dimensions") or []),
+                "intent_summary": dict(node.get("intent_summary") or {}),
+            },
+            "expect": {},
+        })
+
     steps.append({
         "id": f"{nid}_close",
         "node_id": nid,

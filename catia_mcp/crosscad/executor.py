@@ -431,6 +431,7 @@ def _measure_tight_bbox_mm(tool_router: dict[str, Any], part: Any = None) -> dic
                     return {
                         "min": {ax: float(mn[ax]) for ax in "xyz"},
                         "max": {ax: float(mx[ax]) for ax in "xyz"},
+                        "conservative": True,
                     }
         except Exception:  # noqa: BLE001
             return None
@@ -804,7 +805,10 @@ def _execute_assembly_ir(
                 executed_steps += 1
                 applied_in_stage += 1
                 cname = (res.get("data") or {}).get("name") or step["id"]
-                node_features[step["node_id"]] = str(cname)
+                if step["node_id"] not in node_features:
+                    node_features[step["node_id"]] = str(cname)
+                elif step["id"] != step["node_id"]:
+                    node_features[step["id"]] = str(cname)
             stage_results.append({"stage": stage, "applied": applied_in_stage, "status": "ok"})
             current_stage = None
 
@@ -1074,6 +1078,7 @@ def execute_ir(
     created_features: list[str] = []
     node_features: dict[str, str] = {}
     runtime_warnings: list[dict[str, Any]] = list(plan.warnings)
+    intent_metrics_list: list[dict[str, Any]] = []
     s0: dict[str, Any] = {}
     executed_steps = 0
 
@@ -1119,6 +1124,10 @@ def execute_ir(
                 raise CodedError(err_msg, code=err_code, stage="execute", modified=True)
             executed_steps += 1
             data = res.get("data") or {}
+            if isinstance(data.get("design_intent_metrics"), dict):
+                intent_metrics_list.append(data["design_intent_metrics"])
+            if isinstance(data.get("warnings"), list):
+                runtime_warnings.extend(data["warnings"])
             fname = data.get("feature_name") or data.get("sketch_name")
             if fname:
                 node_features[step["node_id"]] = str(fname)
@@ -1232,6 +1241,16 @@ def execute_ir(
                     stage="execute",
                 )
 
+        is_conservative_bbox = bool(isinstance(tight_bbox, dict) and tight_bbox.get("conservative"))
+        if is_conservative_bbox:
+            runtime_warnings.append({
+                "code": "BBOX_MESH_CONSERVATIVE_FALLBACK",
+                "message": (
+                    "catia_get_extreme_point did not return an exact box; fell back to "
+                    "tessellated mesh bounding box (bbox_is_conservative=true)."
+                ),
+            })
+
         verify: dict[str, Any] = {
             "mode": verify_mode,
             "saved_file_reloaded_and_verified": reloaded,
@@ -1258,13 +1277,18 @@ def execute_ir(
                         else None
                     )
                 ),
-                "tight_bbox_mm": tight_bbox,
+                "tight_bbox_mm": None if is_conservative_bbox else tight_bbox,
+                **({"mesh_bbox_mm": {"min": tight_bbox["min"], "max": tight_bbox["max"]}} if is_conservative_bbox else {}),
             },
             "actual_baseline": actual_baseline,
             "baseline_comparison": baseline_cmp,
         }
         if surface_only and open_sheet_metrics is not None:
             verify["open_sheet_metrics"] = open_sheet_metrics
+        if intent_metrics_list:
+            from catia_mcp.crosscad.sketch_intent import aggregate_design_intent_metrics
+
+            verify["design_intent_metrics"] = aggregate_design_intent_metrics(intent_metrics_list)
         payload = {
             "status": "succeeded",
             "native_called": True,

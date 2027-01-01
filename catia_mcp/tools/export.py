@@ -286,12 +286,12 @@ class ExportTools:
                         "view": {
                             "type": "string",
                             "description": (
-                                "View orientation. Ignored when 'direction' is "
-                                "given."
+                                "View orientation ('iso' is accepted as an alias for "
+                                "'isometric'). Ignored when 'direction' is given."
                             ),
                             "enum": [
                                 "front", "back", "top", "bottom",
-                                "left", "right", "isometric",
+                                "left", "right", "isometric", "iso",
                             ],
                         },
                         "direction": {
@@ -1256,14 +1256,18 @@ class ExportTools:
             if not view:
                 raise ArgumentRejected(
                     "catia_set_view needs 'view' (front, back, top, bottom, left, "
-                    "right, isometric) or 'direction' [x, y, z] plus optional "
+                    "right, isometric, or alias 'iso') or 'direction' [x, y, z] plus optional "
                     "'up'. Nothing was changed.",
                     code="VIEW_REQUIRED", stage="validate")
-            if view not in views:
+            view_norm = str(view).strip().lower()
+            if view_norm == "iso":
+                view_norm = "isometric"
+            if view_norm not in views:
                 raise ArgumentRejected(
-                    f"Unknown view: '{view}'",
+                    f"Unknown view: '{view}'. Valid views: {', '.join(sorted(views))} (alias: 'iso').",
                     code="UNKNOWN_VIEW", stage="validate",
                     data={"known": sorted(views)})
+            view = view_norm
             v = views[view]
             sight = tuple(float(c) for c in v["sight"])
             up_vec = tuple(float(c) for c in v["up"])

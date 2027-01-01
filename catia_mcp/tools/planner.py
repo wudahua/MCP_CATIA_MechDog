@@ -426,7 +426,10 @@ class PlannerTools:
                         "keep_open": {
                             "type": "boolean",
                             "default": False,
-                            "description": "Keep created document open after returning.",
+                            "description": (
+                                "Keep created/reloaded document open after returning "
+                                "(default false closes after final_reload so CATIA_OPEN_DOCS stays 0)."
+                            ),
                         },
                     },
                     "required": [],

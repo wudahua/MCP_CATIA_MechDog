@@ -38,6 +38,7 @@ _MATE_TYPE_ALIASES: dict[str, str] = {
 
 _ANCHOR_KIND_TO_GEOM_NAME: dict[str, int] = {
     "cylinder": 4,
+    "circle": 4,
     "cone": 5,
     "sphere": 6,
     "plane": 7,
@@ -110,13 +111,41 @@ def lower_component(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str,
             },
             "expect": {},
         })
+    if bool(node.get("fixed", False)):
+        steps.append({
+            "id": f"{nid}_fix",
+            "node_id": nid,
+            "tool": "catia_add_assembly_constraint",
+            "args": {
+                "type": "fix",
+                "element1": {
+                    "component": f"${nid}_add.data.component",
+                    "kind": "component",
+                },
+                "name": f"Fix.{nid}",
+            },
+            "mate_stage": 0,
+            "expect": {},
+        })
     return steps
+
+
+def _raw_anchor_kind(elem: Any) -> str:
+    if not isinstance(elem, dict):
+        return ""
+    anc = elem.get("anchor")
+    if isinstance(anc, dict) and anc.get("kind"):
+        return str(anc.get("kind") or "").strip().lower()
+    return ""
 
 
 def _normalize_mate_element(
     elem: dict[str, Any],
     mtype: str,
     component_ids: set[str],
+    *,
+    warnings: list[dict[str, Any]] | None = None,
+    node_id: str = "",
 ) -> dict[str, Any]:
     out = dict(elem)
     comp = out.get("component")
@@ -137,9 +166,23 @@ def _normalize_mate_element(
             near = anc.get("near")
             if isinstance(near, (list, tuple)) and len(near) == 3:
                 anc["near"] = vec_m_to_mm(near)
-            raw_anc_kind = str(anc.pop("kind", "") or "").lower()
+            raw_anc_kind = str(anc.pop("kind", "") or "").strip().lower()
             if raw_anc_kind in _ANCHOR_KIND_TO_GEOM_NAME:
                 anc["geometry_name"] = _ANCHOR_KIND_TO_GEOM_NAME[raw_anc_kind]
+                if raw_anc_kind == "circle":
+                    anc["from_circle_edge"] = True
+            elif raw_anc_kind and raw_anc_kind != "datum_plane":
+                anc["unsupported_kind"] = raw_anc_kind
+                if warnings is not None:
+                    warnings.append({
+                        "code": "UNKNOWN_MATE_ANCHOR_KIND",
+                        "node_id": node_id,
+                        "kind": raw_anc_kind,
+                        "message": (
+                            f"Unsupported mate anchor kind {raw_anc_kind!r}; "
+                            "kept as face-level anchor instead of silently degrading to component."
+                        ),
+                    })
             if "tol" in anc and anc["tol"] is not None:
                 anc["tol_mm"] = m_to_mm(float(anc.pop("tol")))
             else:
@@ -151,7 +194,7 @@ def _normalize_mate_element(
             else:
                 anc.pop("origin_anchor_verified", None)
         else:
-            raw_anc_kind = str(anc.get("kind") or "").lower()
+            raw_anc_kind = str(anc.get("kind") or "").strip().lower()
         out["anchor"] = anc
 
     is_datum_plane = raw_elem_kind in ("datum", "datum_plane") or raw_anc_kind == "datum_plane"
@@ -165,14 +208,16 @@ def _normalize_mate_element(
     elif not out.get("kind"):
         if mtype == "fix":
             out["kind"] = "component"
-        elif mtype == "concentric" or raw_anc_kind == "cylinder":
+        elif mtype == "concentric" or raw_anc_kind in ("cylinder", "circle"):
             out["kind"] = "axis"
         elif raw_anc_kind in ("plane", "cone", "sphere"):
+            out["kind"] = "face"
+        elif raw_anc_kind:
             out["kind"] = "face"
 
     if mtype == "concentric" and str(out.get("kind") or "").lower() == "face":
         geom = str(out.get("geometry") or "").lower()
-        if not geom or geom == "cylinder":
+        if not geom or geom in ("cylinder", "circle"):
             out["kind"] = "axis"
     return out
 
@@ -183,7 +228,7 @@ def lower_mate(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]
     stage = mate_stage_for_type(raw_type)
     mtype = _MATE_TYPE_ALIASES.get(raw_type, raw_type)
     component_ids = ctx.get("component_ids") or set()
-    args: dict[str, Any] = {"type": mtype}
+    warnings: list[dict[str, Any]] = ctx.setdefault("warnings", [])
 
     sides = node.get("sides")
     if isinstance(sides, list) and len(sides) > 0:
@@ -193,12 +238,31 @@ def lower_mate(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]
         raw_e1 = node.get("element1")
         raw_e2 = node.get("element2")
 
+    k1 = _raw_anchor_kind(raw_e1)
+    k2 = _raw_anchor_kind(raw_e2)
+    if raw_type in ("coincident", "coincidence") and k1 in ("circle", "cylinder") and k2 in ("circle", "cylinder"):
+        mtype = "concentric"
+        stage = 1
+        warnings.append({
+            "code": "CIRCLE_COINCIDENT_LOWERED_TO_CONCENTRIC",
+            "node_id": nid,
+            "message": (
+                "Lowered coincident(circle, circle) mate to CATIA concentric axis alignment (4-DOF); "
+                "axial end-face coincidence is not stacked automatically to avoid over-constraint."
+            ),
+        })
+
+    args: dict[str, Any] = {"type": mtype}
     if isinstance(raw_e1, dict):
-        args["element1"] = _normalize_mate_element(raw_e1, mtype, component_ids)
+        args["element1"] = _normalize_mate_element(
+            raw_e1, mtype, component_ids, warnings=warnings, node_id=nid
+        )
     elif raw_e1:
         args["element1"] = raw_e1
     if isinstance(raw_e2, dict):
-        args["element2"] = _normalize_mate_element(raw_e2, mtype, component_ids)
+        args["element2"] = _normalize_mate_element(
+            raw_e2, mtype, component_ids, warnings=warnings, node_id=nid
+        )
     elif raw_e2:
         args["element2"] = raw_e2
 

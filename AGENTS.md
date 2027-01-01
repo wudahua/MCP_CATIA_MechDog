@@ -6,7 +6,7 @@
 
 ## 本仓工程硬红线
 
-- **工具与结构**：保持 `bare_tools == 0`、`scan_bare_raises == 0`；`catia_mcp/**/*.py` 单文件 `< 3,000` 行；改工具数量必须同步更新 `README.md` 与 `README.en.md`（由 `tests/test_readme_tool_counts.py` 守卫）。
+- **工具与结构**：保持 `bare_tools == 0`、`scan_bare_raises == 0`；`catia_mcp/**/*.py` 单文件 `< 2,900` 行；改工具数量必须同步更新 `README.md` 与 `README.en.md`（由 `tests/test_readme_tool_counts.py` 守卫）。
 - **STA / COM 与实机清洁**：所有 CATIA COM 调用经由专用 `catia-sta` 线程串行执行；实机测试/脚本结束后严格满足 `CATIA_OPEN_DOCS == 0`（关闭顺序：根 `.CATProduct` → 嵌套 `.CATProduct` → `.CATPart`）。
 - **上游契约隔离**：`wudahua/CrossCAD-IR` 是 Layer 1 契约唯一真值源；**严禁**直接推送或修改 `wudahua/CrossCAD-IR` 的 `main` 分支（一切改动走独立分支提 PR 由维护者审核合入）。协议标识保持小写（`crosscad-ir/1.x`、`crosscad-package/1`、`crosscad-evidence/1`、`crosscad-edit-trial/0`）。
 - **本地解释器**：优先使用 `.venv\Scripts\python.exe` 与 `.venv\Scripts\pytest.exe`；离线测试应能在无 CATIA 环境下通过（缺失可选外部夹具时显式 `skip`）。
