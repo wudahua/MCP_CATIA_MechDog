@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from catia_mcp.crosscad.guards import build_volume_expect
@@ -43,9 +44,13 @@ def _normalize_region_anchors(raw_anchors: Any) -> list[dict[str, Any]]:
             item["selection_basis"] = "sketch_2d"
 
         raw_excl = (
-            entry.get("excluded_regions")
-            if entry.get("excluded_regions") is not None
-            else entry.get("exclude_points")
+            entry.get("excluded_points")
+            if entry.get("excluded_points") is not None
+            else (
+                entry.get("excluded_regions")
+                if entry.get("excluded_regions") is not None
+                else entry.get("exclude_points")
+            )
         )
         excl_mm: list[list[float]] = []
         if isinstance(raw_excl, list):
@@ -72,6 +77,9 @@ def _normalize_region_anchors(raw_anchors: Any) -> list[dict[str, Any]]:
                         excl_mm.append([m_to_mm(float(ep[0])), m_to_mm(float(ep[1]))])
         if excl_mm:
             item["excluded_points_2d_mm"] = excl_mm
+
+        if entry.get("expected_area_m2") is not None and _is_num(entry.get("expected_area_m2")):
+            item["expected_area_mm2"] = float(entry["expected_area_m2"]) * 1e6
 
         fb = entry.get("center") if entry.get("center") is not None else entry.get("near")
         if (
@@ -129,14 +137,68 @@ def lower_extrude(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, A
         tool == "catia_pad" and "CROSSCAD_OFFSET_FACE_FLIPPED_FRAME_KEPT" in dir_warnings
     )
 
+    end2_cond = str(node.get("end2") or "").strip().lower()
+    depth2_m = node.get("depth2")
+    depth2_mm = m_to_mm(float(depth2_m)) if depth2_m is not None else 0.0
+    draft_m_rad = float(node.get("draft_angle") or 0.0) if _is_num(node.get("draft_angle")) else 0.0
+    draft_deg = math.degrees(draft_m_rad) if abs(draft_m_rad) > 1e-12 else 0.0
+    flip_outer = bool(node.get("flip_side_to_cut", False))
+    is_thin = bool(node.get("thin", False))
+
+    if is_thin or draft_deg > 1e-9 or flip_outer:
+        sk_node = (ctx.get("sketch_nodes") or {}).get(sk_id)
+        sk_prof = (sk_node.get("profile") if isinstance(sk_node, dict) else None) or []
+        if isinstance(sk_prof, dict):
+            sk_prof = list(sk_prof.get("entities") or [])
+        frame_mm = None
+        if isinstance(frame, dict):
+            frame_mm = {
+                "origin_mm": vec_m_to_mm(frame.get("origin") or [0.0, 0.0, 0.0]),
+                "xdir": [float(c) for c in (frame.get("xdir") or [1.0, 0.0, 0.0])],
+                "ydir": [float(c) for c in (frame.get("ydir") or [0.0, 1.0, 0.0])],
+            }
+        v15_args: dict[str, Any] = {
+            "operation": op,
+            "end": end_cond,
+            "depth_mm": depth_mm,
+            "end2": end2_cond or None,
+            "depth2_mm": depth2_mm,
+            "reversed": reversed_flag,
+            "direction": extrude_dir,
+            "world_dir": [round(float(x), 6) for x in world_dir],
+            "sketch_frame": frame_mm,
+            "sketch_profile": sk_prof,
+            "draft_angle_deg": draft_deg,
+            "draft_outward": bool(node.get("draft_outward", False)),
+            "flip_side_to_cut": flip_outer,
+            "thin": is_thin,
+            "thin_type": str(node.get("thin_type") or "one_direction").strip().lower() if is_thin else None,
+            "thin_thickness_mm": m_to_mm(float(node.get("thin_thickness") or 0.0)) if is_thin else 0.0,
+            "thin_thickness2_mm": m_to_mm(float(node.get("thin_thickness2") or 0.0)) if is_thin else 0.0,
+        }
+        return [{
+            "id": nid,
+            "node_id": nid,
+            "tool": "_catia_extrude_v15",
+            "args": v15_args,
+            "expect": {
+                **build_volume_expect(operation=op),
+                "world_extrude_dir": [round(float(x), 6) for x in world_dir],
+                "extrude_direction_basis": basis,
+            },
+        }]
+
     args: dict[str, Any] = {
         "auto_flip": False,
         "direction": extrude_dir,
     }
     if allow_zero_delta:
         args["allow_zero_delta"] = True
-    if end_cond == "through_all":
+    if end_cond == "through_all" and not end2_cond:
         args["through_all"] = True
+    elif end2_cond and depth2_mm > 0.0:
+        args["limit1"] = depth_mm
+        args["limit2"] = depth2_mm
     else:
         if tool == "catia_pad":
             args["height"] = depth_mm

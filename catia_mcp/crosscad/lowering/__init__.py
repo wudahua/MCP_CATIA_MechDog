@@ -24,6 +24,7 @@ from catia_mcp.crosscad.lowering.pattern import (
 from catia_mcp.crosscad.lowering.revolve import lower_revolve
 from catia_mcp.crosscad.lowering.sketch import lower_sketch
 from catia_mcp.crosscad.lowering.surface import (
+    lower_base_brep,
     lower_box,
     lower_knit_surface,
     lower_loft,
@@ -39,6 +40,7 @@ from catia_mcp.crosscad.lowering.surface import (
 )
 
 __all__ = [
+    "lower_base_brep",
     "lower_box",
     "lower_chamfer",
     "lower_circular_pattern",

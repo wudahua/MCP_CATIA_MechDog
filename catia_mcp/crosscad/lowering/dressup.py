@@ -31,21 +31,46 @@ def _anchor_points_mm(raw_anchors: list[dict[str, Any]]) -> list[list[float]]:
     return _dedup_points_mm(out)
 
 
+def _anchor_hints(raw_anchors: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    hints: list[dict[str, Any]] = []
+    any_hint = False
+    for a in raw_anchors:
+        if isinstance(a, dict) and isinstance(a.get("near"), (list, tuple)) and len(a["near"]) == 3:
+            h: dict[str, Any] = {}
+            if a.get("full_loop") is True:
+                h["full_loop"] = True
+                any_hint = True
+            ans = a.get("adjacent_normals")
+            if isinstance(ans, list) and ans:
+                h["adjacent_normals"] = [[float(c) for c in nv] for nv in ans if isinstance(nv, (list, tuple)) and len(nv) == 3]
+                if h["adjacent_normals"]:
+                    any_hint = True
+            hints.append(h)
+        elif isinstance(a, (list, tuple)) and len(a) == 3:
+            hints.append({})
+    return hints if any_hint else None
+
+
 def lower_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     nid = str(node["id"])
     args: dict[str, Any] = {"radius": m_to_mm(float(node.get("radius", 0.001)))}
+    raw_edges = node.get("edges") if isinstance(node.get("edges"), list) else []
+    has_full_loop = any(isinstance(e, dict) and e.get("full_loop") is True for e in raw_edges)
     raw_prop = node.get("propagation")
     if isinstance(raw_prop, str) and raw_prop.strip():
         args["propagation"] = raw_prop.strip().lower()
     elif "propagate_tangent" in node and node.get("propagate_tangent") is not None:
         args["propagation"] = "tangency" if bool(node["propagate_tangent"]) else "minimal"
-    elif str(ctx.get("source_cad") or "").strip().lower() == "solidworks":
+    elif has_full_loop or str(ctx.get("source_cad") or "").strip().lower() == "solidworks":
         args["propagation"] = "tangency"
-    if isinstance(node.get("edges"), list):
-        pts = _anchor_points_mm(node["edges"])
+    if raw_edges:
+        pts = _anchor_points_mm(raw_edges)
         if pts:
             args["edge_anchors"] = pts
             args["anchor_tol"] = 1.0
+            hints = _anchor_hints(raw_edges)
+            if hints and len(hints) == len(pts):
+                args["edge_anchor_hints"] = hints
     return [{"id": nid, "node_id": nid, "tool": "catia_fillet", "args": args, "expect": {}}]
 
 

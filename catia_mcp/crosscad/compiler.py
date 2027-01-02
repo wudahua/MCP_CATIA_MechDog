@@ -9,6 +9,7 @@ from typing import Any
 
 from catia_mcp.crosscad.guards import needs_body_reactivation
 from catia_mcp.crosscad.lowering import (
+    lower_base_brep,
     lower_box,
     lower_chamfer,
     lower_circular_pattern,
@@ -51,9 +52,10 @@ from catia_mcp.crosscad.units import (
     resolve_extrude_direction,
 )
 
-_BODY_PRODUCERS = frozenset({"extrude", "revolve", "box", "loft", "sweep", "thicken"})
+_BODY_PRODUCERS = frozenset({"extrude", "revolve", "box", "loft", "sweep", "thicken", "base_brep"})
 
 _LOWERERS = {
+    "base_brep": lower_base_brep,
     "box": lower_box,
     "sketch": lower_sketch,
     "extrude": lower_extrude,
@@ -874,5 +876,9 @@ def compile_ir_to_plan(
         gaps=gate["gaps"],
         warnings=ctx["warnings"],
         compatibility=compat,
-        transfer_tier="hybrid" if partial_used else "feature",
+        transfer_tier=(
+            "hybrid_brep"
+            if str(graph.get("transfer_tier") or "").strip().lower() == "hybrid_brep"
+            else ("hybrid" if partial_used else "feature")
+        ),
     )

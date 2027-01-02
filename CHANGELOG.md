@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented here.
 
+## [1.24.0] — 2027-01-02 · CrossCAD-IR `v1.5.0` (Frozen `Profile 1.5.0` / `RFC-004`)
+
+A MINOR release formally locking **`crosscad-ir @ v1.5.0`** (`d276d28`,
+frozen `Profile 1.5.0`, `41` nodes) and delivering full **RFC-004 Stage 3**
+support on **CATIA P3 V5-6R2022 (B32 SP6)**: **`70/70` L0–L2 conformance**,
+**`6/6` L3 `final_reload` `PASS_CORE_STRICT` (full 6/6 metrics)**, and
+**`2/2` L4 `task_satisfied`**. Public tools: **177** (`core`: **84**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. Max single source file
+(`splitlines()`): **2,873** lines (`catia_mcp/tools/planner.py`, `< 2,900`).
+
+* **Dependency lock**: Switched from Stage 3 temp commit lock to official
+  `crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.5.0`.
+* **Profile 1.5.0 (`P0-1a/1b/2/3/4` & `P1-3`)**:
+  * Added `catia_mcp/crosscad/v15_runtime.py` (`_catia_extrude_v15` for
+    drafted/outer-side cut with strict `v_ext = (reversed ? -n_sk : +n_sk)`,
+    real `AddNewPlane3Points` sketch supports, `IsThin` / two-offset fallback;
+    `_catia_base_brep` for SHA-256-verified STEP imports via `ActiveDocument`).
+  * `region_filter.py` & `lowering/extrude.py`: prioritized `excluded_points`
+    and enforced `expected_area_m2` (`REGION_ANCHOR_AREA_MISMATCH`).
+  * `sketch_intent.py`: implemented `virtual_sharp` infinite-line intersection
+    anchors (`Construction` `Point2D` + 2 `CST_COINCIDENT` constraints, rollback
+    cleanup, `auxiliary_added += 3`).
+  * `lowering/dressup.py`, `dressup.py`, `dressup_anchors.py`: added
+    `full_loop -> tangency` propagation and `adjacent_normals` disambiguation.
+  * `profile_gate.py`: registered `base_brep`, allowed `v1.5` extrude submodes
+    (preserving `<= 1.4` fail-closed guards), and reported honest
+    `GAP_UNSUPPORTED_SUBMODE` on `P1-1` (`sweep.twist_angle`) and `P1-2b`
+    (`curve_pattern`).
+* **Tests**: Added `tests/test_profile15_stage3_2027_01_02.py` (`70/70` L0–L2)
+  and relaxed legacy `@v1.4.6` pin test to `>= (1, 4, 6)`.
+
 ## [1.23.2] — 2027-01-02 · Lock `crosscad-ir @ v1.4.6` & Wire `package verify` / `dof-audit` Gates
 
 A PATCH release supporting **Phase 9 / `RFC-004` Stage 1** by upgrading the

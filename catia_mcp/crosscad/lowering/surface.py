@@ -34,6 +34,20 @@ def _axis_letter(vec: list[float] | tuple[float, ...], default: str = "y") -> st
     return default
 
 
+def lower_base_brep(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Lower Profile 1.5 ``base_brep`` (Node #41, RFC-004 P1-3) to ``_catia_base_brep``."""
+    nid = str(node["id"])
+    args: dict[str, Any] = {
+        "step_file": str(node["step_file"]),
+        "step_sha256": str(node["step_sha256"]),
+        "step_units": str(node.get("step_units") or "millimeters"),
+        "body_count": int(node.get("body_count") or 1),
+    }
+    if isinstance(node.get("frame_anchor"), dict):
+        args["frame_anchor"] = dict(node["frame_anchor"])
+    return [{"id": nid, "node_id": nid, "tool": "_catia_base_brep", "args": args, "expect": {}}]
+
+
 def lower_box(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """Lower Profile 1.2 ``box`` (meters -> mm) to sketch + rectangle + pad.
 

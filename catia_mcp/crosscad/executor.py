@@ -1167,21 +1167,43 @@ def execute_ir(
     s0: dict[str, Any] = {}
     executed_steps = 0
 
+    base_dir_for_part: Path | None = None
+    if args.get("base_dir"):
+        base_dir_for_part = Path(str(args["base_dir"])).expanduser().resolve()
+    elif args.get("package_dir"):
+        base_dir_for_part = Path(str(args["package_dir"])).expanduser().resolve()
+    elif args.get("ir_file"):
+        base_dir_for_part = Path(str(args["ir_file"])).expanduser().resolve().parent
+
+    starts_with_base_brep = bool(plan.steps) and str(plan.steps[0].get("tool")) == "_catia_base_brep"
+
     try:
-        if create_part:
+        if create_part and not starts_with_base_brep:
             _invoke_tool(tool_router, "catia_new_part", {"defer_save": True})
             if model_name and "catia_set_part_number" in tool_router:
                 _invoke_tool(tool_router, "catia_set_part_number", {"part_number": str(model_name)})
-        doc = conn.active_document
-        part = conn.get_active_part()
-        s0 = _capture_model_snapshot(part)
+        if not starts_with_base_brep:
+            doc = conn.active_document
+            part = conn.get_active_part()
+            s0 = _capture_model_snapshot(part)
 
         for step in plan.steps:
             resolved_args = _resolve_node_refs(dict(step["args"]), node_features)
+            if str(step["tool"]) == "_catia_base_brep" and base_dir_for_part is not None:
+                resolved_args.setdefault("base_dir", str(base_dir_for_part))
             if str(step["tool"]).startswith("_catia_"):
                 from catia_mcp.crosscad.v14_runtime import dispatch_internal_step
 
                 res = dispatch_internal_step(conn, part, tool_router, step["tool"], resolved_args)
+                if str(step["tool"]) == "_catia_base_brep":
+                    doc = conn.active_document
+                    part = conn.get_active_part()
+                    if model_name and "catia_set_part_number" in tool_router:
+                        try:
+                            _invoke_tool(tool_router, "catia_set_part_number", {"part_number": str(model_name)})
+                        except Exception:  # noqa: BLE001
+                            pass
+                    s0 = _capture_model_snapshot(part)
             elif step["tool"] == "catia_hole":
                 try:
                     res = _invoke_tool(tool_router, step["tool"], resolved_args)

@@ -15,6 +15,7 @@ from typing import Any
 
 from catia_mcp.crosscad.lowering.extrude import _normalize_region_anchors
 from catia_mcp.crosscad.units import m_to_mm, vec_m_to_mm
+from catia_mcp.results import ArgumentRejected
 
 _STITCH_TOL_MM = 1e-2
 _CURVE_SAMPLES = 36
@@ -389,6 +390,18 @@ def filter_sketch_for_region_anchors(
         }
 
     areas = [abs(_signed_area(poly)) for _idxs, poly in closed_loops]
+    exact_areas = []
+    for idxs, poly in closed_loops:
+        ea = abs(_signed_area(poly))
+        if len(idxs) == 1:
+            e0 = entities[idxs[0]]
+            ek = str(e0.get("kind") or e0.get("type") or "").lower()
+            if ek == "circle":
+                r_mm = m_to_mm(e0["diameter"]) * 0.5 if "diameter" in e0 else m_to_mm(e0.get("radius", 0.0))
+                ea = math.pi * r_mm * r_mm
+            elif ek == "rectangle" and "width" in e0 and "height" in e0:
+                ea = m_to_mm(e0["width"]) * m_to_mm(e0["height"])
+        exact_areas.append(ea)
     # Precompute loop containment hierarchy (direct parent for each loop).
     parents: list[int | None] = [None] * len(closed_loops)
     for i in range(len(closed_loops)):
@@ -477,6 +490,21 @@ def filter_sketch_for_region_anchors(
         new_node["profile"] = filtered_entities
 
     dropped_loops = sorted(set(range(len(closed_loops))) - keep_loops)
+    selected_area_mm2 = sum(exact_areas[li] for li in selected_pos) - sum(exact_areas[li] for li in excluded_holes)
+    expected_area_mm2 = sum(
+        float(a["expected_area_mm2"]) for a in norm_anchors if a.get("expected_area_mm2") is not None
+    )
+    area_rel_error: float | None = None
+    if expected_area_mm2 > 0.0:
+        area_rel_error = abs(selected_area_mm2 - expected_area_mm2) / expected_area_mm2
+        if area_rel_error > 0.02:
+            raise ArgumentRejected(
+                f"Selected 2D region area ({selected_area_mm2:.4f} mm2) disagrees with "
+                f"expected_area_m2 ({expected_area_mm2:.4f} mm2, rel_err={area_rel_error:.4f}).",
+                code="REGION_ANCHOR_AREA_MISMATCH",
+                stage="validate",
+                modified=False,
+            )
     return new_node, {
         "applied": True,
         "loop_count": len(closed_loops),
@@ -486,5 +514,7 @@ def filter_sketch_for_region_anchors(
         "dropped_loops": dropped_loops,
         "dropped_entity_count": len(entities) - len(filtered_entities),
         "leftover_open_entity_count": len(leftover_idxs),
+        "selected_area_mm2": round(selected_area_mm2, 6),
+        "area_rel_error": area_rel_error,
         "anchors": anchor_reports,
     }
