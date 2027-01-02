@@ -215,7 +215,7 @@ def _normalize_mate_element(
         elif raw_anc_kind:
             out["kind"] = "face"
 
-    if mtype == "concentric" and str(out.get("kind") or "").lower() == "face":
+    if mtype == "concentric" and str(out.get("kind") or "").lower() in ("face", "edge"):
         geom = str(out.get("geometry") or "").lower()
         if not geom or geom in ("cylinder", "circle"):
             out["kind"] = "axis"

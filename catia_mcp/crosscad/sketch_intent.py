@@ -14,6 +14,7 @@ Governance invariants (FROZEN — never relax):
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 MAX_REBUILD_DISP_MM = 1e-3  # Frozen: 1e-6 m
@@ -283,6 +284,18 @@ def check_intent_drift_constraint(
             d = math.hypot(ca[0] - cb[0], ca[1] - cb[1])
             return abs(d - (ca[2] + cb[2])) <= INTENT_LINEAR_TOL_M or abs(d - abs(ca[2] - cb[2])) <= INTENT_LINEAR_TOL_M
         return False
+    if ctype == "collinear" and len(resolved) == 2:
+        l1 = _line_geom_m(resolved[0][1]) if resolved[0][1] else None
+        l2 = _line_geom_m(resolved[1][1]) if resolved[1][1] else None
+        if l1 and l2:
+            cross = abs(l1[4] * l2[5] - l1[5] * l2[4])
+            perp_dist = abs((l2[0] - l1[0]) * l1[5] - (l2[1] - l1[1]) * l1[4])
+            return cross <= math.sin(INTENT_ANGLE_TOL_RAD) + 1e-9 and perp_dist <= INTENT_LINEAR_TOL_M
+        return False
+    if ctype == "equal_radius" and len(resolved) == 2:
+        c1 = _circle_geom_m(resolved[0][1]) if resolved[0][1] else None
+        c2 = _circle_geom_m(resolved[1][1]) if resolved[1][1] else None
+        return c1 is not None and c2 is not None and abs(c1[2] - c2[2]) <= INTENT_LINEAR_TOL_M
     return True
 
 
@@ -317,6 +330,30 @@ def check_intent_drift_dimension(
         p2 = _ref_point_2d_m(resolved[1][1], resolved[1][2], is_origin=resolved[1][0])
         if p1 and p2:
             return abs(math.hypot(p2[0] - p1[0], p2[1] - p1[1]) - val) <= INTENT_LINEAR_TOL_M
+        return False
+    if dtype == "line_distance" and len(resolved) == 2:
+        o1, pr1, r1 = resolved[0]
+        o2, pr2, r2 = resolved[1]
+        l1 = _line_geom_m(pr1) if (pr1 and r1 == "whole") else None
+        l2 = _line_geom_m(pr2) if (pr2 and r2 == "whole") else None
+        if l1 and l2:
+            cross = abs(l1[4] * l2[5] - l1[5] * l2[4])
+            if cross > math.sin(INTENT_ANGLE_TOL_RAD) + 1e-9:
+                return False
+            perp_dist = abs((l2[0] - l1[0]) * l1[5] - (l2[1] - l1[1]) * l1[4])
+            return abs(perp_dist - val) <= INTENT_LINEAR_TOL_M
+        if l1 and not l2:
+            pt = _ref_point_2d_m(pr2, r2, is_origin=o2)
+            if pt is None:
+                return False
+            perp_dist = abs((pt[0] - l1[0]) * l1[5] - (pt[1] - l1[1]) * l1[4])
+            return abs(perp_dist - val) <= INTENT_LINEAR_TOL_M
+        if l2 and not l1:
+            pt = _ref_point_2d_m(pr1, r1, is_origin=o1)
+            if pt is None:
+                return False
+            perp_dist = abs((pt[0] - l2[0]) * l2[5] - (pt[1] - l2[1]) * l2[4])
+            return abs(perp_dist - val) <= INTENT_LINEAR_TOL_M
         return False
     if dtype == "horizontal_distance" and len(resolved) == 2:
         p1 = _ref_point_2d_m(resolved[0][1], resolved[0][2], is_origin=resolved[0][0])
@@ -381,11 +418,18 @@ def aggregate_design_intent_metrics(per_sketch: list[dict[str, Any]]) -> dict[st
         "dropped_external_relations",
     )
     out = {k: 0 for k in keys}
+    aux_total = 0
+    saw_aux = False
     for row in per_sketch:
         if not isinstance(row, dict):
             continue
         for k in keys:
             out[k] += int(row.get(k) or 0)
+        if "auxiliary_added" in row:
+            saw_aux = True
+            aux_total += int(row.get("auxiliary_added") or 0)
+    if saw_aux and aux_total > 0:
+        out["auxiliary_added"] = aux_total
     return out
 
 
@@ -453,6 +497,16 @@ def _restore_curve_coords(snap: dict[str, dict[str, Any]]) -> None:
                     obj.SetData(s["cx"], s["cy"], s["r"])
                 except Exception:  # noqa: BLE001
                     pass
+                if "sp" in s:
+                    try:
+                        obj.StartPoint.SetData(s["sp"][0], s["sp"][1])
+                    except Exception:  # noqa: BLE001
+                        pass
+                if "ep" in s:
+                    try:
+                        obj.EndPoint.SetData(s["ep"][0], s["ep"][1])
+                    except Exception:  # noqa: BLE001
+                        pass
         except Exception:  # noqa: BLE001
             continue
 
@@ -479,6 +533,7 @@ def _resolve_live_ref(
     factory2d: Any,
     ref_spec: dict[str, Any],
     eid_to_curve: dict[str, tuple[str, Any]],
+    profile_by_eid: dict[str, dict[str, Any]] | None = None,
 ) -> Any | None:
     eid = str(ref_spec.get("eid") or "")
     role = str(ref_spec.get("point") or "whole").lower()
@@ -492,10 +547,24 @@ def _resolve_live_ref(
         return part.CreateReferenceFromObject(obj)
     if gtn == "Point2D":
         return part.CreateReferenceFromObject(obj)
-    if role == "start":
-        return part.CreateReferenceFromObject(obj.StartPoint)
-    if role == "end":
-        return part.CreateReferenceFromObject(obj.EndPoint)
+    if role in ("start", "end"):
+        if gtn == "Circle2D" and profile_by_eid is not None:
+            prim = profile_by_eid.get(eid)
+            xk, yk = ("x1", "y1") if role == "start" else ("x2", "y2")
+            if isinstance(prim, dict) and xk in prim and yk in prim:
+                try:
+                    exp_x = float(prim[xk]) * 1e3
+                    exp_y = float(prim[yk]) * 1e3
+                    sp = [float(c) for c in _vb(app, "sxi_pt", [obj.StartPoint])]
+                    ep = [float(c) for c in _vb(app, "sxi_pt", [obj.EndPoint])]
+                    d_sp = math.hypot(sp[0] - exp_x, sp[1] - exp_y)
+                    d_ep = math.hypot(ep[0] - exp_x, ep[1] - exp_y)
+                    if min(d_sp, d_ep) <= 0.05:
+                        chosen = obj.StartPoint if d_sp <= d_ep else obj.EndPoint
+                        return part.CreateReferenceFromObject(chosen)
+                except Exception:  # noqa: BLE001
+                    pass
+        return part.CreateReferenceFromObject(obj.StartPoint if role == "start" else obj.EndPoint)
     if role == "center" and gtn == "Circle2D":
         try:
             cp = obj.CenterPoint
@@ -511,6 +580,174 @@ def _resolve_live_ref(
     # Unsupported point roles (e.g. left_tangent/right_tangent/top_tangent/bottom_tangent/mid)
     # fail closed rather than approximating to a nearby endpoint.
     return None
+
+
+def _add_contour_endpoint_coincidences(
+    app: Any,
+    part: Any,
+    sketch: Any,
+    live_curves: list[tuple[str, Any]],
+    *,
+    tol_mm: float = 5e-4,
+) -> int:
+    """Cluster coincident endpoints of distinct open curves within ``0.5 µm`` and lock them."""
+    pts: list[tuple[int, Any, float, float]] = []
+    for c_idx, (gtn, obj) in enumerate(live_curves):
+        if gtn == "Line2D":
+            try:
+                sp = [float(c) for c in _vb(app, "sxi_pt", [obj.StartPoint])]
+                ep = [float(c) for c in _vb(app, "sxi_pt", [obj.EndPoint])]
+                pts.append((c_idx, obj.StartPoint, sp[0], sp[1]))
+                pts.append((c_idx, obj.EndPoint, ep[0], ep[1]))
+            except Exception:  # noqa: BLE001
+                continue
+        elif gtn == "Circle2D":
+            try:
+                sp = [float(c) for c in _vb(app, "sxi_pt", [obj.StartPoint])]
+                ep = [float(c) for c in _vb(app, "sxi_pt", [obj.EndPoint])]
+                if math.hypot(sp[0] - ep[0], sp[1] - ep[1]) <= 1e-3:
+                    continue  # Full circle; no open endpoints
+                pts.append((c_idx, obj.StartPoint, sp[0], sp[1]))
+                pts.append((c_idx, obj.EndPoint, ep[0], ep[1]))
+            except Exception:  # noqa: BLE001
+                continue
+
+    if len(pts) < 2:
+        return 0
+
+    used = [False] * len(pts)
+    clusters: list[list[tuple[int, Any, float, float]]] = []
+    for i in range(len(pts)):
+        if used[i]:
+            continue
+        ci, _pi, xi, yi = pts[i]
+        group = [pts[i]]
+        used[i] = True
+        seen_curves = {ci}
+        for j in range(i + 1, len(pts)):
+            if used[j]:
+                continue
+            cj, _pj, xj, yj = pts[j]
+            if cj in seen_curves:
+                continue
+            if math.hypot(xj - xi, yj - yi) <= tol_mm:
+                group.append(pts[j])
+                used[j] = True
+                seen_curves.add(cj)
+        if len(group) >= 2:
+            clusters.append(group)
+
+    csts = sketch.Constraints
+    aux_added = 0
+    for group in clusters:
+        _c0, p0, _x0, _y0 = group[0]
+        try:
+            r0 = part.CreateReferenceFromObject(p0)
+        except Exception:  # noqa: BLE001
+            continue
+        for _cj, pj, _xj, _yj in group[1:]:
+            before_snap = _snapshot_sketch_curves(app, live_curves)
+            cst_obj = None
+            try:
+                rj = part.CreateReferenceFromObject(pj)
+                cst_obj = csts.AddBiEltCst(CST_COINCIDENT, r0, rj)
+                part.UpdateObject(sketch)
+                status = int(cst_obj.Status)
+                after_snap = _snapshot_sketch_curves(app, live_curves)
+                disp_mm = _max_disp_mm(before_snap, after_snap)
+                if status != 0 or disp_mm > MAX_REBUILD_DISP_MM:
+                    csts.Remove(str(cst_obj.Name))
+                    _restore_curve_coords(before_snap)
+                    try:
+                        part.UpdateObject(sketch)
+                    except Exception:  # noqa: BLE001
+                        pass
+                else:
+                    aux_added += 1
+            except Exception:  # noqa: BLE001
+                if cst_obj is not None:
+                    try:
+                        csts.Remove(str(cst_obj.Name))
+                    except Exception:  # noqa: BLE001
+                        pass
+                _restore_curve_coords(before_snap)
+                try:
+                    part.UpdateObject(sketch)
+                except Exception:  # noqa: BLE001
+                    pass
+    return aux_added
+
+
+def _find_or_create_radius_cst(
+    app: Any,
+    csts: Any,
+    ref_obj: Any,
+    target_obj: Any,
+) -> tuple[Any, bool]:
+    """Return ``(radius_cst, created_new)`` for a live ``Circle2D`` curve."""
+    for ci in range(1, int(csts.Count) + 1):
+        ec = csts.Item(ci)
+        try:
+            if int(ec.Type) != CST_RADIUS:
+                continue
+            if bool(_vb(app, "sxi_same", [ec, 1, target_obj])):
+                return ec, False
+        except Exception:  # noqa: BLE001
+            continue
+    _cx, _cy, r_mm = [float(x) for x in _vb(app, "sxi_circ", [target_obj])]
+    new_cst = csts.AddMonoEltCst(CST_RADIUS, ref_obj)
+    new_cst.Dimension.Value = r_mm
+    return new_cst, True
+
+
+def _sanitize_ident(text: str) -> str:
+    return "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in str(text))
+
+
+_AUTO_RADIUS_NAME_RE = re.compile(r"^Radius\.\d+$")
+
+
+def _pop_auto_radius_constraints(
+    app: Any,
+    csts: Any,
+    target_obj: Any,
+) -> list[tuple[str, float]]:
+    """Remove redundant auto-generated ``Radius.<N>`` constraints on ``target_obj`` before ``CST_FIX``."""
+    removed: list[tuple[str, float]] = []
+    try:
+        count = int(csts.Count)
+    except Exception:  # noqa: BLE001
+        return removed
+    for ci in range(count, 0, -1):
+        ec = csts.Item(ci)
+        try:
+            name = str(getattr(ec, "Name", "") or "")
+            if not _AUTO_RADIUS_NAME_RE.match(name):
+                continue
+            if int(ec.Type) != CST_RADIUS:
+                continue
+            if not bool(_vb(app, "sxi_same", [ec, 1, target_obj])):
+                continue
+            val = float(ec.Dimension.Value)
+            csts.Remove(name)
+            removed.append((name, val))
+        except Exception:  # noqa: BLE001
+            continue
+    return removed
+
+
+def _restore_auto_radius_constraints(
+    csts: Any,
+    ref_obj: Any,
+    saved: list[tuple[str, float]],
+) -> None:
+    for name, val in saved:
+        try:
+            rc = csts.AddMonoEltCst(CST_RADIUS, ref_obj)
+            rc.Dimension.Value = val
+            rc.Name = name
+        except Exception:  # noqa: BLE001
+            continue
 
 
 def apply_sketch_design_intent(
@@ -548,6 +785,7 @@ def apply_sketch_design_intent(
 
     csts = sketch.Constraints
     factory2d = sketch.Factory2D
+    aux_added = _add_contour_endpoint_coincidences(app, part, sketch, live_curves)
     ordered = order_sketch_intent_items(constraints_spec, dimensions_spec)
 
     c_retained = 0
@@ -555,6 +793,7 @@ def apply_sketch_design_intent(
     d_retained = 0
     d_rolled = 0
     warnings: list[dict[str, Any]] = []
+    eq_idx = 0
 
     for kind, item in ordered:
         refs_raw = item.get("refs") or []
@@ -566,7 +805,25 @@ def apply_sketch_design_intent(
             warnings.append({"code": "SKETCH_INTENT_UNRESOLVED", "node_id": sketch_id, "message": f"{kind} missing refs: {item.get('type')}"})
             continue
 
-        resolved_refs = [_resolve_live_ref(app, part, sketch, factory2d, r, eid_to_curve) for r in refs_raw]
+        if (
+            kind == "constraint"
+            and str(item.get("type") or "").lower() in ("coincident", "point_on")
+            and len(refs_raw) == 2
+            and str(refs_raw[0].get("eid") or "") == str(refs_raw[1].get("eid") or "")
+            and str(refs_raw[0].get("point") or "whole").lower() == str(refs_raw[1].get("point") or "whole").lower()
+        ):
+            c_rolled += 1
+            warnings.append({
+                "code": "SKETCH_INTENT_ROLLED_BACK",
+                "node_id": sketch_id,
+                "message": f"Rejected self-referential '{item.get('type')}' constraint without calling COM.",
+            })
+            continue
+
+        resolved_refs = [
+            _resolve_live_ref(app, part, sketch, factory2d, r, eid_to_curve, profile_by_eid=profile_by_eid)
+            for r in refs_raw
+        ]
         if any(rr is None for rr in resolved_refs):
             if kind == "constraint":
                 c_rolled += 1
@@ -600,6 +857,8 @@ def apply_sketch_design_intent(
 
         before_snap = _snapshot_sketch_curves(app, live_curves)
         cst_obj = None
+        removed_auto_radii: list[tuple[str, float]] = []
+        removed_auto_radii_ref: Any = None
         try:
             if kind == "constraint":
                 ctype = str(item.get("type") or "").lower()
@@ -608,6 +867,12 @@ def apply_sketch_design_intent(
                 elif ctype == "vertical" and len(resolved_refs) == 1:
                     cst_obj = csts.AddMonoEltCst(CST_VERTICAL, resolved_refs[0])
                 elif ctype == "fix" and len(resolved_refs) == 1:
+                    fix_eid = str(refs_raw[0].get("eid") or "")
+                    fix_pair = eid_to_curve.get(fix_eid)
+                    if fix_pair and fix_pair[0] == "Circle2D":
+                        removed_auto_radii = _pop_auto_radius_constraints(app, csts, fix_pair[1])
+                        if removed_auto_radii:
+                            removed_auto_radii_ref = resolved_refs[0]
                     cst_obj = csts.AddMonoEltCst(CST_FIX, resolved_refs[0])
                 elif ctype in ("coincident", "point_on") and len(resolved_refs) == 2:
                     cst_obj = csts.AddBiEltCst(CST_COINCIDENT, resolved_refs[0], resolved_refs[1])
@@ -622,6 +887,84 @@ def apply_sketch_design_intent(
                     cst_obj = csts.AddBiEltCst(CST_PERPENDICULAR, resolved_refs[0], resolved_refs[1])
                 elif ctype == "symmetric" and len(resolved_refs) == 3:
                     cst_obj = csts.AddTriEltCst(CST_SYMMETRIC, resolved_refs[0], resolved_refs[1], resolved_refs[2])
+                elif ctype == "collinear" and len(resolved_refs) == 2:
+                    cst_obj = csts.AddBiEltCst(CST_COINCIDENT, resolved_refs[0], resolved_refs[1])
+                elif ctype == "equal_radius" and len(resolved_refs) == 2:
+                    eid1 = str(refs_raw[0].get("eid") or "")
+                    eid2 = str(refs_raw[1].get("eid") or "")
+                    p1 = eid_to_curve.get(eid1)
+                    p2 = eid_to_curve.get(eid2)
+                    if not p1 or not p2:
+                        c_rolled += 1
+                        warnings.append({
+                            "code": "SKETCH_INTENT_ANCHOR_UNSUPPORTED",
+                            "node_id": sketch_id,
+                            "message": f"Skipped equal_radius '{eid1}'/'{eid2}' (unmapped curves).",
+                        })
+                        continue
+                    c1_cst = c2_cst = None
+                    created_c1 = created_c2 = False
+                    formula_obj = None
+                    eq_err_msg: str | None = None
+                    try:
+                        c1_cst, created_c1 = _find_or_create_radius_cst(app, csts, resolved_refs[0], p1[1])
+                        c2_cst, created_c2 = _find_or_create_radius_cst(app, csts, resolved_refs[1], p2[1])
+                        rels = part.Relations
+                        params = part.Parameters
+                        eq_idx += 1
+                        fname = _sanitize_ident(f"eq_rad_{sketch_id}_{eid1}_{eid2}_{eq_idx}")
+                        # Prefer driving c2 <- c1; fall back to c1 <- c2 if c2 already has a relation.
+                        created_formula = None
+                        for dst_cst, src_cst in ((c2_cst, c1_cst), (c1_cst, c2_cst)):
+                            try:
+                                src_name = params.GetNameToUseInRelation(src_cst.Dimension)
+                                created_formula = rels.CreateFormula(fname, "", dst_cst.Dimension, src_name)
+                                break
+                            except Exception:  # noqa: BLE001
+                                continue
+                        if created_formula is None:
+                            eq_err_msg = "Relations.CreateFormula failed in both directions"
+                        else:
+                            formula_obj = created_formula
+                            part.UpdateObject(sketch)
+                            st1 = int(c1_cst.Status)
+                            st2 = int(c2_cst.Status)
+                            after_snap = _snapshot_sketch_curves(app, live_curves)
+                            disp_mm = _max_disp_mm(before_snap, after_snap)
+                            if st1 != 0 or st2 != 0 or disp_mm > MAX_REBUILD_DISP_MM:
+                                eq_err_msg = f"status=({st1},{st2}), max_disp_mm={disp_mm:.6f}"
+                    except Exception as eq_exc:  # noqa: BLE001
+                        eq_err_msg = str(eq_exc)
+                    if eq_err_msg is None:
+                        c_retained += 1
+                        continue
+                    if formula_obj is not None:
+                        try:
+                            part.Relations.Remove(str(formula_obj.Name))
+                        except Exception:  # noqa: BLE001
+                            pass
+                    if created_c2 and c2_cst is not None:
+                        try:
+                            csts.Remove(str(c2_cst.Name))
+                        except Exception:  # noqa: BLE001
+                            pass
+                    if created_c1 and c1_cst is not None:
+                        try:
+                            csts.Remove(str(c1_cst.Name))
+                        except Exception:  # noqa: BLE001
+                            pass
+                    _restore_curve_coords(before_snap)
+                    try:
+                        part.UpdateObject(sketch)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    c_rolled += 1
+                    warnings.append({
+                        "code": "SKETCH_INTENT_ROLLED_BACK",
+                        "node_id": sketch_id,
+                        "message": f"Rolled back equal_radius '{eid1}'/'{eid2}': {eq_err_msg}",
+                    })
+                    continue
                 else:
                     c_rolled += 1
                     warnings.append({
@@ -671,8 +1014,8 @@ def apply_sketch_design_intent(
                 elif dtype == "length" and len(resolved_refs) == 1:
                     cst_obj = csts.AddMonoEltCst(CST_LENGTH, resolved_refs[0])
                     cst_obj.Dimension.Value = val_si * 1e3
-                elif dtype in ("distance", "horizontal_distance", "vertical_distance") and len(resolved_refs) == 2:
-                    if dtype == "distance":
+                elif dtype in ("distance", "line_distance", "horizontal_distance", "vertical_distance") and len(resolved_refs) == 2:
+                    if dtype in ("distance", "line_distance"):
                         aligned_ok = True
                     else:
                         o1, pr1, r1 = _resolve_ref_pair(refs_raw[0], profile_by_eid)
@@ -720,6 +1063,8 @@ def apply_sketch_design_intent(
             if status != 0 or disp_mm > MAX_REBUILD_DISP_MM:
                 bad_name = str(cst_obj.Name)
                 csts.Remove(bad_name)
+                if removed_auto_radii and removed_auto_radii_ref is not None:
+                    _restore_auto_radius_constraints(csts, removed_auto_radii_ref, removed_auto_radii)
                 _restore_curve_coords(before_snap)
                 try:
                     part.UpdateObject(sketch)
@@ -749,6 +1094,8 @@ def apply_sketch_design_intent(
                     csts.Remove(str(cst_obj.Name))
                 except Exception:  # noqa: BLE001
                     pass
+            if removed_auto_radii and removed_auto_radii_ref is not None:
+                _restore_auto_radius_constraints(csts, removed_auto_radii_ref, removed_auto_radii)
             _restore_curve_coords(before_snap)
             try:
                 part.UpdateObject(sketch)
@@ -778,6 +1125,8 @@ def apply_sketch_design_intent(
         "dimensions_rolled_back": d_rolled,
         "dropped_external_relations": int(summary.get("dropped_external_relations") or 0),
     }
+    if aux_added > 0:
+        metrics["auxiliary_added"] = aux_added
     return {
         "design_intent_metrics": metrics,
         "warnings": warnings,

@@ -37,7 +37,9 @@ def lower_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, An
     raw_prop = node.get("propagation")
     if isinstance(raw_prop, str) and raw_prop.strip():
         args["propagation"] = raw_prop.strip().lower()
-    elif bool(node.get("propagate_tangent", False)):
+    elif "propagate_tangent" in node and node.get("propagate_tangent") is not None:
+        args["propagation"] = "tangency" if bool(node["propagate_tangent"]) else "minimal"
+    elif str(ctx.get("source_cad") or "").strip().lower() == "solidworks":
         args["propagation"] = "tangency"
     if isinstance(node.get("edges"), list):
         pts = _anchor_points_mm(node["edges"])

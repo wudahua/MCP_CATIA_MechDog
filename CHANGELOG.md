@@ -2,6 +2,87 @@
 
 All notable changes to this project are documented here.
 
+## [1.23.1] — 2027-01-02 · Phase 8 Step 8.4 Wave 2 (`8Bar_Elevator` 13/13 Parts + 23-Instance / 31-Mate Assembly)
+
+A PATCH release fixing every live blocker surfaced during **Phase 8 Step 8.4
+Wave 2** replay of `sw_8bar_elevator_assembly_v14` on **CATIA V5-6R2022
+(B32 SP6)**: all **13/13** unique parts reach **`PASS_CORE_STRICT`**, all
+**19** sketches retain **`37/37` dimensions (`0` rolled back)** and
+**`191/205` constraints (`5/19` fully defined, `auxiliary_added = 122`)**, and
+the **23-instance / 31-mate** assembly solves all stages (`stage 0/1/4`,
+`final_reload`). Public tools: **177** (`core`: **84**). `bare_tools`: **0**.
+`scan_bare_raises`: **0**. Max single source file (`splitlines()`): **2,873**
+lines (`catia_mcp/tools/planner.py`, `< 2,900`).
+
+### Fixed
+
+* **Single-feature `mirror` lowering (`catia_mcp/crosscad/compiler.py`)**:
+  Lowered `mirror(features=[extrude_id, ...])` across canonical datum planes to
+  a mirrored sketch frame + mirrored `extrude` (supporting both `sketch_frame`
+  and `canonical_datum` bases) instead of whole-body `catia_mirror`, without
+  duplicating `constraints`/`dimensions`/`intent_summary` onto synthesized
+  mirror sketches.
+* **Sketch design-intent completeness (`catia_mcp/crosscad/sketch_intent.py`)**:
+  * Disambiguated CW arc `start`/`end` endpoints in `_resolve_live_ref` and
+    restored `Circle2D.StartPoint`/`EndPoint` during constraint rollback.
+  * Added drift checks and mappings for `collinear`, `equal_radius` (via
+    `part.Relations.CreateFormula`), and `line_distance`, plus a
+    self-referential `coincident` guard and `0.5 µm` contour endpoint closure
+    (`auxiliary_added`).
+  * Removed redundant auto-generated `Radius.<N>` constraints on `Circle2D`
+    before applying `CST_FIX` (restoring them on rollback).
+  * Replaced internal bare `RuntimeError` raises in `equal_radius` rollback
+    with structured error-message flow (`scan_bare_raises == []`).
+* **Smooth-seam primary face key (`catia_mcp/tools/part_design/dressup_anchors.py`)**:
+  Added `_primary_face_keys(nls)` to ignore adjacent wall keys listed after
+  `;AtLeastOneNoSharedIncluded:(...)` on cap faces, plus a distinct-cell guard,
+  preventing sharp 90° edges (`n6`/`n7` on `joint_arm_actuator`) from being
+  false-filtered as 180° smooth seams.
+* **Exact BRep face extreme fallback (`catia_mcp/tools/measurement/extreme_and_audit.py`)**:
+  Added `_extreme_by_solid_faces` (plane-to-solid-face minimum distance over
+  two exterior offset planes) when `tip_feature` is a pocket and yields
+  missing, unproved, or mesh-interior axis extremes.
+* **SolidWorks default fillet propagation (`compiler.py`, `lowering/dressup.py`)**:
+  Propagated `source_cad` into compiler `ctx`; `lower_fillet` now defaults
+  omitted `propagation` / `propagate_tangent` to `"tangency"` when
+  `source_cad == "solidworks"`, honoring explicit `False` / `"minimal"` and
+  leaving non-SW/empty `ctx` unchanged.
+* **Assembly `concentric` edge-to-axis promotion (`lowering/assembly.py`)**:
+  Promoted `element["kind"] == "edge"` (alongside `"face"`) to `"axis"` when
+  `coincident(circle, circle)` lowers to `concentric`.
+* **Step 8.4 runner (`scripts/phase8_step84_8bar_runner.py`)**:
+  Added `REPO_ROOT` to `sys.path` for direct script invocation, reused the 13
+  built `.CATPart` files via `_child_cache` during assembly replay, remapped
+  `solved_poses` via `node_features` for exact 1:1 `component_pose_errors`,
+  and surfaced `assembly_error` on failure.
+
+### Added
+
+* `tests/test_phase8_step84_mirror_and_intent_2027_01_02.py` covering
+  single-feature cut mirroring, `collinear`/`equal_radius`/`line_distance`
+  drift checks, CW arc endpoint disambiguation/restore, `_primary_face_keys`,
+  SolidWorks default fillet tangency, `Radius.<N>` cleanup on `CST_FIX`, and
+  `concentric` `edge -> axis` promotion.
+
+### Verification
+
+* **Offline**: `ruff check` (both CI commands) clean; `ADAPTER L1/L2 GATE OK`;
+  `phase8_step84_8bar_runner.py --dry-run` OK; `bare_tools == 0`;
+  `scan_bare_raises == []`; max `.py`: `2,873` lines; `pytest tests -q`:
+  **`3,495 passed, 5 skipped, 0 failed`**.
+* **Live CATIA V5-6R2022 (B32 SP6)**:
+  * `8Bar_Elevator` 13/13 parts **`PASS_CORE_STRICT`** (`volume_rel`:
+    `2.65e-11` .. `2.64e-6`, `bbox_abs_m` ≤ `5.0e-7 m`).
+  * 19 sketches: `37/37` dimensions retained (`0` rolled back), `191/205`
+    constraints retained (`14` rolled back), `5/19` fully defined,
+    `auxiliary_added = 122`.
+  * 23-instance / 31-mate assembly: `stage 0 (1 fix)`, `stage 1 (30 concentric)`,
+    `stage 4 (1 angle)` all `ok`, `final_reload` verified.
+  * L4 cold-reload `8bar_elevator_base` (`D3: 13 -> 15 mm`): **`ok=True`**,
+    `V: 23068.0306 -> 24760.0306 mm³`, `A: 8339.2985 -> 8527.2985 mm²`.
+  * L4 `8bar_elevator_joint_arm_big` (`D3: 4.0 -> 4.5 mm`): documented honest
+    DCM under-defined (`dof=4`) 2 µm micro-segment inversion rollback.
+
 ## [1.23.0] — 2027-01-02 · CrossCAD-IR v1.4.5 Lock, Phase 8.5 (`CATIA-1..8` + G1 Smooth Seam Filter) & B32 SP6 Verification
 
 A MINOR release upgrading the `crosscad-ir` lock to **`@v1.4.5`**

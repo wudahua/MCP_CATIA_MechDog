@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -42,7 +43,13 @@ from catia_mcp.crosscad.lowering import (
 from catia_mcp.crosscad.lowering.extrude import orient_sketch_for_single_side_normal_rib
 from catia_mcp.crosscad.lowering.region_filter import filter_sketch_for_region_anchors
 from catia_mcp.crosscad.profile_gate import check_catia_profile
-from catia_mcp.crosscad.units import m_to_mm
+from catia_mcp.crosscad.units import (
+    CANONICAL_DATUM_NORMALS,
+    _dot,
+    frame_normal,
+    m_to_mm,
+    resolve_extrude_direction,
+)
 
 _BODY_PRODUCERS = frozenset({"extrude", "revolve", "box", "loft", "sweep", "thicken"})
 
@@ -94,6 +101,21 @@ class CompiledPlan:
     warnings: list[dict[str, Any]] = field(default_factory=list)
     compatibility: list[dict[str, Any]] = field(default_factory=list)
     transfer_tier: str = "feature"
+
+
+def _reflect_vec(v: list[float] | tuple[float, ...], n: tuple[float, float, float]) -> list[float]:
+    d = _dot(v, n)
+    return [float(v[i]) - 2.0 * d * n[i] for i in range(3)]
+
+
+def _reflect_pt(
+    p: list[float] | tuple[float, ...],
+    p0: tuple[float, float, float],
+    n: tuple[float, float, float],
+) -> list[float]:
+    rel = [float(p[i]) - p0[i] for i in range(3)]
+    rrel = _reflect_vec(rel, n)
+    return [p0[i] + rrel[i] for i in range(3)]
 
 
 def _sketch_seed_center_world_mm(sk_node: dict[str, Any] | None) -> tuple[float, float, float] | None:
@@ -279,6 +301,7 @@ def compile_ir_to_plan(
         "bounded_surface_normals": {},
         "warnings": list(gate["warnings"]),
         "extrude_direction_basis": graph.get("extrude_direction_basis"),
+        "source_cad": str(graph.get("source_cad") or "").strip().lower(),
         "schema_version": gate["schema_version"],
         "profile_version": gate["profile_version"],
     }
@@ -600,6 +623,90 @@ def compile_ir_to_plan(
                             compat.append({"node_id": nid, "type": ntype, "status": "substituted_rect_pattern", "step_count": 1})
                         prev_type = ntype
                         continue
+
+            n_plane = CANONICAL_DATUM_NORMALS.get(pkey)
+            offset_m = float(raw_plane.get("offset", 0.0) or 0.0) if isinstance(raw_plane, dict) else 0.0
+            ext_fids = [
+                fid for fid in feat_ids
+                if fid in node_by_id and str(node_by_id[fid].get("type") or "") == "extrude"
+            ]
+            if n_plane is not None and ext_fids and len(ext_fids) == len(feat_ids):
+                valid_mirror = True
+                pairs: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+                for fid in ext_fids:
+                    ext_node = node_by_id[fid]
+                    sk_id = str(ext_node.get("sketch") or "")
+                    sk_node = node_by_id.get(sk_id)
+                    frame = sk_node.get("frame") if isinstance(sk_node, dict) else None
+                    if (
+                        not isinstance(sk_node, dict)
+                        or not isinstance(frame, dict)
+                        or not all(isinstance(frame.get(k), (list, tuple)) and len(frame[k]) == 3 for k in ("origin", "xdir", "ydir"))
+                    ):
+                        valid_mirror = False
+                        break
+                    pairs.append((fid, ext_node, sk_node))
+                if valid_mirror and pairs:
+                    p0 = (n_plane[0] * offset_m, n_plane[1] * offset_m, n_plane[2] * offset_m)
+                    m_steps: list[dict[str, Any]] = []
+                    for fid, ext_node, sk_node in pairs:
+                        orig_frame = sk_node["frame"]
+                        orig_ref = sk_node.get("ref") or {}
+                        orig_basis = str(
+                            ext_node.get("extrude_direction_basis")
+                            or ctx.get("extrude_direction_basis")
+                            or "sketch_frame"
+                        )
+                        orig_world_dir, _ed, _dw = resolve_extrude_direction(
+                            orig_frame,
+                            orig_basis,
+                            bool(ext_node.get("reversed", False)),
+                            datum_hint=orig_ref.get("datum"),
+                            offset_m=orig_ref.get("offset"),
+                        )
+                        mirrored_frame = {
+                            "origin": _reflect_pt(orig_frame["origin"], p0, n_plane),
+                            "xdir": _reflect_vec(orig_frame["xdir"], n_plane),
+                            "ydir": _reflect_vec(orig_frame["ydir"], n_plane),
+                        }
+                        mirrored_world_dir = _reflect_vec(list(orig_world_dir), n_plane)
+                        mirrored_normal = frame_normal(mirrored_frame)
+                        mirrored_reversed = _dot(mirrored_world_dir, mirrored_normal) < 0.0
+                        # Do NOT copy constraints/dimensions/intent_summary so
+                        # design_intent_metrics.sketches_total remains 1:1 with IR.
+                        mirrored_sk: dict[str, Any] = {
+                            "id": f"{nid}__{fid}_sk",
+                            "type": "sketch",
+                            "frame": mirrored_frame,
+                            "profile": copy.deepcopy(sk_node.get("profile") or []),
+                        }
+                        mirrored_ext_id = nid if len(pairs) == 1 else f"{nid}__{fid}"
+                        mirrored_ext = dict(ext_node)
+                        mirrored_ext["id"] = mirrored_ext_id
+                        mirrored_ext["sketch"] = mirrored_sk["id"]
+                        mirrored_ext["reversed"] = mirrored_reversed
+                        mirrored_ext["extrude_direction_basis"] = "sketch_frame"
+                        m_steps.extend(lower_sketch(mirrored_sk, ctx))
+                        m_steps.extend(lower_extrude(mirrored_ext, ctx))
+                        ctx["node_to_body"][mirrored_ext_id] = active_body
+                    ctx["node_to_body"][nid] = active_body
+                    steps.extend(m_steps)
+                    ctx["warnings"].append({
+                        "code": "FEATURE_SUBSTITUTION_MIRROR_TO_MIRRORED_EXTRUDE",
+                        "node_id": nid,
+                        "message": (
+                            f"Lowered feature mirror '{nid}' ({', '.join(ext_fids)}) across "
+                            f"'{pkey}' (offset={offset_m} m) to mirrored sketch + extrude."
+                        ),
+                    })
+                    compat.append({
+                        "node_id": nid,
+                        "type": ntype,
+                        "status": "substituted_mirrored_extrude",
+                        "step_count": len(m_steps),
+                    })
+                    prev_type = ntype
+                    continue
 
         if ntype == "sketch" and (nid in gsd_arc_paths or nid in driving_arc_sketches):
             arc_spec = gsd_arc_paths.get(nid) or driving_arc_sketches[nid]

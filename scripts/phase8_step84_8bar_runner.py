@@ -16,22 +16,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import crosscad_ir
-from crosscad_ir.baseline import compare as baseline_compare
-from crosscad_ir.evidence import sha256_file, verify_file as verify_evidence_file
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from catia_mcp import __version__ as _MCP_VERSION
-from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
-from catia_mcp.crosscad.compiler import compile_ir_to_plan
-from catia_mcp.crosscad.executor import _close_product_then_parts
-from catia_mcp.crosscad.sketch_intent import (
+import crosscad_ir  # noqa: E402
+from crosscad_ir.baseline import compare as baseline_compare  # noqa: E402
+from crosscad_ir.evidence import sha256_file, verify_file as verify_evidence_file  # noqa: E402
+
+from catia_mcp import __version__ as _MCP_VERSION  # noqa: E402
+from catia_mcp.crosscad.baseline import catia_inertia_to_baseline  # noqa: E402
+from catia_mcp.crosscad.compiler import compile_ir_to_plan  # noqa: E402
+from catia_mcp.crosscad.executor import _close_product_then_parts  # noqa: E402
+from catia_mcp.crosscad.sketch_intent import (  # noqa: E402
     aggregate_design_intent_metrics,
     compare_sketch_edit_invariants,
     sketch_max_endpoint_gap_m,
     sketch_profile_signed_area_m2,
 )
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _write_json_lf(path: Path, payload: dict[str, Any]) -> None:
@@ -169,8 +171,11 @@ def run_live_8bar_step84(
 
     part_results: list[dict[str, Any]] = []
     intent_rows: list[dict[str, Any]] = []
+    child_cache: dict[str, dict[str, Any]] = {}
 
     try:
+        from catia_mcp.crosscad.executor import execute_ir
+
         with tempfile.TemporaryDirectory(prefix="step84_8bar_") as td:
             td_path = Path(td)
             # 1. Single-part L3 replay across all parts/*.ir.json
@@ -178,13 +183,14 @@ def run_live_8bar_step84(
                 stem = p_ir.name[: -len(".ir.json")] if p_ir.name.endswith(".ir.json") else p_ir.stem
                 b_path = p_ir.with_name(f"{stem}.baseline.json")
                 expected_b = json.loads(b_path.read_text(encoding="utf-8-sig"))
+                catfile = td_path / f"{stem}.CATPart"
                 res = router["catia_execute_ir"].execute(
                     "catia_execute_ir",
                     {
                         "ir_file": str(p_ir),
                         "baseline": expected_b,
                         "verify_mode": "final_reload",
-                        "save_path": str(td_path / f"{stem}.CATPart"),
+                        "save_path": str(catfile),
                         "keep_open": False,
                     },
                 )
@@ -193,6 +199,13 @@ def run_live_8bar_step84(
                 dim = verify.get("design_intent_metrics")
                 if isinstance(dim, dict):
                     intent_rows.append(dim)
+                if res.get("ok") and catfile.is_file():
+                    child_cache[str(p_ir.resolve()).lower()] = {
+                        "file_path": str(catfile),
+                        "is_assembly": False,
+                        "node_features": dict(data.get("node_features") or {}),
+                        "sub_node_maps": {},
+                    }
                 part_results.append({
                     "part": stem,
                     "ok": bool(res.get("ok")),
@@ -202,16 +215,20 @@ def run_live_8bar_step84(
                     "message": res.get("message"),
                 })
 
-            # 2. Full assembly final_reload replay
+            # 2. Full assembly final_reload replay (reusing already-built 13 .CATPart files)
             asm_save = td_path / f"{pkg_name}.CATProduct"
-            asm_res = router["catia_execute_ir"].execute(
-                "catia_execute_ir",
+            asm_res = execute_ir(
+                conn,
+                router,
                 {
                     "ir_file": str(asm_ir_path),
+                    "base_dir": str(pkg_dir),
                     "verify_mode": "final_reload",
                     "save_path": str(asm_save),
                     "keep_open": True,
                 },
+                _shared_parts_dir=td_path,
+                _child_cache=child_cache,
             )
             asm_data = asm_res.get("data") or {}
             asm_verify = asm_data.get("verify") or {}
@@ -229,10 +246,17 @@ def run_live_8bar_step84(
                     actual_b = catia_inertia_to_baseline(in_res["data"], tight_bbox_mm=tight_bbox)
                     cmp_res = baseline_compare(asm_baseline, actual_b, tier="core_strict")
                 solved_poses = asm_verify.get("solved_poses_mm") or {}
+                node_feats = asm_data.get("node_features") or {}
+                remapped_poses = {
+                    nid: solved_poses[inst_name]
+                    for nid, inst_name in node_feats.items()
+                    if isinstance(inst_name, str) and inst_name in solved_poses
+                }
+                poses_for_metrics = remapped_poses if remapped_poses else solved_poses
                 csts_count = int(asm_verify.get("constraints_count") or 0)
                 asm_metrics = build_assembly_metrics(
                     asm_ir_doc,
-                    solved_poses,
+                    poses_for_metrics,
                     csts_count,
                     {
                         p.relative_to(pkg_dir).as_posix(): sha256_file(p)
@@ -290,6 +314,7 @@ def run_live_8bar_step84(
             "preflight": preflight,
             "parts": part_results,
             "assembly_verdict": ev_payload["result"],
+            "assembly_error": None if asm_res.get("ok") else {"code": asm_res.get("code"), "message": asm_res.get("message")},
             "assembly_metrics": ev_payload.get("metrics"),
             "design_intent_metrics": agg_intent,
             "evidence_path": written_evidence,

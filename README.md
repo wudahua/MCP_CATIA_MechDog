@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.23.0
+# MCP_CATIA_MechDog 1.23.1
 
-![version](https://img.shields.io/badge/version-1.23.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.23.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.23.0**（2027-01-02 MINOR，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥2,900 行单文件**，最长 `planner.py` **2,873** 行）：升级锁定 **`crosscad-ir @ v1.4.5`**，完成 **Phase 8.5** `CATIA-1..8` 全项闭环与 180° G1 光滑切线接缝预过滤（含 B32 SP6 圆柱 `Measurable` 探针），修复 `golden_suite.py` `s28`/`s32` 裸 `SaveAs` 弹窗及 `scripts/phase8_step84_8bar_runner.py` 适配，并通过 **CATIA V5-6R2022 (B32 SP6)** 实机全量兼容性验证。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.23.0)
+当前正式版 **1.23.1**（2027-01-02 PATCH，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥2,900 行单文件**，最长 `planner.py` **2,873** 行）：打通 **Phase 8 Step 8.4 Wave 2 `8Bar_Elevator`**（13/13 零件 `PASS_CORE_STRICT`、23 实例 / 31 配合总装 `final_reload` 求解全绿、19 草图 **37/37 尺寸零回滚**），补齐单特征 `mirror` 镜像下沉、草图 `equal_radius` / `collinear` / `line_distance` / 顺时针弧端点对齐 / `Radius.<N>` 去冲突、光滑接缝主面键过滤、BRep 面级精确包围盒回退、SolidWorks 默认圆角切线传播与 `concentric` 边到轴提升。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.23.1)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

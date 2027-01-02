@@ -19,6 +19,7 @@ from catia_mcp.arguments import (
     alias_properties as _alias_properties,
 )
 from catia_mcp.connection import CATIAConnection
+from catia_mcp.topo_search import topology_cells
 from catia_mcp.regime import (
     BOOK_MASS,
     BOOK_TOPOLOGY,
@@ -271,6 +272,45 @@ class MeasurementExtremeAuditMixin:
                         "reason": str(error).splitlines()[0][:240],
                     })
             rows = kept + recovered
+
+        # ── the third route: exact BRep face plane-gap subtraction ────────
+        # When tip_feature is a pocket, tip_feature can miss outer faces and
+        # return an extreme strictly inside the STL mesh (e.g. z=-1.5 on a
+        # z=-2..+2 arm). Measuring exterior offset planes against every BRep
+        # solid Face recovers exact 6-axis bounds (0.00e+00 mm diff on B32).
+        if mesh_low is not None and mesh_high is not None:
+            unavail_axes = {item["axis"] for item in still_unavailable}
+            row_by_axis = {row["axis"]: row for row in rows}
+            need_face_fallback: list[str] = []
+            for wanted in axes:
+                if wanted in unavail_axes:
+                    need_face_fallback.append(wanted)
+                    continue
+                r = row_by_axis.get(wanted)
+                if r is None:
+                    need_face_fallback.append(wanted)
+                    continue
+                idx = "xyz".index(wanted[1])
+                interior = (
+                    (wanted[0] == "+" and float(r["extreme_mm"]) < mesh_high[idx] - 0.01)
+                    or (wanted[0] == "-" and float(r["extreme_mm"]) > mesh_low[idx] + 0.01)
+                )
+                if (not r.get("proved")) or interior:
+                    need_face_fallback.append(wanted)
+            if need_face_fallback:
+                face_recovered = self._extreme_by_solid_faces(
+                    part, body, spa, need_face_fallback, mesh_low, mesh_high,
+                    tolerance, allowances,
+                )
+                if face_recovered:
+                    for ax_k, f_row in face_recovered.items():
+                        row_by_axis[ax_k] = f_row
+                    rows = [row_by_axis[w] for w in axes if w in row_by_axis]
+                    still_unavailable = [
+                        item for item in still_unavailable
+                        if item["axis"] not in face_recovered
+                    ]
+
         if refuted and not rows:
             raise CodedError(
                 "Every extreme this call read was contradicted by the mesh, and "
@@ -637,6 +677,101 @@ class MeasurementExtremeAuditMixin:
     #: Grid the walk stops on. The score is a coordinate in mm, and one sondary
     #: probe is ~50 ms warm, so 0.01 is where accuracy stops paying.
     _NEAR_FIELD_MIN_STEP_MM = 0.02
+
+    def _extreme_by_solid_faces(
+        self,
+        part: Any,
+        body: Any,
+        spa: Any,
+        axes_needed: list[str],
+        mesh_low: list[float],
+        mesh_high: list[float],
+        tolerance: float,
+        allowances: dict[str, float],
+    ) -> dict[str, dict[str, Any]]:
+        """Measure exact extremes by minimum distance from exterior offset planes to solid BRep faces."""
+        if not axes_needed:
+            return {}
+        try:
+            faces = topology_cells(self.conn, body, "Face")
+        except Exception:  # noqa: BLE001
+            return {}
+        f_refs = [f.Reference for f in faces if getattr(f, "Reference", None) is not None]
+        if not f_refs or len(f_refs) > 400:
+            return {}
+        hs = part.HybridShapeFactory
+        og = part.OriginElements
+        sel = part.Parent.Selection
+        plane_map = {"x": og.PlaneYZ, "y": og.PlaneZX, "z": og.PlaneXY}
+        name_map = {"x": "PlaneYZ", "y": "PlaneZX", "z": "PlaneXY"}
+        out: dict[str, dict[str, Any]] = {}
+        for wanted in axes_needed:
+            ax_ch = wanted[1]
+            idx = "xyz".index(ax_ch)
+            want_max = wanted[0] == "+"
+            sign = 1.0 if want_max else -1.0
+            anchor = mesh_high[idx] if want_max else mesh_low[idx]
+            try:
+                base_ref = part.CreateReferenceFromObject(plane_map[ax_ch])
+                readings: list[dict[str, Any]] = []
+                vals: list[float] = []
+                probes = 0
+                for delta in (5.0, 15.0):
+                    t = anchor + sign * delta
+                    pl = None
+                    try:
+                        pl = hs.AddNewPlaneOffset(base_ref, abs(t), t < 0.0)
+                        part.UpdateObject(pl)
+                        pm = spa.GetMeasurable(part.CreateReferenceFromObject(pl))
+                        best = min(float(pm.GetMinimumDistance(fr)) for fr in f_refs)
+                        probes += len(f_refs)
+                        est = t - sign * best
+                        vals.append(est)
+                        readings.append({
+                            "plane_mm": round(t, 6),
+                            "gap_mm": round(best, 6),
+                            "extreme_mm": round(est, 6),
+                        })
+                    finally:
+                        if pl is not None:
+                            try:
+                                sel.Clear()
+                                sel.Add(pl)
+                                sel.Delete()
+                                sel.Clear()
+                            except Exception:  # noqa: BLE001
+                                pass
+                if len(vals) < 2:
+                    continue
+                lower, upper = min(vals), max(vals)
+                agreement = upper - lower
+                extreme_mm = round((lower + upper) / 2.0, 6)
+                verdict = envelope.check_claim(
+                    extreme_mm,
+                    mesh_low[idx],
+                    mesh_high[idx],
+                    allowances.get(ax_ch, envelope.CHORD_FLOOR_MM),
+                    want_max=want_max,
+                )
+                if verdict["verdict"] == envelope.VERDICT_HIGH:
+                    continue
+                out[wanted] = {
+                    "axis": wanted,
+                    "extreme_mm": extreme_mm,
+                    "lower_mm": round(lower, 6),
+                    "upper_mm": round(upper, 6),
+                    "bracket_mm": round(agreement, 6),
+                    "proved": agreement <= tolerance,
+                    "readings": readings,
+                    "iterations": 2,
+                    "probes": probes,
+                    "plane": name_map[ax_ch],
+                    "method": "brep_face_plane_gap",
+                    "cross_check": verdict,
+                }
+            except Exception:  # noqa: BLE001
+                continue
+        return out
 
     def _extreme_near_field(self, part: Any, body_ref: Any, axis: str,
                             cloud: list[float], mesh_low: list[float],

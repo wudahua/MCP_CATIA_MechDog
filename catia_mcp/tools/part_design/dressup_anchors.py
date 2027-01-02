@@ -92,6 +92,36 @@ _BATCH_EDGE_LENGTHS = (
 )
 
 
+def _primary_face_keys(nls: str) -> list[str]:
+    """Extract only the primary face key(s) from a Face NLS string.
+
+    Cap faces include adjacent walls after ``;AtLeastOneNoSharedIncluded:(...)``
+    inside ``Face:(...)``; returning all ``Brp:`` tokens lets a cap face
+    overwrite an adjacent wall's normal in smooth-seam filtering.
+    """
+    text = nls or ""
+    marker = "Face:("
+    start = text.find(marker)
+    if start < 0:
+        return face_keys(text)
+    pos = start + len(marker)
+    depth = 0
+    end = len(text)
+    for i in range(pos, len(text)):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                end = i
+                break
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            end = i
+            break
+    return face_keys(text[pos:end])
+
+
 def _valid_edge_length(raw: Any) -> float | None:
     try:
         value = float(raw)
@@ -374,7 +404,7 @@ class PartDesignDressupAnchorsMixin:
         except Exception:  # noqa: BLE001
             return labels, refs, lengths, []
         for fc in f_cells:
-            keys = set(face_keys(nls_of(fc))) & wanted_keys
+            keys = set(_primary_face_keys(nls_of(fc))) & wanted_keys
             if not keys:
                 continue
             geom = self._read_seam_face_geom(spa, fc)
@@ -398,6 +428,7 @@ class PartDesignDressupAnchorsMixin:
                 len(fb) == 2
                 and isinstance(anchor, (list, tuple))
                 and len(anchor) == 3
+                and face_cell_by_key.get(fb[0]) is not face_cell_by_key.get(fb[1])
             ):
                 ga = face_geom_by_key.get(fb[0])
                 gb = face_geom_by_key.get(fb[1])
