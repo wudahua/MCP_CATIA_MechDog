@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented here.
 
+## [1.23.2] — 2027-01-02 · Lock `crosscad-ir @ v1.4.6` & Wire `package verify` / `dof-audit` Gates
+
+A PATCH release supporting **Phase 9 / `RFC-004` Stage 1** by upgrading the
+`crosscad-ir` contract lock from `@v1.4.5` to **`@v1.4.6`** (`8fde7fa7`),
+enforcing strict `crosscad-package/1` manifests in part and assembly exporters,
+and wiring zero-CAD **`package verify`** and **`dof-audit --strict`** into
+exporters, handoff scripts, and CI. Public tools: **177** (`core`: **84**).
+`bare_tools`: **0**. `scan_bare_raises`: **0**. Max single source file
+(`splitlines()`): **2,873** lines (`catia_mcp/tools/planner.py`, `< 2,900`).
+
+* **Dependency lock**: Updated `pyproject.toml` to
+  `crosscad-ir @ git+https://github.com/wudahua/CrossCAD-IR@v1.4.6`.
+* **Strict `crosscad-package/1` exporters**:
+  * `catia_mcp/crosscad/exporter.py`: writes `ir_sha256`, omits null
+    `baseline_file` / `baseline_sha256` when no baseline is present, runs
+    `crosscad_ir.verify_package(..., strict_export=True, strict_intent=True, strict_fields=True)`,
+    attaches `package_verify` to result `data`, and fails closed with
+    `CROSSCAD_PACKAGE_INVALID` on schema/verification errors.
+  * `catia_mcp/crosscad/assembly_exporter.py`: omits null `baseline_file` /
+    `baseline_sha256`, runs `verify_package(..., strict_export=True, strict_intent=True, strict_fields=True, check_dof=True)`,
+    attaches `package_verify` and `dof_audit` to result `data`, and fails closed
+    with `CROSSCAD_PACKAGE_INVALID` on errors.
+* **Handoff scripts & CI gates**: Added post-export `verify_package` checks in
+  `scripts/export_catia_handoff_packages.py` and
+  `scripts/export_catia_assembly_handoff.py` (emitting schema-compliant manifest
+  keys + `audit_assembly_dof` check), plus a zero-CAD
+  `Verify CrossCAD-IR v1.4.6 package verify & dof-audit` step in
+  `.github/workflows/ci.yml`.
+* **Tests**: Relaxed legacy `@v1.4.5` pin test to `>= (1, 4, 5)` and added
+  `tests/test_phase9_v146_lock_and_package_verify_2027_01_02.py`.
+
 ## [1.23.1] — 2027-01-02 · Phase 8 Step 8.4 Wave 2 (`8Bar_Elevator` 13/13 Parts + 23-Instance / 31-Mate Assembly)
 
 A PATCH release fixing every live blocker surfaced during **Phase 8 Step 8.4

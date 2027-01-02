@@ -24,7 +24,8 @@ class _NeverConnect:
 
 
 def test_crosscad_ir_v145_locked() -> None:
-    assert crosscad_ir.__version__ == "1.4.5"
+    ver = tuple(int(x) for x in crosscad_ir.__version__.split(".")[:3])
+    assert ver >= (1, 4, 5), f"expected crosscad-ir >= 1.4.5, got {crosscad_ir.__version__}"
 
 
 def test_catia4_rejects_vendor_fields_and_uncalibrated_extrude_submodes() -> None:

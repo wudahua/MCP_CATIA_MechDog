@@ -12,13 +12,18 @@ with ``crosscad_ir.validate()``, and optionally writes bare ``.ir.json`` or a
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 from pathlib import Path
 from typing import Any
 
-from crosscad_ir import validate as cx_validate, verify_export as cx_verify_export
+from crosscad_ir import (
+    validate as cx_validate,
+    verify_export as cx_verify_export,
+    verify_package as cx_verify_package,
+)
 
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
 from catia_mcp.crosscad.open_sheet import (
@@ -2500,29 +2505,50 @@ def export_part_to_ir(
         if baseline is None:
             baseline = exported.get("open_surface_baseline")
     written_files: list[str] = []
+    package_verify: dict[str, Any] | None = None
     if output_path_arg:
         out_path = Path(str(output_path_arg)).expanduser().resolve()
         if out_format == "package":
             out_path.mkdir(parents=True, exist_ok=True)
+            ir_bytes = (json.dumps(graph, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             ir_file = out_path / "model.ir.json"
-            ir_file.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            ir_file.write_bytes(ir_bytes)
             written_files.append(str(ir_file))
-            if baseline is not None:
-                b_file = out_path / "baseline.json"
-                b_file.write_text(json.dumps(baseline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                written_files.append(str(b_file))
-            manifest = {
+            manifest: dict[str, Any] = {
                 "package_schema": "crosscad-package/1",
                 "schema_version": schema_version,
                 "source_cad": "catia",
                 "ir_file": "model.ir.json",
-                "baseline_file": "baseline.json" if baseline is not None else None,
+                "ir_sha256": hashlib.sha256(ir_bytes).hexdigest(),
                 "node_count": len(nodes),
                 "gaps": gaps,
             }
+            if baseline is not None:
+                b_bytes = (json.dumps(baseline, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+                b_file = out_path / "baseline.json"
+                b_file.write_bytes(b_bytes)
+                written_files.append(str(b_file))
+                manifest["baseline_file"] = "baseline.json"
+                manifest["baseline_sha256"] = hashlib.sha256(b_bytes).hexdigest()
             m_file = out_path / "manifest.json"
-            m_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            m_file.write_bytes((json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
             written_files.append(str(m_file))
+            pkg_rep = cx_verify_package(
+                out_path,
+                strict_export=True,
+                strict_intent=True,
+                strict_fields=True,
+            )
+            package_verify = pkg_rep.to_dict()
+            if not pkg_rep.ok:
+                first_err = pkg_rep.errors[0]["message"] if pkg_rep.errors else "unknown error"
+                raise CodedError(
+                    f"Exported CrossCAD-IR package failed verify_package: {first_err}",
+                    code="CROSSCAD_PACKAGE_INVALID",
+                    stage="verify",
+                    modified=False,
+                    data={"package_verify": package_verify},
+                )
         else:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(json.dumps(graph, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -2554,6 +2580,7 @@ def export_part_to_ir(
             "gaps": gaps,
             "warnings": warnings,
             "export_verify": exported.get("export_verify"),
+            "package_verify": package_verify,
             "written_files": written_files,
             "format": out_format,
         },

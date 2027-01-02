@@ -18,7 +18,6 @@ import json
 import math
 import shutil
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -252,36 +251,47 @@ def main() -> int:
         base_path = OUT_DIR / "baseline.json"
         base_path.write_text(json.dumps(baseline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+        asm_sha = sha256_file(asm_ir_path)
         manifest = {
             "package_schema": "crosscad-package/1",
+            "package_version": "crosscad-package/1",
             "kind": "assembly",
             "schema_version": "crosscad-ir/1.2",
             "source_cad": "catia",
-            "server": "MCP_CATIA_MechDog 1.4.0",
-            "cad_version": "CATIA V5-6R2020 (B30 SP0)",
-            "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "ir_file": "assembly.ir.json",
-            "baseline_file": "baseline.json",
+            "entry": "assembly.ir.json",
+            "entry_sha256": asm_sha,
+            "assemblies": [{"path": "assembly.ir.json", "sha256": asm_sha}],
             "parts": [
                 {
-                    "id": "block",
-                    "ir_file": "parts/block.ir.json",
-                    "baseline_file": "parts/block.baseline.json",
-                    "ir_sha256": sha256_file(parts_dir / "block.ir.json"),
+                    "path": "parts/block.ir.json",
+                    "sha256": sha256_file(parts_dir / "block.ir.json"),
+                    "baseline_path": "parts/block.baseline.json",
+                    "baseline_sha256": sha256_file(parts_dir / "block.baseline.json"),
                 },
                 {
-                    "id": "pin",
-                    "ir_file": "parts/pin.ir.json",
-                    "baseline_file": "parts/pin.baseline.json",
-                    "ir_sha256": sha256_file(parts_dir / "pin.ir.json"),
+                    "path": "parts/pin.ir.json",
+                    "sha256": sha256_file(parts_dir / "pin.ir.json"),
+                    "baseline_path": "parts/pin.baseline.json",
+                    "baseline_sha256": sha256_file(parts_dir / "pin.baseline.json"),
                 },
             ],
-            "assembly_ir_sha256": sha256_file(asm_ir_path),
+            "baseline_file": "baseline.json",
             "baseline_sha256": sha256_file(base_path),
         }
         (OUT_DIR / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"[ASM_EXPORT_OK] poses={solved_poses} err={dist_err:.6e} mm")
+        pkg_rep = crosscad_ir.verify_package(
+            OUT_DIR,
+            strict_export=True,
+            strict_intent=True,
+            strict_fields=True,
+            check_dof=True,
+        )
+        if not pkg_rep.ok:
+            raise SystemExit(f"Assembly package verify failed: {pkg_rep.errors}")
+        dof_rep = crosscad_ir.audit_assembly_dof(OUT_DIR)
+        if not dof_rep.ok:
+            raise SystemExit(f"Assembly dof-audit failed: {dof_rep.to_dict()}")
+        print(f"[ASM_EXPORT_OK] poses={solved_poses} err={dist_err:.6e} mm dof={dof_rep.system_dof}")
     finally:
         for kind in (".CATProduct", ".CATPart"):
             for idx in range(int(app.Documents.Count), 0, -1):

@@ -24,7 +24,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-from crosscad_ir import validate as cx_validate, verify_export as cx_verify_export
+from crosscad_ir import (
+    validate as cx_validate,
+    verify_export as cx_verify_export,
+    verify_package as cx_verify_package,
+)
 
 from catia_mcp.assembly_refs import _enumerate_part_datum_planes, _enumerate_part_faces
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
@@ -700,6 +704,8 @@ def export_assembly_to_ir(
 
     baseline = _build_assembly_baseline(tool_router) if include_baseline else None
     written_files: list[str] = []
+    package_verify: dict[str, Any] | None = None
+    dof_audit: dict[str, Any] | None = None
 
     if out_path is not None:
         if out_format == "package":
@@ -733,7 +739,7 @@ def export_assembly_to_ir(
                 bf.write_bytes(bb)
                 written_files.append(str(bf))
                 b_sha = _sha256_bytes(bb)
-            manifest = {
+            manifest: dict[str, Any] = {
                 "package_version": "crosscad-package/1",
                 "package_schema": "crosscad-package/1",
                 "kind": "assembly",
@@ -743,16 +749,35 @@ def export_assembly_to_ir(
                 "entry_sha256": entry_sha,
                 "assemblies": asm_entries,
                 "parts": part_entries,
-                "baseline_file": "baseline.json" if baseline is not None else None,
-                "baseline_sha256": b_sha,
                 "subassembly_count": len(subasm_map),
                 "component_count": root_res["comp_count"],
                 "mate_count": root_res["mate_count"],
                 "gaps": gaps,
             }
+            if baseline is not None and b_sha is not None:
+                manifest["baseline_file"] = "baseline.json"
+                manifest["baseline_sha256"] = b_sha
             mf = out_path / "manifest.json"
             mf.write_bytes((json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
             written_files.append(str(mf))
+            pkg_rep = cx_verify_package(
+                out_path,
+                strict_export=True,
+                strict_intent=True,
+                strict_fields=True,
+                check_dof=True,
+            )
+            package_verify = pkg_rep.to_dict()
+            dof_audit = pkg_rep.dof_audit
+            if not pkg_rep.ok:
+                first_err = pkg_rep.errors[0]["message"] if pkg_rep.errors else "unknown error"
+                raise CodedError(
+                    f"Exported assembly CrossCAD-IR package failed verify_package: {first_err}",
+                    code="CROSSCAD_PACKAGE_INVALID",
+                    stage="verify",
+                    modified=False,
+                    data={"package_verify": package_verify},
+                )
         else:
             if out_path.exists() and out_path.is_dir():
                 from catia_mcp.results import ArgumentRejected
@@ -811,6 +836,8 @@ def export_assembly_to_ir(
             },
             "gaps": gaps,
             "warnings": warnings,
+            "package_verify": package_verify,
+            "dof_audit": dof_audit,
             "written_files": written_files,
             "format": out_format,
         },

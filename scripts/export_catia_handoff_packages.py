@@ -180,6 +180,14 @@ def main() -> int:
             manifest_file = pkg_dir / "manifest.json"
             if not (ir_file.is_file() and base_file.is_file() and manifest_file.is_file()):
                 raise SystemExit(f"Incomplete export bundle in {pkg_dir}")
+            pkg_rep = crosscad_ir.verify_package(
+                pkg_dir,
+                strict_export=True,
+                strict_intent=True,
+                strict_fields=True,
+            )
+            if not pkg_rep.ok:
+                raise SystemExit(f"Package verify failed for {name}: {pkg_rep.errors}")
 
             expected = json.loads(base_file.read_text(encoding="utf-8"))
             rt_res = _call(
