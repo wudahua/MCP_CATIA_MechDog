@@ -26,7 +26,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_profile_15_supported_and_base_brep_registered() -> None:
+    import crosscad_ir
+
+    assert crosscad_ir.__version__ == "1.5.0"
     assert "1.5" in cx_profiles.PROFILES_SUPPORTED
+    assert cx_profiles.load("1.5")["status"] == "frozen"
     assert "base_brep" in BATCH1_NODE_TYPES
 
 

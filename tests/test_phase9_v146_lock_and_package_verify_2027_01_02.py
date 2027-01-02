@@ -28,7 +28,8 @@ class _FakeCol:
 
 
 def test_crosscad_ir_v146_locked() -> None:
-    assert crosscad_ir.__version__ == "1.4.6"
+    ver = tuple(int(x) for x in crosscad_ir.__version__.split(".")[:3])
+    assert ver >= (1, 4, 6), f"expected crosscad-ir >= 1.4.6, got {crosscad_ir.__version__}"
 
 
 def test_export_part_package_passes_strict_verify_package(tmp_path: Path, monkeypatch) -> None:
