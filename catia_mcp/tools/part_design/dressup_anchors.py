@@ -467,6 +467,7 @@ class PartDesignDressupAnchorsMixin:
         on_miss: str = "fail", sweep: float | None = None,
         lengths_out: list[float | None] | None = None,
         records_out: list[dict[str, Any]] | None = None,
+        hints: list[dict[str, Any]] | None = None,
     ) -> tuple[list[str], list[Any], str, list[dict[str, Any]]]:
         """Map anchor coordinates to edges by minimum distance.
 
@@ -596,6 +597,56 @@ class PartDesignDressupAnchorsMixin:
                     continue
                 near = [d for d in dists[1:]
                         if d[0] <= tol and abs(d[0] - best_distance) < 1e-6]
+                hint = hints[position] if (hints and position < len(hints) and isinstance(hints[position], dict)) else None
+                if near and hint and (hint.get("adjacent_normals") or hint.get("full_loop")):
+                    # Disambiguate coincident candidate edges using adjacent_normals / full_loop hints (RFC-004 P0-4).
+                    cand_indices = [best_index] + [ci for _, ci in near]
+                    want_normals = hint.get("adjacent_normals") or []
+                    face_normals_cache: dict[str, tuple[float, float, float]] = {}
+                    if want_normals:
+                        try:
+                            needed_keys: set[str] = set()
+                            for ci in cand_indices:
+                                needed_keys.update(table[ci].get("bounded_by") or [])
+                            for fc in topology_cells(self.conn, body, "Face"):
+                                ks = set(_primary_face_keys(nls_of(fc))) & needed_keys
+                                if not ks:
+                                    continue
+                                fg = self._read_seam_face_geom(spa, fc)
+                                if fg and fg.get("kind") == "plane" and isinstance(fg.get("normal"), (list, tuple)):
+                                    nv = fg["normal"]
+                                    mag = (nv[0] ** 2 + nv[1] ** 2 + nv[2] ** 2) ** 0.5
+                                    if mag > 1e-9:
+                                        un = (nv[0] / mag, nv[1] / mag, nv[2] / mag)
+                                        for k in ks:
+                                            face_normals_cache[k] = un
+                        except Exception:  # noqa: BLE001
+                            pass
+
+                    def _hint_score(ci: int) -> tuple[int, int]:
+                        ent = table[ci]
+                        loop_score = 1 if (hint.get("full_loop") and str(ent.get("type") or "").lower().find("edge") >= 0) else 0
+                        norm_score = 0
+                        if want_normals:
+                            fb = ent.get("bounded_by") or []
+                            for wn in want_normals:
+                                if any(
+                                    k in face_normals_cache
+                                    and abs(
+                                        face_normals_cache[k][0] * wn[0]
+                                        + face_normals_cache[k][1] * wn[1]
+                                        + face_normals_cache[k][2] * wn[2]
+                                    ) >= 0.90
+                                    for k in fb
+                                ):
+                                    norm_score += 1
+                        return (norm_score, loop_score)
+
+                    scored = sorted(((_hint_score(ci), ci) for ci in cand_indices), key=lambda x: x[0], reverse=True)
+                    if scored[0][0] > scored[1][0]:
+                        best_index = scored[0][1]
+                        entry = table[best_index]
+                        near = []
                 if near:
                     record = {
                         "anchor": [round(float(v), 6) for v in anchor],

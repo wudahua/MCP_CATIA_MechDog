@@ -213,7 +213,40 @@ def _ref_point_2d_m(prim: dict[str, Any] | None, role: str, *, is_origin: bool =
     return None
 
 
+def compute_virtual_sharp_m(
+    vs_spec: dict[str, Any],
+    profile_by_eid: dict[str, dict[str, Any]],
+) -> tuple[float, float] | None:
+    """Compute infinite-line intersection ``(x_vs, y_vs)`` in meters for a ``virtual_sharp`` ref."""
+    if not isinstance(vs_spec, dict):
+        return None
+    eid1 = str(vs_spec.get("eid1") or "")
+    eid2 = str(vs_spec.get("eid2") or "")
+    if not eid1 or not eid2 or eid1 == eid2:
+        return None
+    p1 = profile_by_eid.get(eid1)
+    p2 = profile_by_eid.get(eid2)
+    l1 = _line_geom_m(p1) if p1 is not None else None
+    l2 = _line_geom_m(p2) if p2 is not None else None
+    if l1 is None or l2 is None:
+        return None
+    x1, y1, _x2, _y2, u1x, u1y, _len1 = l1
+    x3, y3, _x4, _y4, u2x, u2y, _len2 = l2
+    det = u1x * u2y - u1y * u2x
+    if abs(det) <= 1e-4:
+        return None
+    dx = x3 - x1
+    dy = y3 - y1
+    t = (dx * u2y - dy * u2x) / det
+    return (x1 + t * u1x, y1 + t * u1y)
+
+
 def _resolve_ref_pair(ref: dict[str, Any], profile_by_eid: dict[str, dict[str, Any]]) -> tuple[bool, dict[str, Any] | None, str]:
+    if isinstance(ref.get("virtual_sharp"), dict):
+        pt = compute_virtual_sharp_m(ref["virtual_sharp"], profile_by_eid)
+        if pt is None:
+            return False, None, "virtual_sharp"
+        return False, {"kind": "point", "x": pt[0], "y": pt[1]}, "virtual_sharp"
     eid = str(ref.get("eid") or "")
     role = str(ref.get("point") or "whole")
     if eid == "@origin":
@@ -794,6 +827,7 @@ def apply_sketch_design_intent(
     d_rolled = 0
     warnings: list[dict[str, Any]] = []
     eq_idx = 0
+    vs_cache: dict[tuple[str, str], Any] = {}
 
     for kind, item in ordered:
         refs_raw = item.get("refs") or []
@@ -809,6 +843,8 @@ def apply_sketch_design_intent(
             kind == "constraint"
             and str(item.get("type") or "").lower() in ("coincident", "point_on")
             and len(refs_raw) == 2
+            and not isinstance(refs_raw[0].get("virtual_sharp"), dict)
+            and not isinstance(refs_raw[1].get("virtual_sharp"), dict)
             and str(refs_raw[0].get("eid") or "") == str(refs_raw[1].get("eid") or "")
             and str(refs_raw[0].get("point") or "whole").lower() == str(refs_raw[1].get("point") or "whole").lower()
         ):
@@ -820,24 +856,7 @@ def apply_sketch_design_intent(
             })
             continue
 
-        resolved_refs = [
-            _resolve_live_ref(app, part, sketch, factory2d, r, eid_to_curve, profile_by_eid=profile_by_eid)
-            for r in refs_raw
-        ]
-        if any(rr is None for rr in resolved_refs):
-            if kind == "constraint":
-                c_rolled += 1
-            else:
-                d_rolled += 1
-            warnings.append({
-                "code": "SKETCH_INTENT_ANCHOR_UNSUPPORTED",
-                "node_id": sketch_id,
-                "message": f"Skipped {kind} '{item.get('type')}' (unsupported anchor or unmapped eid; never approximated).",
-            })
-            continue
-
-        # Pre-check geometric agreement before invoking CATIA's solver so contradictory
-        # constraints (e.g. vertical on a horizontal line) never dirty prior valid locks.
+        # Pre-check geometric agreement before creating virtual_sharp points or calling CATIA solver.
         geom_ok = (
             check_intent_drift_constraint(item, profile_by_eid)
             if kind == "constraint"
@@ -852,6 +871,69 @@ def apply_sketch_design_intent(
                 "code": "SKETCH_INTENT_ROLLED_BACK",
                 "node_id": sketch_id,
                 "message": f"Rejected contradictory {kind} '{item.get('type')}' in geometric pre-check before polluting solver.",
+            })
+            continue
+
+        pending_vs: list[tuple[tuple[str, str], Any, Any, Any]] = []
+        resolved_refs: list[Any] = []
+        vs_failed = False
+        for r in refs_raw:
+            if isinstance(r.get("virtual_sharp"), dict):
+                vs_spec = r["virtual_sharp"]
+                e1 = str(vs_spec.get("eid1") or "")
+                e2 = str(vs_spec.get("eid2") or "")
+                key = (min(e1, e2), max(e1, e2))
+                if key in vs_cache:
+                    resolved_refs.append(part.CreateReferenceFromObject(vs_cache[key]))
+                    continue
+                pt_m = compute_virtual_sharp_m(vs_spec, profile_by_eid)
+                p1_pair = eid_to_curve.get(e1)
+                p2_pair = eid_to_curve.get(e2)
+                if pt_m is None or p1_pair is None or p2_pair is None:
+                    vs_failed = True
+                    break
+                try:
+                    vs_pt = factory2d.CreatePoint(pt_m[0] * 1e3, pt_m[1] * 1e3)
+                    vs_pt.Construction = True
+                    vs_ref = part.CreateReferenceFromObject(vs_pt)
+                    vs_c1 = csts.AddBiEltCst(CST_COINCIDENT, vs_ref, part.CreateReferenceFromObject(p1_pair[1]))
+                    vs_c2 = csts.AddBiEltCst(CST_COINCIDENT, vs_ref, part.CreateReferenceFromObject(p2_pair[1]))
+                    pending_vs.append((key, vs_pt, vs_c1, vs_c2))
+                    resolved_refs.append(vs_ref)
+                except Exception:  # noqa: BLE001
+                    vs_failed = True
+                    break
+            else:
+                resolved_refs.append(
+                    _resolve_live_ref(app, part, sketch, factory2d, r, eid_to_curve, profile_by_eid=profile_by_eid)
+                )
+
+        def _cleanup_pending_vs() -> None:
+            for _key, vpt, vc1, vc2 in reversed(pending_vs):
+                for vc in (vc2, vc1):
+                    try:
+                        csts.Remove(str(vc.Name))
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:
+                    sel = part.Parent.Selection
+                    sel.Clear()
+                    sel.Add(vpt)
+                    sel.Delete()
+                    sel.Clear()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        if vs_failed or any(rr is None for rr in resolved_refs):
+            _cleanup_pending_vs()
+            if kind == "constraint":
+                c_rolled += 1
+            else:
+                d_rolled += 1
+            warnings.append({
+                "code": "SKETCH_INTENT_ANCHOR_UNSUPPORTED",
+                "node_id": sketch_id,
+                "message": f"Skipped {kind} '{item.get('type')}' (unsupported anchor or unmapped eid; never approximated).",
             })
             continue
 
@@ -1063,6 +1145,7 @@ def apply_sketch_design_intent(
             if status != 0 or disp_mm > MAX_REBUILD_DISP_MM:
                 bad_name = str(cst_obj.Name)
                 csts.Remove(bad_name)
+                _cleanup_pending_vs()
                 if removed_auto_radii and removed_auto_radii_ref is not None:
                     _restore_auto_radius_constraints(csts, removed_auto_radii_ref, removed_auto_radii)
                 _restore_curve_coords(before_snap)
@@ -1084,6 +1167,9 @@ def apply_sketch_design_intent(
                 })
                 continue
 
+            for vkey, vpt, _vc1, _vc2 in pending_vs:
+                vs_cache[vkey] = vpt
+                aux_added += 3
             if kind == "constraint":
                 c_retained += 1
             else:
@@ -1094,6 +1180,7 @@ def apply_sketch_design_intent(
                     csts.Remove(str(cst_obj.Name))
                 except Exception:  # noqa: BLE001
                     pass
+            _cleanup_pending_vs()
             if removed_auto_radii and removed_auto_radii_ref is not None:
                 _restore_auto_radius_constraints(csts, removed_auto_radii_ref, removed_auto_radii)
             _restore_curve_coords(before_snap)

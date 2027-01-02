@@ -756,6 +756,14 @@ def dispatch_internal_step(
         return exec_pad_or_pocket_from_ref(conn, part, tool_router, args, is_cut=False)
     if tool_name == "_catia_pocket_from_ref":
         return exec_pad_or_pocket_from_ref(conn, part, tool_router, args, is_cut=True)
+    if tool_name == "_catia_extrude_v15":
+        from catia_mcp.crosscad.v15_runtime import exec_extrude_v15
+
+        return exec_extrude_v15(conn, part, tool_router, args)
+    if tool_name == "_catia_base_brep":
+        from catia_mcp.crosscad.v15_runtime import exec_base_brep
+
+        return exec_base_brep(conn, args)
     if tool_name == "_catia_apply_sketch_intent":
         from catia_mcp.crosscad.sketch_intent import apply_sketch_design_intent
 

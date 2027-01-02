@@ -65,6 +65,7 @@ BATCH1_NODE_TYPES = frozenset({
     "thicken",
     "surface_cut",
     "sweep",
+    "base_brep",
     "component",
     "mate",
 })
@@ -146,7 +147,9 @@ def check_catia_profile(
     if isinstance(nodes, list):
         raw_prof = str(rep.profile_version or profile or "")
         raw_sv = str(rep.schema_version or "")
-        if raw_prof.startswith("1.4") or raw_sv.endswith("/1.4"):
+        if raw_prof.startswith("1.5") or raw_sv.endswith("/1.5"):
+            prof_key = "1.5"
+        elif raw_prof.startswith("1.4") or raw_sv.endswith("/1.4"):
             prof_key = "1.4"
         elif raw_prof.startswith("1.3") or raw_sv.endswith("/1.3"):
             prof_key = "1.3"
@@ -206,7 +209,7 @@ def check_catia_profile(
                             f"Conflicting surface_offset direction keys: reversed={node['reversed']!r} disagrees with legacy reverse={rev_alias!r}.",
                             node_id=nid,
                         )
-                    elif prof_key in ("1.3", "1.4"):
+                    elif prof_key in ("1.3", "1.4", "1.5"):
                         _add_once(
                             errors, seen_errors, "CROSSCAD_PROFILE_INVALID", f"{npath}.reverse",
                             f"Profile {prof_key} surface_offset forbids legacy 'reverse'; use canonical 'reversed' (or run crosscad-ir normalize --target {prof_key}).",
@@ -260,7 +263,31 @@ def check_catia_profile(
             ntype = str(node.get("type") or "")
             nid = node.get("id")
             npath = f"$.nodes[{idx}]"
-            if ntype in SHEET_METAL_NODE_TYPES:
+            if ntype == "curve_pattern" and prof_key == "1.5":
+                _add_once(
+                    gaps,
+                    seen_gaps,
+                    "GAP_UNSUPPORTED_SUBMODE",
+                    npath,
+                    "curve_pattern (Ext P1-2b) is not calibrated in CATIA lowering; failing closed.",
+                    node_id=nid,
+                )
+            elif ntype == "sweep":
+                raw_tw = node.get("twist_angle")
+                if raw_tw is not None and not isinstance(raw_tw, bool):
+                    try:
+                        if abs(float(raw_tw)) > 1e-12:
+                            _add_once(
+                                gaps,
+                                seen_gaps,
+                                "GAP_UNSUPPORTED_SUBMODE",
+                                f"{npath}.twist_angle",
+                                f"sweep.twist_angle ({raw_tw}) (Ext P1-1) is not calibrated in CATIA lowering; failing closed.",
+                                node_id=nid,
+                            )
+                    except (TypeError, ValueError):
+                        pass
+            elif ntype in SHEET_METAL_NODE_TYPES:
                 gaps.append(
                     _issue(
                         "GAP_NO_SHEET_METAL_GEOMETRY",
@@ -291,7 +318,7 @@ def check_catia_profile(
                         node_id=nid,
                     )
                 )
-            if ntype == "extrude":
+            if ntype == "extrude" and prof_key != "1.5":
                 raw_draft = node.get("draft_angle")
                 if raw_draft is not None and not isinstance(raw_draft, bool):
                     try:

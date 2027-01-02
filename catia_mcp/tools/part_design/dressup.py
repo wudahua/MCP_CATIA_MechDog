@@ -65,6 +65,7 @@ class PartDesignDressupMixin:
         # call keeps the shape it always had - the same rule 0.3.152 adopted for
         # the measurement keyword.
         extra = {"allow_overcut": True} if args.get("allow_overcut") else {}
+        hint_kw = {"edge_anchor_hints": args["edge_anchor_hints"]} if args.get("edge_anchor_hints") else {}
         if anchors:
             specs = list(names)
             if args.get("edge_name"):
@@ -80,7 +81,7 @@ class PartDesignDressupMixin:
             return self._edges_by_anchor(
                 args["radius"], specs, anchors, tol, self._propagation(args),
                 kind="fillet", on_miss=on_miss,
-                resolve_only=resolve_only, meta=meta, **extra)
+                resolve_only=resolve_only, meta=meta, **extra, **hint_kw)
         if len(names) > 1 or (names and not args.get("edge_name")):
             return self._fillet_many(
                 args["radius"], list(names), self._propagation(args),
@@ -332,7 +333,8 @@ class PartDesignDressupMixin:
                          length2: float | None = None,
                          allow_overcut: bool = False,
                          resolve_only: bool = False,
-                         meta: dict[str, Any] | None = None) -> str:
+                         meta: dict[str, Any] | None = None,
+                         edge_anchor_hints: list[dict[str, Any]] | None = None) -> str:
         """Fillet/chamfer a list of coordinate anchors instead of edge names.
 
         ``resolve_only`` answers the mapping and builds nothing - the 2026-12-02
@@ -351,7 +353,8 @@ class PartDesignDressupMixin:
         records: list[dict[str, Any]] = []
         labels, refs, report, table = self._anchors_to_edges(
             body, anchors, tol, on_miss=on_miss, sweep=value,
-            lengths_out=lengths, records_out=records)
+            lengths_out=lengths, records_out=records,
+            **({"hints": edge_anchor_hints} if edge_anchor_hints else {}))
         if specs:
             more_lengths: list[float | None] = []
             more_labels, more_refs = self._resolve_edge_specs(

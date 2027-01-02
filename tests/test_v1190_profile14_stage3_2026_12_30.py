@@ -151,7 +151,7 @@ def test_conformance_58_fixtures_l1_and_l2_offline() -> None:
     cx_repo = require_crosscad_ir_repo("58/58 L1/L2 conformance test")
     manifest = json.loads((cx_repo / "conformance/manifest.json").read_text(encoding="utf-8"))
     fixtures = manifest["fixtures"]
-    assert len(fixtures) == 58
+    assert len(fixtures) >= 58
     for fx in fixtures:
         fx_path = cx_repo / fx["path"]
         graph = json.loads(fx_path.read_text(encoding="utf-8-sig"))
