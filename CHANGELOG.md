@@ -2,6 +2,91 @@
 
 All notable changes to this project are documented here.
 
+## [1.23.0] — 2027-01-02 · CrossCAD-IR v1.4.5 Lock, Phase 8.5 (`CATIA-1..8` + G1 Smooth Seam Filter) & B32 SP6 Verification
+
+A MINOR release upgrading the `crosscad-ir` lock to **`@v1.4.5`**
+(`0a73ace240ee6b19e4efb1dc2bced3c60e3570b3`), completing **Phase 8.5**
+(`CATIA-1..8` fail-closed hardening and 180° G1 smooth tangent seam
+pre-filtering), fixing bare `SaveAs` modal dialogs in `scripts/golden_suite.py`,
+aligning `scripts/phase8_step84_8bar_runner.py` with `crosscad-ir @ v1.4.5`,
+and validating **CATIA V5-6R2022 (B32 SP6)** compatibility live. Public tools:
+**177** (`core`: **84**). `bare_tools`: **0**. `scan_bare_raises`: **0**. Max
+single source file (`splitlines()`): **2,873** lines
+(`catia_mcp/tools/planner.py`, `< 2,900`).
+
+### Changed
+
+* **Dependency lock (`pyproject.toml`)**: Upgraded `crosscad-ir` lock from
+  `@v1.4.3` to **`@v1.4.5`** (`0a73ace240ee6b19e4efb1dc2bced3c60e3570b3`).
+* **Export & gate strictness (`exporter.py`, `assembly_exporter.py`, `profile_gate.py`, `compiler.py`)**:
+  * Enabled `strict_fields=True` on `verify_export` for both part and assembly
+    exporters.
+  * Under `check_compile_gaps=True`, promoted `UNDECLARED_VENDOR_FIELD` to a
+    hard error and added `GAP_UNSUPPORTED_SUBMODE` for `extrude.draft_angle != 0`,
+    `extrude.thin=true`, and dirty/3D-only/empty `extrude.region_anchors`.
+  * Fail closed with `REGION_ANCHOR_NOT_FOUND` when region-anchor filtering
+    matches no loop.
+* **Planner schema (`catia_mcp/tools/planner.py`)**: Documented assembly
+  execution and added optional `base_dir` property to `catia_execute_ir`
+  (`2,873` lines, `< 2,900`).
+
+### Fixed
+
+* **`CATIA-1` (`lowering/dressup.py`)**: Deduplicated fillet/chamfer anchor
+  points (`tol_mm=1e-6`) before dispatch.
+* **`CATIA-2` (`lowering/pattern.py`, `holes_and_patterns.py`)**: Upgraded
+  `lower_circular_pattern` for plural `features[]`, vector/anchor-dict/datum-pair
+  axis & negative-axis handling, axis center extraction, and `reversed`;
+  `_circ_pattern_many` now raises `CodedError` (`PARTIAL_PATTERN_FAILED`,
+  `degraded=True`) when fewer than requested features succeed.
+* **`CATIA-3` (`sketch_features.py`)**: `_pocket` falls back from `LimitMode=2`
+  (`through_all`) to explicit depth preserving `DirectionOrientation` when
+  `LimitMode=2` removes no material.
+* **`CATIA-4/5/6` (`executor.py`)**: Resolved `$node.*` references inside
+  lists; staged non-ASCII `save_path` basenames through an ASCII temp path with
+  `NON_ASCII_SAVE_PATH_FALLBACK`; returned `CROSSCAD_GAP_REJECTED` when
+  `plan.gaps and not plan.errors`; checked `document_type == "assembly"`;
+  forwarded `baseline` / `baseline_tier` into `_execute_assembly_ir` and failed
+  closed on `BASELINE_MISMATCH` (`FAIL`) / `BASELINE_UNVERIFIED` (`UNKNOWN`);
+  propagated `degraded` steps as `ok=False`, `code="FEATURE_DEGRADED"`.
+* **180° G1 Smooth Tangent Seam Pre-Filter (`dressup_anchors.py`, `dressup.py`)**:
+  Filtered smooth tangent seams (`cos_tol=0.9994`) prior to filleting with a
+  B32 SP6-safe plane–cylinder probe (`m.GetDirection` + `m.Radius` +
+  `GetMinimumDistance` along `n_plane × axis_dir`, avoiding `m.GetPoint` on
+  cylinders which fails on B32 SP6), deduped multi-edge tangent chains, and
+  reported `degraded` and seam-filter counts in `catia_fillet` result data.
+* **`golden_suite.py` bare `SaveAs` modal dialogs**: Replaced bare
+  `doc.SaveAs(...)` in `s28` with `catia_mcp.dialogs.save_as` and bare
+  `ActiveDocument.SaveAs(...)` in `s32` with `catia_save_document(..., overwrite=True)`.
+* **Step 8.4 runner (`scripts/phase8_step84_8bar_runner.py`)**: Added
+  `strict_fields=True`, aligned `build_assembly_metrics` signature, added
+  assembly bbox reading, fixed `verify_evidence_file` return handling
+  (`list[str]`), added `--cad-version` / `--operator` flags (defaulting to
+  `CATIA V5-6R2022 (B32 SP6)`), and emitted bare `crosscad_ir_package` version.
+* **Tests**: Updated legacy fixtures to canonical `@v1.4.5` fields
+  (`benchmarks/phase3_preflight_l4.py`, `test_crosscad_phase2`,
+  `test_crosscad_phase4`, `test_v190`) and added
+  `tests/test_phase85_v145_fail_closed_and_catia_fixes_2027_01_02.py`.
+
+### Verification
+
+* **Offline**: `ruff check` (both CI commands) clean; `ADAPTER L1/L2 GATE OK`;
+  `phase8_step84_8bar_runner.py --dry-run` OK (13 parts, 1 assembly,
+  19 sketches); `pytest tests -q`: **`3,488 passed, 5 skipped, 0 failed`**
+  (2 `PIL` + 3 unbundled external TXT specs).
+* **Live CATIA V5-6R2022 (B32 SP6, Simplified Chinese)**:
+  * `golden_suite.py`: **32/32 PASS** (31/32 initial + standalone `s32` PASS
+    after `SaveAs` fix, `vol_rel_err=0.0`).
+  * `benchmarks/run_benchmark.py --profile full`: **10/10 PASS** (`100%`
+    first-pass, avg ΔV `0.0007%`, avg ΔA `0.0005%`).
+  * `crosscad_replay_handoff.py`: `sw_plate_with_hole_fillet` and
+    `sw_flanged_bushing_assembly` both **`PASS_CORE_STRICT`**.
+  * Phase 8.5 `CATIA-1/2/3`: `CATIA_1_obround_link` (`V=612.8847 mm³`),
+    `CATIA_2_multi_circ_pattern` (`err_mm3=-0.0`), and
+    `CATIA_3_through_all_reversed` (`err_mm3=-0.0`) all **PASS**.
+  * Previously documented B32 diffs (`catia_gsd_multi_section_surface`,
+    `catia_hole(threaded=true)`) both **PASS** on B32 SP6.
+
 ## [1.22.1] — 2027-01-01 · CI Ruff Fix & Phase 8 Step 8.4 Readiness (`8Bar_Elevator` Chirality/DOF Helpers + Runner)
 
 A PATCH release delivering a CI-green formal tag after fixing the `v1.22.0`

@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from crosscad_ir import validate as cx_validate
+from crosscad_ir import validate as cx_validate, verify_export as cx_verify_export
 
 from catia_mcp.assembly_refs import _enumerate_part_datum_planes, _enumerate_part_faces
 from catia_mcp.crosscad.baseline import catia_inertia_to_baseline
@@ -647,15 +647,22 @@ def export_assembly_to_ir(
             modified=False,
         )
 
-    rep = cx_validate(graph)
-    if rep.errors:
+    prof_arg = schema_version.split("/", 1)[-1] if schema_version.startswith("crosscad-ir/") else None
+    export_verify = cx_verify_export(
+        graph,
+        profile=prof_arg,
+        strict_intent=True,
+        strict_fields=True,
+    )
+    if not export_verify["ok"]:
         raise CodedError(
-            f"Exported assembly CrossCAD-IR failed validation ({len(rep.errors)} error(s)): "
-            f"{rep.errors[0].get('message')}",
-            code="EXPORT_INVALID_IR",
+            f"Exported assembly CrossCAD-IR failed verify_export ({export_verify['code']}): "
+            f"{'; '.join(export_verify['errors'])}",
+            code=str(export_verify["code"]),
             stage="validate",
             modified=False,
         )
+    rep = cx_validate(graph)
 
     parts_map: dict[str, dict[str, Any]] = state["parts_map"]
     subasm_map: dict[str, dict[str, Any]] = state["assemblies_map"]

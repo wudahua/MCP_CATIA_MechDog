@@ -51,10 +51,11 @@ __all__ = ['PartDesignDressupMixin', '_canonicalize_edge_endpoints']
 
 class PartDesignDressupMixin:
     def _fillet(self, args: dict[str, Any]) -> dict[str, Any]:
-        res = self._fillet_impl(args)
-        return self._wrap_ok("catia_fillet", res, data={"radius": args.get("radius")}, modified=True)
+        meta: dict[str, Any] = {"radius": args.get("radius")}
+        res = self._fillet_impl(args, meta=meta)
+        return self._wrap_ok("catia_fillet", res, data=meta, modified=True)
 
-    def _fillet_impl(self, args: dict[str, Any]) -> Any:
+    def _fillet_impl(self, args: dict[str, Any], meta: dict[str, Any] | None = None) -> Any:
         names = args.get("edge_names") or []
         if isinstance(names, str):
             names = [names]
@@ -79,7 +80,7 @@ class PartDesignDressupMixin:
             return self._edges_by_anchor(
                 args["radius"], specs, anchors, tol, self._propagation(args),
                 kind="fillet", on_miss=on_miss,
-                resolve_only=resolve_only, **extra)
+                resolve_only=resolve_only, meta=meta, **extra)
         if len(names) > 1 or (names and not args.get("edge_name")):
             return self._fillet_many(
                 args["radius"], list(names), self._propagation(args),
@@ -330,7 +331,8 @@ class PartDesignDressupMixin:
                          angle: float = 45.0, on_miss: str = "fail",
                          length2: float | None = None,
                          allow_overcut: bool = False,
-                         resolve_only: bool = False) -> str:
+                         resolve_only: bool = False,
+                         meta: dict[str, Any] | None = None) -> str:
         """Fillet/chamfer a list of coordinate anchors instead of edge names.
 
         ``resolve_only`` answers the mapping and builds nothing - the 2026-12-02
@@ -418,6 +420,66 @@ class PartDesignDressupMixin:
             if kind == "chamfer"
             else self._PROPAGATION["tangency"]
         )
+        filtered_smooth: list[dict[str, Any]] = []
+        if kind == "fillet" and not specs and labels:
+            kept_l, kept_r, kept_len, filtered_smooth = self._filter_smooth_tangent_seams(
+                body, labels, refs, lengths, records
+            )
+            if filtered_smooth and kept_l:
+                labels, refs, lengths = kept_l, kept_r, kept_len
+                if kind == "chamfer":
+                    estimates = ([self._bevel_removal_mm3(value, length2, length)
+                                  for length in lengths] if length2 else
+                                 [None for _ in lengths])
+                else:
+                    estimates = [self._round_removal_mm3(value, length)
+                                 for length in lengths]
+                report += (
+                    f" [filtered {len(filtered_smooth)} 180-deg G1 smooth tangent seam(s)]"
+                )
+            elif filtered_smooth and not kept_l:
+                if meta is not None:
+                    meta.update({
+                        "degraded": False,
+                        "attempted_edges": 0,
+                        "succeeded_edges": 0,
+                        "skipped_edges": 0,
+                        "filtered_smooth_seam_count": len(filtered_smooth),
+                        "filtered_smooth_seams": filtered_smooth,
+                        "deduped_tangent_chain_count": 0,
+                    })
+                return (
+                    f"Fillet R{value}: all {len(filtered_smooth)} anchor(s) landed on "
+                    "180-deg G1 smooth tangent seams (no sharp edges to fillet)."
+                )
+
+        batch_skipped: list[int] = []
+        build_all_fn = None
+        if len(refs) > 1 and kind == "fillet":
+            def build_all_fn(one_refs: list[Any]) -> Any:
+                feature = None
+                seed = 0
+                seed_error: Exception | None = None
+                for index, ref in enumerate(one_refs):
+                    try:
+                        feature = sf.AddNewSolidEdgeFilletWithConstantRadius(
+                            ref, propagation, value)
+                    except Exception as error:  # noqa: BLE001
+                        seed_error = error
+                        batch_skipped.append(index)
+                        continue
+                    seed = index
+                    break
+                if feature is None:
+                    raise seed_error or RuntimeError(
+                        "not one of the selected edges could start a fillet")
+                for index in range(seed + 1, len(one_refs)):
+                    try:
+                        feature.AddObjectToFillet(one_refs[index])
+                    except Exception:  # noqa: BLE001
+                        batch_skipped.append(index)
+                return feature
+
         try:
             out = self._apply_fillets(value, labels, refs, add, part=part,
                                       label=label,
@@ -425,6 +487,9 @@ class PartDesignDressupMixin:
                                       estimates=estimates,
                                       allow_overcut=allow_overcut,
                                       enforce=propagation != tangency_val,
+                                      build_all=build_all_fn,
+                                      batch_skipped=batch_skipped,
+                                      chain_mode=propagation == tangency_val,
                                       # THE RETRY MUST RE-RESOLVE THE ANCHORS, not
                                       # re-use the references it already has.
                                       # `resolve` is only called after a failed
@@ -446,6 +511,17 @@ class PartDesignDressupMixin:
         finally:
             self._clear_selection()
             self.conn.refresh_display()
+        if meta is not None:
+            deduped_cnt = len(batch_skipped) if propagation == tangency_val else 0
+            meta.update({
+                "degraded": False,
+                "attempted_edges": len(labels),
+                "succeeded_edges": len(labels) - deduped_cnt,
+                "skipped_edges": 0,
+                "filtered_smooth_seam_count": len(filtered_smooth),
+                "filtered_smooth_seams": filtered_smooth,
+                "deduped_tangent_chain_count": deduped_cnt,
+            })
         # WHERE THE TIME WENT. The 2026-11-19 report timed five single-edge
         # chamfers at 25.0-56.3 s on a 140-face part while pad/pocket took
         # 0.2-0.5 s in the same session, and the reply said nothing about which

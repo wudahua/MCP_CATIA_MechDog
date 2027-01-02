@@ -525,7 +525,7 @@ def _rollback_constraints(product: Any, count_before: int) -> int:
 
 
 def _resolve_node_refs(obj: Any, node_features: dict[str, str]) -> Any:
-    """Resolve ``$node.<nid>`` references in part plans; drop keys if unresolved."""
+    """Resolve ``$node.<nid>`` references in part plans (dicts and lists); drop unresolved."""
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
         for k, v in obj.items():
@@ -538,8 +538,39 @@ def _resolve_node_refs(obj: Any, node_features: dict[str, str]) -> Any:
                 out[k] = _resolve_node_refs(v, node_features)
         return out
     if isinstance(obj, list):
-        return [_resolve_node_refs(v, node_features) for v in obj]
+        out_list: list[Any] = []
+        for v in obj:
+            if isinstance(v, str) and v.startswith("$node."):
+                nid = v[len("$node."):]
+                resolved = node_features.get(nid)
+                if resolved is not None:
+                    out_list.append(resolved)
+            else:
+                out_list.append(_resolve_node_refs(v, node_features))
+        return out_list
     return obj
+
+
+def _prepare_ascii_save_target(
+    raw_target: Path,
+    *,
+    fallback_stem: str,
+    warnings: list[dict[str, Any]],
+) -> tuple[Path, Path | None]:
+    """Return ``(ascii_save_path, copy_dest_path_if_non_ascii)`` for CATIA-6."""
+    if raw_target.name.isascii():
+        return raw_target, None
+    stage_dir = Path(tempfile.mkdtemp(prefix="catia_ascii_stage_"))
+    safe_stem = "".join(ch if ch.isascii() and (ch.isalnum() or ch == "_") else "_" for ch in fallback_stem).strip("_") or "crosscad_model"
+    staged = stage_dir / f"{safe_stem}{raw_target.suffix}"
+    warnings.append({
+        "code": "NON_ASCII_SAVE_PATH_FALLBACK",
+        "message": (
+            f"Save target basename '{raw_target.name}' is non-ASCII; staging via ASCII "
+            f"path '{staged}' for CATIA SaveAs compatibility."
+        ),
+    })
+    return staged, raw_target
 
 
 def _close_product_then_parts(app: Any, target_part_paths: set[str] | None = None, product_doc: Any = None) -> None:
@@ -648,6 +679,8 @@ def _execute_assembly_ir(
     model_name: Any,
     verify_mode: str = "final_reload",
     base_dir: Path | None = None,
+    baseline: dict[str, Any] | None = None,
+    baseline_tier: str = "core_strict",
     _shared_parts_dir: Path | None = None,
     _child_cache: dict[str, dict[str, Any]] | None = None,
     _is_nested_call: bool = False,
@@ -813,15 +846,22 @@ def _execute_assembly_ir(
             current_stage = None
 
         saved_path: str | None = None
+        copy_dest_path: Path | None = None
+        asm_warnings: list[dict[str, Any]] = list(plan.warnings)
         reloaded = False
         if verify_mode == "final_reload":
             if save_path_arg:
-                target = Path(str(save_path_arg)).expanduser().resolve()
-                target.parent.mkdir(parents=True, exist_ok=True)
+                raw_target = Path(str(save_path_arg)).expanduser().resolve()
+                raw_target.parent.mkdir(parents=True, exist_ok=True)
+                target, copy_dest_path = _prepare_ascii_save_target(
+                    raw_target,
+                    fallback_stem=str(model_name or "crosscad_asm"),
+                    warnings=asm_warnings,
+                )
                 saved_path = str(target)
             else:
                 tmp_asm_dir = Path(tempfile.mkdtemp(prefix="crosscad_asm_reload_"))
-                safe_name = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in str(model_name or "crosscad_asm")) or "crosscad_asm"
+                safe_name = "".join(ch if ch.isascii() and (ch.isalnum() or ch == "_") else "_" for ch in str(model_name or "crosscad_asm")) or "crosscad_asm"
                 saved_path = str(tmp_asm_dir / f"{safe_name}.CATProduct")
             _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
             all_built_paths = {str(v["file_path"]) for v in child_cache.values()}
@@ -831,11 +871,22 @@ def _execute_assembly_ir(
             doc = conn.active_document
             product = doc.Product
             reloaded = True
+            if copy_dest_path is not None:
+                shutil.copy2(saved_path, copy_dest_path)
+                saved_path = str(copy_dest_path)
         elif save_path_arg:
-            target = Path(str(save_path_arg)).expanduser().resolve()
-            target.parent.mkdir(parents=True, exist_ok=True)
+            raw_target = Path(str(save_path_arg)).expanduser().resolve()
+            raw_target.parent.mkdir(parents=True, exist_ok=True)
+            target, copy_dest_path = _prepare_ascii_save_target(
+                raw_target,
+                fallback_stem=str(model_name or "crosscad_asm"),
+                warnings=asm_warnings,
+            )
             saved_path = str(target)
             _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
+            if copy_dest_path is not None:
+                shutil.copy2(saved_path, copy_dest_path)
+                saved_path = str(copy_dest_path)
 
         solved_poses: dict[str, list[float]] = {}
         csts_count = 0
@@ -850,39 +901,67 @@ def _execute_assembly_ir(
             csts_res = _invoke_tool(tool_router, "catia_list_constraints", {})
             csts_count = len((csts_res.get("data") or {}).get("constraints") or [])
 
+        asm_baseline_verdict = "NOT_PROVIDED"
+        asm_baseline_cmp: dict[str, Any] | None = None
+        asm_actual_baseline: dict[str, Any] | None = None
+        if baseline is not None and "catia_get_inertia" in tool_router:
+            in_res = _invoke_tool(tool_router, "catia_get_inertia", {})
+            if in_res.get("ok", True) and (in_res.get("data") or {}).get("volume_mm3") is not None:
+                asm_actual_baseline = catia_inertia_to_baseline(in_res["data"], tight_bbox_mm=None)
+                asm_baseline_cmp = compare_baselines(baseline, asm_actual_baseline, tier=baseline_tier)
+                asm_baseline_verdict = str(asm_baseline_cmp.get("verdict", "UNKNOWN"))
+            else:
+                asm_baseline_verdict = "UNKNOWN"
+
         verify = {
             "mode": verify_mode,
             "saved_file_reloaded_and_verified": reloaded,
             "solved_poses_mm": solved_poses,
             "constraints_count": csts_count,
+            "baseline_verdict": asm_baseline_verdict,
+            "actual_baseline": asm_actual_baseline,
+            "baseline_comparison": asm_baseline_cmp,
         }
+
+        asm_data = {
+            "status": "succeeded",
+            "native_called": True,
+            "document_type": "assembly",
+            "executed_steps": executed_steps,
+            "mate_stages": stage_results,
+            "built_child_parts": built_child_parts,
+            "verify": verify,
+            "schema_version": plan.schema_version,
+            "profile_version": plan.profile_version,
+            "errors": [],
+            "gaps": plan.gaps,
+            "compatibility": plan.compatibility,
+            "warnings": asm_warnings,
+            "node_features": node_features,
+            "comp_sub_maps": comp_sub_maps,
+            "transfer_tier": plan.transfer_tier,
+            "model_path": saved_path if save_path_arg else None,
+        }
+        if baseline is not None and asm_baseline_verdict in ("FAIL", "UNKNOWN"):
+            fail_code = "BASELINE_MISMATCH" if asm_baseline_verdict == "FAIL" else "BASELINE_UNVERIFIED"
+            asm_data["status"] = "failed" if asm_baseline_verdict == "FAIL" else "unverified"
+            return {
+                "ok": False,
+                "code": fail_code,
+                "tool": "catia_execute_ir",
+                "modified": True,
+                "message": f"Assembly CrossCAD-IR baseline check did not pass: verdict={asm_baseline_verdict}.",
+                "data": asm_data,
+            }
 
         return success_result(
             "catia_execute_ir",
             (
                 f"Assembly CrossCAD-IR executed ({executed_steps} step(s), "
                 f"{len(stage_results)} mate stage(s), verify={verify_mode}, "
-                f"built_parts={len(built_child_parts)})."
+                f"built_parts={len(built_child_parts)}, baseline={asm_baseline_verdict})."
             ),
-            data={
-                "status": "succeeded",
-                "native_called": True,
-                "document_type": "assembly",
-                "executed_steps": executed_steps,
-                "mate_stages": stage_results,
-                "built_child_parts": built_child_parts,
-                "verify": verify,
-                "schema_version": plan.schema_version,
-                "profile_version": plan.profile_version,
-                "errors": [],
-                "gaps": plan.gaps,
-                "compatibility": plan.compatibility,
-                "warnings": plan.warnings,
-                "node_features": node_features,
-                "comp_sub_maps": comp_sub_maps,
-                "transfer_tier": plan.transfer_tier,
-                "model_path": saved_path if save_path_arg else None,
-            },
+            data=asm_data,
             modified=True,
         )
     except Exception as exc:  # noqa: BLE001
@@ -1035,7 +1114,7 @@ def execute_ir(
         }
         return {
             "ok": False,
-            "code": "CROSSCAD_REJECTED",
+            "code": "CROSSCAD_GAP_REJECTED" if (plan.gaps and not plan.errors) else "CROSSCAD_REJECTED",
             "tool": "catia_execute_ir",
             "modified": False,
             "message": (
@@ -1045,9 +1124,12 @@ def execute_ir(
             "data": data,
         }
 
-    is_assembly = any(
-        isinstance(n, dict) and n.get("type") in ("component", "mate")
-        for n in (graph.get("nodes") or [])
+    is_assembly = (
+        str(graph.get("document_type") or "").strip().lower() == "assembly"
+        or any(
+            isinstance(n, dict) and n.get("type") in ("component", "mate")
+            for n in (graph.get("nodes") or [])
+        )
     )
     if is_assembly:
         base_dir: Path | None = None
@@ -1065,6 +1147,8 @@ def execute_ir(
             model_name=model_name,
             verify_mode=verify_mode,
             base_dir=base_dir,
+            baseline=baseline,
+            baseline_tier=baseline_tier,
             _shared_parts_dir=_shared_parts_dir,
             _child_cache=_child_cache,
             _is_nested_call=_is_nested_call,
@@ -1079,6 +1163,7 @@ def execute_ir(
     node_features: dict[str, str] = {}
     runtime_warnings: list[dict[str, Any]] = list(plan.warnings)
     intent_metrics_list: list[dict[str, Any]] = []
+    degraded_steps: list[dict[str, Any]] = []
     s0: dict[str, Any] = {}
     executed_steps = 0
 
@@ -1126,6 +1211,14 @@ def execute_ir(
             data = res.get("data") or {}
             if isinstance(data.get("design_intent_metrics"), dict):
                 intent_metrics_list.append(data["design_intent_metrics"])
+            if data.get("degraded") is True:
+                degraded_steps.append({
+                    "node_id": step["node_id"],
+                    "tool": step["tool"],
+                    "attempted_edges": data.get("attempted_edges"),
+                    "succeeded_edges": data.get("succeeded_edges"),
+                    "skipped_edges": data.get("skipped_edges"),
+                })
             if isinstance(data.get("warnings"), list):
                 runtime_warnings.extend(data["warnings"])
             fname = data.get("feature_name") or data.get("sketch_name")
@@ -1167,13 +1260,20 @@ def execute_ir(
 
         # Verification & reload
         reloaded = False
+        copy_dest_path: Path | None = None
         if verify_mode == "final_reload":
             if save_path_arg:
-                target = Path(str(save_path_arg)).expanduser().resolve()
-                target.parent.mkdir(parents=True, exist_ok=True)
+                raw_target = Path(str(save_path_arg)).expanduser().resolve()
+                raw_target.parent.mkdir(parents=True, exist_ok=True)
+                target, copy_dest_path = _prepare_ascii_save_target(
+                    raw_target,
+                    fallback_stem=str(model_name or "crosscad_part"),
+                    warnings=runtime_warnings,
+                )
             else:
                 tmp_dir = Path(tempfile.mkdtemp(prefix="catia_cx_exec_"))
-                target = tmp_dir / f"{model_name or 'crosscad_part'}.CATPart"
+                safe_name = "".join(ch if ch.isascii() and (ch.isalnum() or ch == "_") else "_" for ch in str(model_name or "crosscad_part")) or "crosscad_part"
+                target = tmp_dir / f"{safe_name}.CATPart"
             saved_path = str(target)
             _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
             _invoke_tool(tool_router, "catia_close_document", {"save": False})
@@ -1181,11 +1281,22 @@ def execute_ir(
             doc = conn.active_document
             part = conn.get_active_part()
             reloaded = True
+            if copy_dest_path is not None:
+                shutil.copy2(saved_path, copy_dest_path)
+                saved_path = str(copy_dest_path)
         elif save_path_arg:
-            target = Path(str(save_path_arg)).expanduser().resolve()
-            target.parent.mkdir(parents=True, exist_ok=True)
+            raw_target = Path(str(save_path_arg)).expanduser().resolve()
+            raw_target.parent.mkdir(parents=True, exist_ok=True)
+            target, copy_dest_path = _prepare_ascii_save_target(
+                raw_target,
+                fallback_stem=str(model_name or "crosscad_part"),
+                warnings=runtime_warnings,
+            )
             saved_path = str(target)
             _invoke_tool(tool_router, "catia_save_document", {"file_path": saved_path, "overwrite": True})
+            if copy_dest_path is not None:
+                shutil.copy2(saved_path, copy_dest_path)
+                saved_path = str(copy_dest_path)
 
         allow_surface_fallback = (
             baseline is None
@@ -1304,6 +1415,35 @@ def execute_ir(
             "transfer_tier": plan.transfer_tier,
             "model_path": saved_path if save_path_arg else None,
         }
+        if degraded_steps:
+            payload["degraded"] = True
+            payload["degraded_steps"] = degraded_steps
+            payload["status"] = "degraded"
+            return {
+                "ok": False,
+                "code": "FEATURE_DEGRADED",
+                "tool": "catia_execute_ir",
+                "modified": True,
+                "message": (
+                    f"CrossCAD-IR executed with {len(degraded_steps)} degraded feature step(s) "
+                    f"(verify={verify_mode}, baseline={baseline_verdict})."
+                ),
+                "data": payload,
+            }
+        if baseline is not None and baseline_verdict in ("FAIL", "UNKNOWN"):
+            fail_code = "BASELINE_MISMATCH" if baseline_verdict == "FAIL" else "BASELINE_UNVERIFIED"
+            payload["status"] = "failed" if baseline_verdict == "FAIL" else "unverified"
+            return {
+                "ok": False,
+                "code": fail_code,
+                "tool": "catia_execute_ir",
+                "modified": True,
+                "message": (
+                    f"CrossCAD-IR baseline verification did not pass: verdict={baseline_verdict} "
+                    f"(V={inertia.get('volume_mm3')} mm3)."
+                ),
+                "data": payload,
+            }
         return success_result(
             "catia_execute_ir",
             (

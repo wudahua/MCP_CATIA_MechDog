@@ -237,6 +237,23 @@ def check_catia_profile(
 
     # CATIA Batch-1 compile GAPs (only enforced when check_compile_gaps=True, i.e. L2).
     if check_compile_gaps and isinstance(nodes, list):
+        # Phase 8.5 / CATIA-4 Fail-Closed: node-level UNDECLARED_VENDOR_FIELD
+        # warnings from crosscad-ir >= 1.4.4 become hard errors at L2/execute.
+        remaining_warnings: list[dict[str, Any]] = []
+        for w in warnings:
+            if isinstance(w, dict) and w.get("code") == "UNDECLARED_VENDOR_FIELD":
+                _add_once(
+                    errors,
+                    seen_errors,
+                    "UNDECLARED_VENDOR_FIELD",
+                    str(w.get("path") or "$"),
+                    str(w.get("message") or "Undeclared vendor field rejected at L2."),
+                    node_id=w.get("node_id"),
+                )
+            else:
+                remaining_warnings.append(w)
+        warnings = remaining_warnings
+
         for idx, node in enumerate(nodes):
             if not isinstance(node, dict):
                 continue
@@ -274,6 +291,60 @@ def check_catia_profile(
                         node_id=nid,
                     )
                 )
+            if ntype == "extrude":
+                raw_draft = node.get("draft_angle")
+                if raw_draft is not None and not isinstance(raw_draft, bool):
+                    try:
+                        if abs(float(raw_draft)) > 1e-12:
+                            _add_once(
+                                gaps,
+                                seen_gaps,
+                                "GAP_UNSUPPORTED_SUBMODE",
+                                f"{npath}.draft_angle",
+                                f"extrude.draft_angle ({raw_draft}) is not implemented in CATIA lowering; failing closed.",
+                                node_id=nid,
+                            )
+                    except (TypeError, ValueError):
+                        pass
+                if bool(node.get("thin", False)):
+                    _add_once(
+                        gaps,
+                        seen_gaps,
+                        "GAP_UNSUPPORTED_SUBMODE",
+                        f"{npath}.thin",
+                        "extrude.thin=true is not calibrated in CATIA lowering; failing closed.",
+                        node_id=nid,
+                    )
+                if "region_anchors" in node and node.get("region_anchors") is not None:
+                    ra = node.get("region_anchors")
+                    has_clean_2d = (
+                        isinstance(ra, list)
+                        and len(ra) > 0
+                        and all(
+                            isinstance(entry, dict)
+                            and isinstance(
+                                entry.get("point_2d")
+                                if entry.get("point_2d") is not None
+                                else entry.get("interior_point"),
+                                (list, tuple),
+                            )
+                            and len(
+                                entry.get("point_2d")
+                                if entry.get("point_2d") is not None
+                                else entry.get("interior_point")
+                            ) == 2
+                            for entry in ra
+                        )
+                    )
+                    if not has_clean_2d:
+                        _add_once(
+                            gaps,
+                            seen_gaps,
+                            "GAP_UNSUPPORTED_SUBMODE",
+                            f"{npath}.region_anchors",
+                            "extrude.region_anchors requires non-empty clean 2D point_2d/interior_point entries; failing closed.",
+                            node_id=nid,
+                        )
 
     accepted = len(errors) == 0 and (
         not any(g.get("code") == "EXTENSION_REQUIRED_UNSUPPORTED" for g in gaps)

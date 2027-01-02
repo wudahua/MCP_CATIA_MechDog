@@ -162,7 +162,7 @@ def test_region_filter_stitched_lines_and_3d_fallback_in_compiler() -> None:
                 "sketch": "sk_s",
                 "operation": "boss",
                 "depth": 0.005,
-                "region_anchors": [{"center": [0.035, 0.005, 0.01]}],
+                "region_anchors": [{"point_2d": [0.035, 0.005]}],
             },
         ],
     }

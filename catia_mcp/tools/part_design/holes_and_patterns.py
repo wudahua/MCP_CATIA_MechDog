@@ -1000,6 +1000,14 @@ class PartDesignHolesPatternsMixin:
                 "as 'not a COM object'). The geometry is the report's requirement "
                 "- the counterbore is copied with the boss - and the tree holds "
                 f"{len(done)} nodes instead of 1.")
+        if len(done) < len(names):
+            raise CodedError(
+                head + "\n  " + "\n  ".join(lines) + tail,
+                code="PARTIAL_PATTERN_FAILED" if done else "FEATURE_REJECTED",
+                stage="execute",
+                modified=bool(done),
+                data={"requested": len(names), "done": list(done), "degraded": True},
+            )
         return success_result(
             "catia_circ_pattern",
             head + "\n  " + "\n  ".join(lines) + tail,

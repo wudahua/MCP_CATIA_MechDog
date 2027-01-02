@@ -102,6 +102,92 @@ def _valid_edge_length(raw: Any) -> float | None:
     return value
 
 
+_SEAM_FACE_GEOM_VBS = (
+    "Public Function catia_mcp_seam_face_geom(m)\n"
+    "    Dim out(11), p(8), d(2), i\n"
+    "    For i = 0 To 11 : out(i) = 0.0 : Next\n"
+    "    out(0) = -1\n"
+    "    out(1) = 0\n"
+    "    On Error Resume Next\n"
+    "    out(0) = m.GeometryName\n"
+    "    If out(0) = 7 Then\n"
+    "        Err.Clear\n"
+    "        m.GetPlane p\n"
+    "        If Err.Number = 0 Then\n"
+    "            out(1) = 1\n"
+    "            For i = 0 To 8 : out(2 + i) = p(i) : Next\n"
+    "        End If\n"
+    "    ElseIf out(0) = 4 Then\n"
+    "        Err.Clear\n"
+    "        m.GetDirection d\n"
+    "        If Err.Number = 0 Then\n"
+    "            out(1) = 2\n"
+    "            out(2) = d(0) : out(3) = d(1) : out(4) = d(2)\n"
+    "            out(5) = m.Radius\n"
+    "            If Err.Number <> 0 Then out(5) = 0.0\n"
+    "        End If\n"
+    "    End If\n"
+    "    catia_mcp_seam_face_geom = out\n"
+    "End Function\n"
+)
+
+
+def _unit3_tuple(vec: list[float] | tuple[float, ...]) -> tuple[float, float, float] | None:
+    if len(vec) != 3:
+        return None
+    mag = math.sqrt(vec[0] * vec[0] + vec[1] * vec[1] + vec[2] * vec[2])
+    if not math.isfinite(mag) or mag <= 1e-12:
+        return None
+    return (vec[0] / mag, vec[1] / mag, vec[2] / mag)
+
+
+def _surface_normal_at_point(
+    geom: dict[str, Any],
+    point_mm: list[float] | tuple[float, ...],
+) -> tuple[float, float, float] | None:
+    """Return a unit normal vector for a plane or cylinder face at ``point_mm``."""
+    kind = geom.get("kind")
+    if kind == "plane":
+        return _unit3_tuple(geom["normal"])
+    if kind == "cylinder":
+        axis_pt = geom["point"]
+        axis_dir = _unit3_tuple(geom["direction"])
+        if axis_dir is None:
+            return None
+        vx = float(point_mm[0]) - float(axis_pt[0])
+        vy = float(point_mm[1]) - float(axis_pt[1])
+        vz = float(point_mm[2]) - float(axis_pt[2])
+        proj = vx * axis_dir[0] + vy * axis_dir[1] + vz * axis_dir[2]
+        rx = vx - proj * axis_dir[0]
+        ry = vy - proj * axis_dir[1]
+        rz = vz - proj * axis_dir[2]
+        return _unit3_tuple((rx, ry, rz))
+    return None
+
+
+def is_smooth_tangent_seam_faces(
+    geom_a: dict[str, Any] | None,
+    geom_b: dict[str, Any] | None,
+    anchor_pt_mm: list[float] | tuple[float, ...],
+    *,
+    cos_tol: float = 0.9994,
+) -> bool:
+    """Return True if two adjacent faces meet smoothly (G1 ~180 deg) at ``anchor_pt_mm``.
+
+    Matches the cross-kernel SW v0.36.4 / FreeCAD v0.6.3 threshold
+    ``|dot(n_a, n_b)| >= 0.9994`` (~2 deg tolerance). Returns False when either
+    surface normal cannot be evaluated cleanly so sharp edges are never dropped.
+    """
+    if not geom_a or not geom_b:
+        return False
+    na = _surface_normal_at_point(geom_a, anchor_pt_mm)
+    nb = _surface_normal_at_point(geom_b, anchor_pt_mm)
+    if na is None or nb is None:
+        return False
+    dot_val = abs(na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2])
+    return dot_val >= cos_tol
+
+
 def _batch_edge_sweep(
     app: Any,
     sel: Any,
@@ -167,6 +253,179 @@ from catia_mcp.tools.part_design.helpers import (
 
 
 class PartDesignDressupAnchorsMixin:
+    def _read_seam_face_geom(self, spa: Any, cell: Any) -> dict[str, Any] | None:
+        app = getattr(self.conn, "app", None)
+        if app is None or spa is None:
+            return None
+        try:
+            m = spa.GetMeasurable(cell.Reference)
+            raw = app.SystemService.Evaluate(
+                _SEAM_FACE_GEOM_VBS, 0, "catia_mcp_seam_face_geom", [m]
+            )
+            vals = [0.0 if v is None else float(v) for v in raw]
+        except Exception:  # noqa: BLE001
+            return None
+        if len(vals) < 11:
+            return None
+        flag = int(round(vals[1]))
+        if flag == 1:
+            ux, uy, uz = vals[5], vals[6], vals[7]
+            vx, vy, vz = vals[8], vals[9], vals[10]
+            n = _unit3_tuple((uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx))
+            if n is not None:
+                return {"kind": "plane", "normal": n}
+        elif flag == 2:
+            d = _unit3_tuple((vals[2], vals[3], vals[4]))
+            radius_mm = float(vals[5]) if vals[5] > 1e-6 else 0.0
+            if d is not None:
+                return {"kind": "cylinder", "direction": d, "radius_mm": radius_mm}
+        return None
+
+    def _probe_plane_cyl_tangent(
+        self,
+        part: Any,
+        body: Any,
+        spa: Any,
+        plane_geom: dict[str, Any],
+        cyl_geom: dict[str, Any],
+        cyl_cell: Any,
+        anchor_pt_mm: list[float] | tuple[float, ...],
+    ) -> bool:
+        """Measure whether a plane & cylinder meet tangentially (G1 ~180 deg) at ``anchor_pt_mm``.
+
+        A cylinder tangent to a plane satisfies ``dot(n_plane, axis_dir) == 0``
+        AND departs quadratically along the in-plane tangent perpendicular to
+        the axis (``d(t) ~ t^2 / (2R)``). A sharp secant intersection departs
+        linearly (``d(t) ~ t * sin(phi)``).
+        """
+        np_v = plane_geom.get("normal")
+        ad_v = cyl_geom.get("direction")
+        if not np_v or not ad_v:
+            return False
+        if abs(np_v[0] * ad_v[0] + np_v[1] * ad_v[1] + np_v[2] * ad_v[2]) > 0.035:
+            return False
+        t_v = _unit3_tuple((
+            np_v[1] * ad_v[2] - np_v[2] * ad_v[1],
+            np_v[2] * ad_v[0] - np_v[0] * ad_v[2],
+            np_v[0] * ad_v[1] - np_v[1] * ad_v[0],
+        ))
+        if t_v is None:
+            return False
+        r_mm = float(cyl_geom.get("radius_mm") or 0.0)
+        step = min(0.25, max(0.02, r_mm * 0.06)) if r_mm > 0.0 else 0.05
+        # True tangent departure at step t is ~ t^2/(2R); cap at 0.06 * step (~3.4 deg)
+        # plus small slack for chordal precision.
+        tol = max(0.002, step * 0.06)
+        probe = self._edge_probe_points(part, body)
+        try:
+            ref_plus = probe.add(
+                anchor_pt_mm[0] + step * t_v[0],
+                anchor_pt_mm[1] + step * t_v[1],
+                anchor_pt_mm[2] + step * t_v[2],
+            )
+            ref_minus = probe.add(
+                anchor_pt_mm[0] - step * t_v[0],
+                anchor_pt_mm[1] - step * t_v[1],
+                anchor_pt_mm[2] - step * t_v[2],
+            )
+            probe.update()
+            m_cyl = spa.GetMeasurable(cyl_cell.Reference)
+            d_plus = float(m_cyl.GetMinimumDistance(ref_plus))
+            d_minus = float(m_cyl.GetMinimumDistance(ref_minus))
+            return min(d_plus, d_minus) <= tol
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            probe.close()
+
+    def _filter_smooth_tangent_seams(
+        self,
+        body: Any,
+        labels: list[str],
+        refs: list[Any],
+        lengths: list[float | None],
+        records: list[dict[str, Any]],
+        *,
+        cos_tol: float = 0.9994,
+    ) -> tuple[list[str], list[Any], list[float | None], list[dict[str, Any]]]:
+        """Filter out 180-deg G1 smooth tangent seam edges prior to filleting (CATIA-1)."""
+        if not labels:
+            return labels, refs, lengths, []
+        part = self.conn.get_active_part()
+        spa = self._topo_measure(part)
+        if spa is None:
+            return labels, refs, lengths, []
+        matched_recs = [r for r in records if r.get("status") == "matched"]
+        if len(matched_recs) != len(labels):
+            return labels, refs, lengths, []
+
+        wanted_keys: set[str] = set()
+        for r in matched_recs:
+            fb = r.get("bounded_by") or []
+            if len(fb) == 2:
+                wanted_keys.update(fb)
+        if not wanted_keys:
+            return labels, refs, lengths, []
+
+        face_geom_by_key: dict[str, dict[str, Any]] = {}
+        face_cell_by_key: dict[str, Any] = {}
+        try:
+            f_cells = topology_cells(self.conn, body, "Face")
+        except Exception:  # noqa: BLE001
+            return labels, refs, lengths, []
+        for fc in f_cells:
+            keys = set(face_keys(nls_of(fc))) & wanted_keys
+            if not keys:
+                continue
+            geom = self._read_seam_face_geom(spa, fc)
+            if geom is not None:
+                for k in keys:
+                    face_geom_by_key[k] = geom
+                    face_cell_by_key[k] = fc
+            if len(face_geom_by_key) >= len(wanted_keys):
+                break
+
+        kept_labels: list[str] = []
+        kept_refs: list[Any] = []
+        kept_lengths: list[float | None] = []
+        filtered: list[dict[str, Any]] = []
+        for idx, (lbl, ref, rec) in enumerate(zip(labels, refs, matched_recs)):
+            lng = lengths[idx] if idx < len(lengths) else None
+            fb = rec.get("bounded_by") or []
+            anchor = rec.get("anchor")
+            is_smooth = False
+            if (
+                len(fb) == 2
+                and isinstance(anchor, (list, tuple))
+                and len(anchor) == 3
+            ):
+                ga = face_geom_by_key.get(fb[0])
+                gb = face_geom_by_key.get(fb[1])
+                if ga and gb:
+                    ka, kb = ga.get("kind"), gb.get("kind")
+                    if ka == "plane" and kb == "plane":
+                        is_smooth = is_smooth_tangent_seam_faces(ga, gb, anchor, cos_tol=cos_tol)
+                    elif ka == "plane" and kb == "cylinder":
+                        is_smooth = self._probe_plane_cyl_tangent(
+                            part, body, spa, ga, gb, face_cell_by_key[fb[1]], anchor
+                        )
+                    elif ka == "cylinder" and kb == "plane":
+                        is_smooth = self._probe_plane_cyl_tangent(
+                            part, body, spa, gb, ga, face_cell_by_key[fb[0]], anchor
+                        )
+            if is_smooth:
+                filtered.append({
+                    "edge": rec.get("edge") or lbl,
+                    "fingerprint": rec.get("fingerprint"),
+                    "anchor": list(anchor),
+                    "reason": "smooth_g1_tangent_seam",
+                })
+                continue
+            kept_labels.append(lbl)
+            kept_refs.append(ref)
+            kept_lengths.append(lng)
+        return kept_labels, kept_refs, kept_lengths, filtered
+
     def _edge_probe_points(self, part: Any,
                            body: Any = None) -> "_ProbePoints":
         """Scratch points for "which edge is this coordinate on" questions."""

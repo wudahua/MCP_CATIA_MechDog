@@ -2417,6 +2417,7 @@ def _export_part_doc_to_graph(
         profile=prof_arg,
         source_summary=source_summary,
         strict_intent=True,
+        strict_fields=True,
     )
     if not export_verify["ok"]:
         raise CodedError(

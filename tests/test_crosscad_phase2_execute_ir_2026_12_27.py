@@ -95,7 +95,7 @@ def test_execute_ir_offline_reject_never_touches_catia() -> None:
     }
     res = execute_ir(_NeverConnect(), {}, {"ir": bad_graph})
     assert res["ok"] is False
-    assert res["code"] == "CROSSCAD_REJECTED"
+    assert res["code"] == "CROSSCAD_GAP_REJECTED"
     assert res["modified"] is False
     assert res["data"]["native_called"] is False
     assert any(g["code"] == "GAP_NO_SHEET_METAL_GEOMETRY" for g in res["data"]["gaps"])

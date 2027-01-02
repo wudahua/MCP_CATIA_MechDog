@@ -1560,6 +1560,44 @@ class PartDesignSketchFeaturesMixin:
         update_error = self._update_placed(part, pocket, insert)
         after, took = self._settle(part, body, before, expect="subtract")
 
+        # CATIA-3: On datum-plane sketches, LimitMode=2 (catUpToLastLimit) can
+        # remove nothing even when the solid lies along the requested direction.
+        # Fall back to an explicit depth exceeding the body's bounding-box
+        # diagonal while preserving the exact requested orientation.
+        through_all_fallback_depth: float | None = None
+        if took is False and through_all:
+            diag_mm = 2000.0
+            try:
+                from catia_mcp.tools.measurement import MeasurementTools
+
+                spa = part.Parent.GetWorkbench("SPAWorkbench")
+                body_ref = part.CreateReferenceFromObject(body)
+                ruler = MeasurementTools(self.conn)
+                spans_xyz: list[float] = []
+                for ax in ("x", "y", "z"):
+                    lo = ruler._extreme_along(part, spa, body_ref, f"-{ax}", 0.01).get("extreme_mm")
+                    hi = ruler._extreme_along(part, spa, body_ref, f"+{ax}", 0.01).get("extreme_mm")
+                    if lo is not None and hi is not None:
+                        spans_xyz.append(float(hi) - float(lo))
+                if len(spans_xyz) == 3:
+                    d = math.sqrt(sum(s * s for s in spans_xyz))
+                    if d > 0.0 and math.isfinite(d):
+                        diag_mm = max(200.0, d * 1.5)
+            except Exception:  # noqa: BLE001
+                pass
+            pocket.FirstLimit.LimitMode = 0
+            pocket.FirstLimit.Dimension.Value = diag_mm
+            pocket.DirectionOrientation = 1 if reverse else 0
+            fb_error = self._update_placed(part, pocket, insert)
+            after, took = self._settle(part, body, before, expect="subtract")
+            if took:
+                through_all_fallback_depth = diag_mm
+                update_error = fb_error
+            else:
+                pocket.FirstLimit.LimitMode = 2
+                self._update_placed(part, pocket, insert)
+                after = self._body_volume_mm3(part, body)
+
         explicit_direction = "direction" in args or symmetric
         auto_flip = bool(args.get("auto_flip", True))
         flipped = False
@@ -1743,6 +1781,12 @@ class PartDesignSketchFeaturesMixin:
             if single_sided:
                 flip_note = (" (only one side of the sketch plane had material, so "
                              "this is a single-sided cut despite symmetric=true)")
+            if through_all_fallback_depth is not None:
+                flip_note += (
+                    f" (through_all LimitMode=2 removed nothing on this datum sketch; "
+                    f"fell back to explicit depth {through_all_fallback_depth:.1f} mm "
+                    "preserving requested direction)"
+                )
             if update_error is not None:
                 flip_note += (" (CATIA raised during the update, but the cut is "
                               "in the geometry - kept)")

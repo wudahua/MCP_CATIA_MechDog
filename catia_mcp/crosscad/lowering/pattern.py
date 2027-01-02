@@ -24,18 +24,62 @@ _DATUM_PAIR_TO_AXIS = {
 }
 
 
-def _resolve_circ_axis(raw_axis: Any) -> str:
+def _vec_to_cardinal_axis(vec: list[Any] | tuple[Any, ...]) -> tuple[str, bool] | None:
+    if len(vec) != 3:
+        return None
+    try:
+        vals = [float(vec[0]), float(vec[1]), float(vec[2])]
+    except (TypeError, ValueError):
+        return None
+    mag = (vals[0] ** 2 + vals[1] ** 2 + vals[2] ** 2) ** 0.5
+    if mag <= 1e-12:
+        return None
+    u = [c / mag for c in vals]
+    best_i = max(range(3), key=lambda i: abs(u[i]))
+    if abs(u[best_i]) >= 0.99:
+        return ("xyz"[best_i], u[best_i] < 0.0)
+    return None
+
+
+def _resolve_circ_axis(raw_axis: Any) -> tuple[str, bool]:
+    """Return ``(axis_letter, is_negative)`` for string, datum pair, vector, or anchor dict."""
     if isinstance(raw_axis, str):
         val = raw_axis.strip().lower()
+        if val.startswith("-") and val[1:] in ("x", "y", "z"):
+            return (val[1:], True)
+        if val.startswith("+") and val[1:] in ("x", "y", "z"):
+            return (val[1:], False)
         if val in ("x", "y", "z"):
-            return val
+            return (val, False)
+    elif isinstance(raw_axis, (list, tuple)):
+        res = _vec_to_cardinal_axis(raw_axis)
+        if res is not None:
+            return res
     elif isinstance(raw_axis, dict):
         datums = raw_axis.get("datums")
         if isinstance(datums, (list, tuple)) and len(datums) >= 2:
             key = frozenset(str(d).strip().lower() for d in datums[:2])
             if key in _DATUM_PAIR_TO_AXIS:
-                return _DATUM_PAIR_TO_AXIS[key]
-    return "z"
+                return (_DATUM_PAIR_TO_AXIS[key], False)
+        dir_vec = raw_axis.get("dir") or raw_axis.get("direction") or raw_axis.get("axis")
+        if isinstance(dir_vec, (list, tuple)):
+            res = _vec_to_cardinal_axis(dir_vec)
+            if res is not None:
+                return res
+    return ("z", False)
+
+
+def _resolve_circ_center_mm(node: dict[str, Any]) -> list[float] | None:
+    raw_c = node.get("center")
+    if isinstance(raw_c, (list, tuple)) and len(raw_c) == 3:
+        return vec_m_to_mm(raw_c)
+    raw_axis = node.get("axis")
+    if isinstance(raw_axis, dict):
+        for key in ("point", "origin", "center", "near"):
+            val = raw_axis.get(key)
+            if isinstance(val, (list, tuple)) and len(val) == 3:
+                return vec_m_to_mm(val)
+    return None
 
 
 def lower_linear_pattern(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:
@@ -73,10 +117,16 @@ def lower_circular_pattern(node: dict[str, Any], ctx: dict[str, Any]) -> list[di
     count = int(node.get("count", 2))
     angle_deg = float(node.get("angle_deg", 360.0))
     equal_spacing = True if node.get("equal_spacing") is None else bool(node.get("equal_spacing"))
+    axis_letter, neg_axis = _resolve_circ_axis(node.get("axis"))
+    rev_flag = True
+    if node.get("reversed") is not None:
+        rev_flag = not bool(node["reversed"])
+    if neg_axis:
+        rev_flag = not rev_flag
     args: dict[str, Any] = {
         "count": count,
-        "axis": _resolve_circ_axis(node.get("axis")),
-        "reverse": True,
+        "axis": axis_letter,
+        "reverse": rev_flag,
     }
     if not equal_spacing:
         args["angular_spacing"] = angle_deg
@@ -84,9 +134,17 @@ def lower_circular_pattern(node: dict[str, Any], ctx: dict[str, Any]) -> list[di
         args["angular_spacing"] = angle_deg / max(1, count)
     else:
         args["angular_spacing"] = angle_deg / max(1, count - 1)
-    if isinstance(node.get("center"), (list, tuple)) and len(node["center"]) == 3:
-        args["center"] = vec_m_to_mm(node["center"])
-    if node.get("feature") is not None:
+    ctr_mm = _resolve_circ_center_mm(node)
+    if ctr_mm is not None:
+        args["center"] = ctr_mm
+    raw_feats = node.get("features")
+    if isinstance(raw_feats, list) and raw_feats:
+        feat_refs = [f"$node.{f}" for f in raw_feats if f is not None and str(f).strip()]
+        if len(feat_refs) == 1:
+            args["feature_name"] = feat_refs[0]
+        elif feat_refs:
+            args["feature_names"] = feat_refs
+    elif node.get("feature") is not None:
         args["feature_name"] = f"$node.{node['feature']}"
     return [{"id": nid, "node_id": nid, "tool": "catia_circ_pattern", "args": args, "expect": {}}]
 

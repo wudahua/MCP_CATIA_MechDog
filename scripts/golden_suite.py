@@ -1747,7 +1747,8 @@ def s28_gsd_3d_associative_sweep_pappus_update(srv: CATIAMCPServer) -> dict[str,
 
         arc.Radius.Value = 90.0
         part.Update()
-        doc.SaveAs(fpath)
+        from catia_mcp.dialogs import save_as as _safe_save_as
+        _safe_save_as(doc, fpath)
         _close_parent_before_child(app)
 
         doc2 = app.Documents.Open(fpath)
@@ -2237,7 +2238,8 @@ def s32_v14_assembly_with_threaded_part_export_and_roundtrip(srv: CATIAMCPServer
             "element2": {"component": col_inst, "kind": "face", "anchor": {"near": [0.0, 0.0, 0.0], "dir": [0.0, 0.0, -1.0], "geometry_name": 7}},
         }))
         assert c_cnt["ok"] is True, c_cnt
-        srv.connection.app.ActiveDocument.SaveAs(asm_path)
+        r_save = _unwrap(srv._execute_tool("catia_save_document", {"file_path": asm_path, "overwrite": True}))
+        assert r_save["ok"] is True, r_save
         orig_in = _unwrap(srv._execute_tool("catia_get_inertia", {"position_unit": "mm"}))["data"]
         ov = float(orig_in["volume_mm3"])
 

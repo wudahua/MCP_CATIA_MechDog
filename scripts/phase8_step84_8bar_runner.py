@@ -83,7 +83,7 @@ def dry_run_validate_package(pkg_dir: Path) -> dict[str, Any]:
     for ir_path in [*info["part_irs"], *info["asm_irs"]]:
         rel = ir_path.relative_to(pkg_dir).as_posix()
         ir_doc = json.loads(ir_path.read_text(encoding="utf-8-sig"))
-        v_res = crosscad_ir.verify_export(ir_doc, profile="1.4", strict_intent=True)
+        v_res = crosscad_ir.verify_export(ir_doc, profile="1.4", strict_intent=True, strict_fields=True)
         if not v_res.get("ok"):
             verify_export_ok = False
             errors.append(f"verify_export failed on {rel}: {v_res.get('errors')}")
@@ -141,8 +141,8 @@ def run_live_8bar_step84(
     pkg_name: str = "sw_8bar_elevator_assembly_v14",
     write_outputs: bool = False,
     out_dir: Path | None = None,
-    cad_version: str = "CATIA V5-6R2020 (B30 SP0)",
-    operator: str = "automated-catia-v5-b30",
+    cad_version: str = "CATIA V5-6R2022 (B32 SP6)",
+    operator: str = "agent:antigravity@catia-b32-sp6",
 ) -> dict[str, Any]:
     """Replay parts + assembly live on CATIA V5 and optionally emit L3/L4 JSON files."""
     if pkg_dir is None:
@@ -156,6 +156,7 @@ def run_live_8bar_step84(
 
     info = _resolve_package_files(pkg_dir)
     asm_ir_path = info["asm_irs"][0]
+    asm_ir_doc = json.loads(asm_ir_path.read_text(encoding="utf-8-sig"))
     asm_baseline = json.loads(info["baseline_path"].read_text(encoding="utf-8-sig"))
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
     run_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -196,6 +197,7 @@ def run_live_8bar_step84(
                     "part": stem,
                     "ok": bool(res.get("ok")),
                     "verdict": verify.get("baseline_verdict", "UNKNOWN"),
+                    "metrics": (verify.get("baseline_comparison") or {}).get("metrics"),
                     "design_intent_metrics": dim,
                     "message": res.get("message"),
                 })
@@ -212,18 +214,26 @@ def run_live_8bar_step84(
                 },
             )
             asm_data = asm_res.get("data") or {}
+            asm_verify = asm_data.get("verify") or {}
             asm_metrics = None
             actual_b = None
             cmp_res = None
             if asm_res.get("ok"):
                 in_res = router["catia_get_inertia"].execute("catia_get_inertia", {})
+                bbox_res = router["catia_get_bounding_box"].execute("catia_get_bounding_box", {}) if "catia_get_bounding_box" in router else {}
+                bbox_data = (bbox_res.get("data") or {}) if bbox_res.get("ok") else None
+                tight_bbox = None
+                if isinstance(bbox_data, dict) and isinstance(bbox_data.get("min"), dict) and isinstance(bbox_data.get("max"), dict):
+                    tight_bbox = {"min": bbox_data["min"], "max": bbox_data["max"]}
                 if in_res.get("ok"):
-                    actual_b = catia_inertia_to_baseline(in_res["data"])
+                    actual_b = catia_inertia_to_baseline(in_res["data"], tight_bbox_mm=tight_bbox)
                     cmp_res = baseline_compare(asm_baseline, actual_b, tier="core_strict")
+                solved_poses = asm_verify.get("solved_poses_mm") or {}
+                csts_count = int(asm_verify.get("constraints_count") or 0)
                 asm_metrics = build_assembly_metrics(
-                    router,
-                    json.loads(asm_ir_path.read_text(encoding="utf-8-sig")),
-                    asm_data,
+                    asm_ir_doc,
+                    solved_poses,
+                    csts_count,
                     {
                         p.relative_to(pkg_dir).as_posix(): sha256_file(p)
                         for p in info["part_irs"]
@@ -240,7 +250,7 @@ def run_live_8bar_step84(
             "target": {
                 "cad_version": cad_version,
                 "server": f"MCP_CATIA_MechDog {_MCP_VERSION}",
-                "crosscad_ir_package": f"crosscad-ir {crosscad_ir.__version__}",
+                "crosscad_ir_package": str(getattr(crosscad_ir, "__version__", "unknown")),
             },
             "level": "L3",
             "verify_mode": "final_reload",
@@ -270,8 +280,8 @@ def run_live_8bar_step84(
         if write_outputs:
             ev_path = ev_dir / f"{today}-{pkg_name}-solidworks-catia.json"
             _write_json_lf(ev_path, ev_payload)
-            ok_v, v_errs = verify_evidence_file(ev_path)
-            if not ok_v:
+            v_errs = verify_evidence_file(ev_path, repo_root=crosscad_repo)
+            if v_errs:
                 raise RuntimeError(f"Generated evidence failed verification: {v_errs}")
             written_evidence = str(ev_path)
 
@@ -280,6 +290,7 @@ def run_live_8bar_step84(
             "preflight": preflight,
             "parts": part_results,
             "assembly_verdict": ev_payload["result"],
+            "assembly_metrics": ev_payload.get("metrics"),
             "design_intent_metrics": agg_intent,
             "evidence_path": written_evidence,
             "invariants_helper_ready": callable(compare_sketch_edit_invariants),
@@ -295,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Run zero-CATIA offline preflight only.")
     parser.add_argument("--write-outputs", action="store_true", help="Write verified evidence JSON.")
     parser.add_argument("--out-dir", type=Path, default=None)
+    parser.add_argument("--cad-version", default="CATIA V5-6R2022 (B32 SP6)")
+    parser.add_argument("--operator", default="agent:antigravity@catia-b32-sp6")
     args = parser.parse_args(argv)
 
     pkg_dir = args.package_dir or (
@@ -308,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
             pkg_dir=pkg_dir,
             write_outputs=args.write_outputs,
             out_dir=args.out_dir,
+            cad_version=args.cad_version,
+            operator=args.operator,
         )
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0 if res.get("ok") else 1

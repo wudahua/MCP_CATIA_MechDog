@@ -128,7 +128,7 @@ def build_elbow_pipe_ir(
             {
                 "id": "tr_pipe",
                 "type": "trim_surface",
-                "surface": "sw_pipe",
+                "surface_bodies": ["sw_pipe"],
                 "trim_tool": "pl_cut",
                 "pick_points": [
                     [

@@ -370,7 +370,7 @@ class PlannerTools:
                 "name": "catia_execute_ir",
                 "description": (
                     "Validate, compile offline, and execute a CrossCAD-IR Layer 1 "
-                    f"graph (crosscad-ir/{_ir_versions}) on CATIA V5 with deterministic "
+                    f"graph (crosscad-ir/{_ir_versions}, parts and assemblies) on CATIA V5 with deterministic "
                     "direction basis (auto_flip=False), S0/S1 rollback hard assertions, "
                     "optional final_reload save/close/reopen verification, and "
                     "crosscad_ir.baseline.compare(). Rejects invalid or GAP graphs "
@@ -386,6 +386,10 @@ class PlannerTools:
                         "ir_file": {
                             "type": "string",
                             "description": "Path to .ir.json or .analysis.json (<= 16 MiB; mutually exclusive with ir).",
+                        },
+                        "base_dir": {
+                            "type": "string",
+                            "description": "Optional base directory for resolving assembly child IR paths.",
                         },
                         "baseline": {
                             "type": "object",

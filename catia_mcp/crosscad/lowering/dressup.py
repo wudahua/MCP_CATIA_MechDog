@@ -8,6 +8,19 @@ from typing import Any
 from catia_mcp.crosscad.units import m_to_mm, rad_to_deg, vec_m_to_mm
 
 
+def _dedup_points_mm(points: list[list[float]], tol_mm: float = 1e-6) -> list[list[float]]:
+    """Drop duplicate 3D anchor coordinates closer than ``tol_mm`` (CATIA-1)."""
+    out: list[list[float]] = []
+    for pt in points:
+        if any(
+            ((pt[0] - q[0]) ** 2 + (pt[1] - q[1]) ** 2 + (pt[2] - q[2]) ** 2) ** 0.5 < tol_mm
+            for q in out
+        ):
+            continue
+        out.append(pt)
+    return out
+
+
 def _anchor_points_mm(raw_anchors: list[dict[str, Any]]) -> list[list[float]]:
     out: list[list[float]] = []
     for a in raw_anchors:
@@ -15,7 +28,7 @@ def _anchor_points_mm(raw_anchors: list[dict[str, Any]]) -> list[list[float]]:
             out.append(vec_m_to_mm(a["near"]))
         elif isinstance(a, (list, tuple)) and len(a) == 3:
             out.append(vec_m_to_mm(a))
-    return out
+    return _dedup_points_mm(out)
 
 
 def lower_fillet(node: dict[str, Any], ctx: dict[str, Any]) -> list[dict[str, Any]]:

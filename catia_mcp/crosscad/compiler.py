@@ -493,6 +493,17 @@ def compile_ir_to_plan(
                         ),
                         "detail": rf_meta,
                     })
+                elif rf_meta.get("reason") in ("no_loop_matched_anchors", "no_valid_anchors"):
+                    gate["gaps"].append({
+                        "code": "REGION_ANCHOR_NOT_FOUND",
+                        "path": f"$.nodes[{idx + 1}].region_anchors",
+                        "node_id": nxt.get("id"),
+                        "message": (
+                            f"region_anchors on extrude '{nxt.get('id')}' matched no closed loop "
+                            f"in sketch '{nid}' (reason={rf_meta.get('reason')})."
+                        ),
+                        "hint": "Provide clean interior 2D point_2d coordinates inside a closed loop.",
+                    })
             elif (
                 isinstance(nxt, dict)
                 and str(nxt.get("type") or "") == "rib"

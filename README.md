@@ -1,8 +1,8 @@
-# MCP_CATIA_MechDog 1.22.1
+# MCP_CATIA_MechDog 1.23.0
 
-![version](https://img.shields.io/badge/version-1.22.1-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
+![version](https://img.shields.io/badge/version-1.23.0-blue) ![license](https://img.shields.io/badge/license-MIT-green) ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![CATIA](https://img.shields.io/badge/CATIA-V5%20R30%20(B30)-orange) ![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20http-purple)
 
-当前正式版 **1.22.1**（2027-01-01 PATCH，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥2,900 行单文件**，最长 `planner.py` **2,869** 行）：补齐 `v1.22.0` CI ruff `F841` 修复（`c550963`）使正式标签 CI **3/3 全绿**，并预埋 **Phase 8 Step 8.4 `8Bar_Elevator` 验收底座**（草图有向面积手性、微缝 `max_endpoint_gap_m`、端点角色快照、剩余 DOF 估算及 `scripts/phase8_step84_8bar_runner.py` 离线预检与实机回放脚本）。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.22.1)
+当前正式版 **1.23.0**（2027-01-02 MINOR，公开工具 **177** / 14 组，`core`: **84**，全仓 **0 bare tools**、**全仓零 ≥2,900 行单文件**，最长 `planner.py` **2,873** 行）：升级锁定 **`crosscad-ir @ v1.4.5`**，完成 **Phase 8.5** `CATIA-1..8` 全项闭环与 180° G1 光滑切线接缝预过滤（含 B32 SP6 圆柱 `Measurable` 探针），修复 `golden_suite.py` `s28`/`s32` 裸 `SaveAs` 弹窗及 `scripts/phase8_step84_8bar_runner.py` 适配，并通过 **CATIA V5-6R2022 (B32 SP6)** 实机全量兼容性验证。[变更日志](CHANGELOG.md) · [GitHub Release](https://github.com/wudahua/MCP_CATIA_MechDog/releases/tag/v1.23.0)
 
 > **3 分钟开箱**：`catia-mcp init --client workbuddy --profile solid`（或 `cursor` / `claude`，可先加 `--dry-run` 预览）；外部 STEP 一键体检：`catia-mcp audit-step model.stp --output-dir audit_out`；示例运行：`python scripts/run_example.py --list`；评测集：`python benchmarks/run_benchmark.py --list`。
 

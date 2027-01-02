@@ -42,11 +42,11 @@ def test_mate_stage_ordering_and_axis_normalization() -> None:
         "nodes": [
             {"id": "c1", "type": "component", "source": {"path": "a.CATPart"}, "transform": [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]},
             {"id": "c2", "type": "component", "source": {"path": "b.CATPart"}, "transform": [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]},
-            {"id": "m_ang", "type": "mate", "mate_type": "angle", "angle": 0.5, "element1": {"component": "A.1", "kind": "datum", "plane": "xy"}, "element2": {"component": "B.1", "kind": "datum", "plane": "xy"}},
-            {"id": "m_dist", "type": "mate", "mate_type": "distance", "distance": 0.01, "element1": {"component": "A.1", "kind": "datum", "plane": "xy"}, "element2": {"component": "B.1", "kind": "datum", "plane": "xy"}},
-            {"id": "m_coinc", "type": "mate", "mate_type": "coincident", "element1": {"component": "A.1", "kind": "datum", "plane": "xy"}, "element2": {"component": "B.1", "kind": "datum", "plane": "xy"}},
-            {"id": "m_conc", "type": "mate", "mate_type": "concentric", "element1": {"component": "A.1", "kind": "face", "geometry": "cylinder", "anchor": {"near": [0, 0, 10]}}, "element2": {"component": "B.1", "kind": "face", "geometry": "cylinder", "anchor": {"near": [0, 0, 10]}}},
-            {"id": "m_lock", "type": "mate", "mate_type": "lock", "element1": {"component": "A.1", "kind": "component"}},
+            {"id": "m_ang", "type": "mate", "mate_type": "angle", "angle": 0.5, "sides": [{"component": "A.1", "kind": "datum", "plane": "xy"}, {"component": "B.1", "kind": "datum", "plane": "xy"}]},
+            {"id": "m_dist", "type": "mate", "mate_type": "distance", "distance": 0.01, "sides": [{"component": "A.1", "kind": "datum", "plane": "xy"}, {"component": "B.1", "kind": "datum", "plane": "xy"}]},
+            {"id": "m_coinc", "type": "mate", "mate_type": "coincident", "sides": [{"component": "A.1", "kind": "datum", "plane": "xy"}, {"component": "B.1", "kind": "datum", "plane": "xy"}]},
+            {"id": "m_conc", "type": "mate", "mate_type": "concentric", "sides": [{"component": "A.1", "kind": "face", "geometry": "cylinder", "anchor": {"near": [0, 0, 10]}}, {"component": "B.1", "kind": "face", "geometry": "cylinder", "anchor": {"near": [0, 0, 10]}}]},
+            {"id": "m_lock", "type": "mate", "mate_type": "lock", "sides": [{"component": "A.1", "kind": "component"}]},
         ],
     }
     plan = compile_ir_to_plan(graph)
@@ -126,8 +126,8 @@ def test_assembly_stage_rollback_on_failure() -> None:
         "document_type": "assembly",
         "nodes": [
             {"id": "c1", "type": "component", "source": {"path": "a.CATPart"}, "transform": [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]},
-            {"id": "m_lock", "type": "mate", "mate_type": "lock", "element1": {"component": "A.1", "kind": "component"}},
-            {"id": "m_conc", "type": "mate", "mate_type": "concentric", "element1": {"component": "A.1", "kind": "axis", "anchor": {"near": [0, 0, 0]}}, "element2": {"component": "A.1", "kind": "axis", "anchor": {"near": [0, 0, 0]}}},
+            {"id": "m_lock", "type": "mate", "mate_type": "lock", "sides": [{"component": "A.1", "kind": "component"}]},
+            {"id": "m_conc", "type": "mate", "mate_type": "concentric", "sides": [{"component": "A.1", "kind": "axis", "anchor": {"near": [0.01, 0.02, 0.03]}}, {"component": "A.1", "kind": "axis", "anchor": {"near": [0.01, 0.02, 0.03]}}]},
         ],
     }
     res = execute_ir(conn, router, {"ir": graph})
