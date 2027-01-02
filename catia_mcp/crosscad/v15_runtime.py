@@ -523,21 +523,13 @@ def _exec_draft_or_outer_cut(conn: Any, part: Any, args: dict[str, Any]) -> dict
             modified=False,
         )
 
-    # Determine sweep direction v_ext (relative to sketch normal n_sk).
-    # Per RFC-004 §3.1: on cut with reversed=False, check if solid body sits on -n_sk side.
+    # Determine sweep direction v_ext strictly from RFC-004 §3.1: v_ext = (reversed ? -n_sk : +n_sk).
     raw_world_dir = args.get("world_dir")
     if isinstance(raw_world_dir, (list, tuple)) and len(raw_world_dir) == 3:
         v_ext = _norm(raw_world_dir)
     else:
         sign = -1.0 if reversed_flag else 1.0
         v_ext = (n_sk[0] * sign, n_sk[1] * sign, n_sk[2] * sign)
-
-    if is_cut:
-        cog = _body_cog_mm(conn, part, main_body)
-        if cog is not None:
-            proj = _dot((cog[0] - origin_mm[0], cog[1] - origin_mm[1], cog[2] - origin_mm[2]), v_ext)
-            if proj < -1e-3:
-                v_ext = (-v_ext[0], -v_ext[1], -v_ext[2])
 
     dir_ori = 0 if _dot(v_ext, n_sk) >= 0.0 else 1
     vol_before = _measure_volume_mm3(conn, part, main_body) or 0.0

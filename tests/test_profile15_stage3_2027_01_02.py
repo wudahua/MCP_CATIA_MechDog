@@ -189,4 +189,9 @@ def test_p0_1a_and_p0_1b_compile_to_v15_runtime() -> None:
         g = json.loads((cx_repo / "conformance/valid/core" / fn).read_text(encoding="utf-8"))
         plan = compile_ir_to_plan(g, allow_partial=False)
         assert plan.ok is True, f"{fn} compile failed: {plan.errors} {plan.gaps}"
-        assert any(s["tool"] == "_catia_extrude_v15" for s in plan.steps)
+        v15_steps = [s for s in plan.steps if s["tool"] == "_catia_extrude_v15"]
+        assert v15_steps
+        if fn == "extrude_draft_outer_cut_v15.json":
+            assert g["nodes"][2].get("reversed") is True
+            assert v15_steps[0]["args"]["reversed"] is True
+            assert v15_steps[0]["args"]["world_dir"] == [0.0, 0.0, -1.0]
